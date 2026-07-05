@@ -23,6 +23,8 @@ decisions.
 The future standalone system service for scanning, real-time protection,
 quarantine, firewall, and VPN operations. It will not be embedded in the Tauri
 process.
+In the first vertical slice it runs as a separate process with user privileges;
+it becomes a system service only when privileged features are introduced.
 
 ### Threat database
 
@@ -37,6 +39,15 @@ third-party data will not be delivered directly to clients.
 4. Updates are cryptographically verified before they are applied.
 5. The interface never claims protection while the engine is inactive.
 6. Operating-system-specific privileged code stays outside the shared UI layer.
+7. The private key used to sign the threat database never exists in client software.
+8. No new cryptographic VPN protocol is invented; audited standards are used.
+
+## Repository boundaries
+
+The desktop application, shared Rust core, and Agent live in this repository.
+Data collection jobs that require API keys, raw malware samples, and offline signing
+keys do not. Clients receive only provenance-tracked, compiled, and cryptographically
+verifiable Ergenekon data packages.
 
 ## Platform direction
 

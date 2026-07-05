@@ -21,6 +21,8 @@ dashboard durumunu okur. Güvenlik kararları frontend tarafından verilmez.
 
 Tarama, gerçek zamanlı koruma, karantina, firewall ve VPN işlemlerini yürütecek
 gelecekteki ayrı sistem servisidir. Tauri sürecinin içine gömülmeyecektir.
+İlk dikey dilimde kullanıcı yetkileriyle ayrı bir süreç olarak çalışır; yalnızca
+ayrıcalıklı işlevler eklendiğinde sistem servisine dönüştürülür.
 
 ### Threat database
 
@@ -35,6 +37,15 @@ gelecekteki ayrı sistem servisidir. Tauri sürecinin içine gömülmeyecektir.
 4. Güncellemeler uygulanmadan önce kriptografik olarak doğrulanır.
 5. Motor etkin değilken arayüz kullanıcıya korunduğunu söylemez.
 6. İşletim sistemine özel ayrıcalıklı kod ortak GUI katmanından ayrılır.
+7. Tehdit veritabanını imzalayan özel anahtar istemci yazılımında bulunmaz.
+8. VPN için yeni bir kriptografik protokol tasarlanmaz; denetlenmiş standartlar kullanılır.
+
+## Depo sınırları
+
+Masaüstü uygulaması, ortak Rust çekirdeği ve Agent bu depoda tutulur. API anahtarı
+gerektiren veri toplama işleri, ham zararlı yazılım örnekleri ve çevrimdışı imzalama
+anahtarları bu depoya girmez. İstemcilere yalnızca kökeni izlenebilir, derlenmiş ve
+kriptografik olarak doğrulanabilir Ergenekon veri paketleri ulaşır.
 
 ## Platform yönü
 

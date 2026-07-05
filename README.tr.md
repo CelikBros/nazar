@@ -15,7 +15,12 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
 - Shell, dosya sistemi ve URL açma izinleri bulunmayan minimal capability
 - Henüz etkin olmayan modüller için dürüst hazırlık durumu
 
-Teknik sınırlar için [mimari belgesine](docs/architecture.tr.md) bakın.
+## Proje belgeleri
+
+- [Başlangıç mimarisi](docs/architecture.tr.md)
+- [Geliştirme yol haritası](docs/roadmap.tr.md)
+- [Tehdit modeli](docs/threat-model.tr.md)
+- [Üçüncü taraf tehdit verisi politikası](docs/third-party-data-policy.tr.md)
 
 ## Güven sınırı
 

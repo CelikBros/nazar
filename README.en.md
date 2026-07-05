@@ -15,7 +15,12 @@ This repository currently contains the first desktop foundation of the product.
 - Minimal capability without shell, file system, or URL opener permissions
 - Honest setup state for modules that are not active yet
 
-See the [architecture document](docs/architecture.en.md) for technical boundaries.
+## Project documents
+
+- [Initial architecture](docs/architecture.en.md)
+- [Development roadmap](docs/roadmap.en.md)
+- [Threat model](docs/threat-model.en.md)
+- [Third-party threat data policy](docs/third-party-data-policy.en.md)
 
 ## Security boundary
 
