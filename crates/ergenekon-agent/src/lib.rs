@@ -404,7 +404,7 @@ mod tests {
         AgentRequest, AgentResponse, CancelScanRequest, ErrorCode, PROTOCOL_VERSION,
         RequestEnvelope, ScanPathRequest,
     };
-    use ergenekon_threat_db::{ExactHashDatabase, ExactHashRecord};
+    use ergenekon_threat_db::{ExactHashDatabase, ExactHashRecord, SourceReference};
     use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::thread;
@@ -508,6 +508,10 @@ mod tests {
                     .to_owned(),
                 signature_id: "test.synthetic.1".to_owned(),
                 threat_name: "Synthetic.Test.Detection".to_owned(),
+                source: SourceReference {
+                    source_id: "test-fixture".to_owned(),
+                    source_record_id: "synthetic-a".to_owned(),
+                },
             }],
         )
         .expect("database should be valid");

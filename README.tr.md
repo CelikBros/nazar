@@ -23,6 +23,7 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
 - [Geliştirme yol haritası](docs/roadmap.tr.md)
 - [Tehdit modeli](docs/threat-model.tr.md)
 - [Yerel IPC protokolü](docs/ipc-protocol.tr.md)
+- [Tehdit veritabanı paket formatı](docs/threat-database-format.tr.md)
 - [Güncel geliştirme durumu](docs/status.tr.md)
 - [Üçüncü taraf tehdit verisi politikası](docs/third-party-data-policy.tr.md)
 

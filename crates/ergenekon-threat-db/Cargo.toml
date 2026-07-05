@@ -8,7 +8,9 @@ repository.workspace = true
 description = "Ergenekon threat database reader and verifier / Ergenekon tehdit veritabanı okuyucusu ve doğrulayıcısı"
 
 [dependencies]
+ed25519-dalek.workspace = true
 ergenekon-core = { path = "../ergenekon-core" }
 hex.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true

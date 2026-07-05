@@ -12,6 +12,8 @@ Last updated: July 6, 2026
 - Agent health, file/directory scan, and active-scan cancellation commands.
 - Streaming SHA-256 plus file-size, file-count, directory-depth, and reparse-point/symlink controls.
 - In-memory threat index using exact SHA-256 matching.
+- Signed package reader with canonical data representation, provenance, and Ed25519 `verify_strict` validation.
+- Rejection of older packages through a monotonic release sequence.
 
 ## Verified behavior
 
@@ -22,7 +24,7 @@ that the file is safe.
 
 ## Work in progress
 
-- Monotonically versioned threat database packages with Ed25519 verification.
+- The `staging -> activation -> rollback` file lifecycle for verified packages.
 - Windows named-pipe user ACL and peer-process identity checks.
 - Agent lifecycle management from Tauri.
 - Connecting the real scan flow to the desktop interface.

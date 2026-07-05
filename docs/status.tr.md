@@ -12,6 +12,8 @@ Son güncelleme: 6 Temmuz 2026
 - Agent sağlık, dosya/dizin tarama ve etkin taramayı iptal komutları.
 - Akış halinde SHA-256, dosya boyutu, dosya sayısı, dizin derinliği ve reparse point/symlink kontrolleri.
 - Kesin SHA-256 eşleşmesi yapan bellek içi tehdit indeksi.
+- Kanonik veri gösterimi, kaynak kökeni ve Ed25519 `verify_strict` kontrollü imzalı paket okuyucusu.
+- Monoton yayın sırası ile eski paket yükleme girişiminin reddedilmesi.
 
 ## Doğrulanan davranış
 
@@ -22,7 +24,7 @@ dosyanın güvenli olduğu iddia edilmez.
 
 ## Devam eden iş
 
-- Ed25519 doğrulamalı, monoton sürümlü tehdit veritabanı paketi.
+- Doğrulanmış paket için `staging -> activation -> rollback` dosya yaşam döngüsü.
 - Windows named pipe kullanıcı ACL'i ve eş süreç kimliği kontrolü.
 - Agent yaşam döngüsünün Tauri tarafından yönetilmesi.
 - Gerçek tarama akışının masaüstü arayüzüne bağlanması.
