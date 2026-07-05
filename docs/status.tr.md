@@ -14,6 +14,7 @@ Son güncelleme: 6 Temmuz 2026
 - Kesin SHA-256 eşleşmesi yapan bellek içi tehdit indeksi.
 - Kanonik veri gösterimi, kaynak kökeni ve Ed25519 `verify_strict` kontrollü imzalı paket okuyucusu.
 - Monoton yayın sırası ile eski paket yükleme girişiminin reddedilmesi.
+- Doğrulanmış paket için staging, ikinci doğrulama, etkinleştirme, yarım işlem toparlama ve son-bilinen-iyi geri alma.
 
 ## Doğrulanan davranış
 
@@ -24,7 +25,7 @@ dosyanın güvenli olduğu iddia edilmez.
 
 ## Devam eden iş
 
-- Doğrulanmış paket için `staging -> activation -> rollback` dosya yaşam döngüsü.
+- Son kabul edilen yayın sırasının işletim sistemi tarafından korunan kalıcı kaydı.
 - Windows named pipe kullanıcı ACL'i ve eş süreç kimliği kontrolü.
 - Agent yaşam döngüsünün Tauri tarafından yönetilmesi.
 - Gerçek tarama akışının masaüstü arayüzüne bağlanması.

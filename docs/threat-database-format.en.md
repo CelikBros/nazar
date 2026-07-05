@@ -28,8 +28,16 @@ Numbers are big-endian and strings are length-prefixed UTF-8. The client perform
 Ed25519 verification using only a pinned root public key. The private key and signing
 operation remain outside the client repository.
 
+## Local package lifecycle
+
+A verified package is first written to a private temporary file, synchronized to disk,
+and published as `staged.etdb`. It is verified again from disk before activation. The
+current `active.etdb` is preserved as `previous.etdb`; interrupted move operations are
+recovered on the next open. An explicit rollback swaps the active and previous packages
+to return to the last-known-good release.
+
 ## Current boundary
 
-Package parsing, canonicalization, signature validation, and monotonic sequence checks
-are implemented. Atomic activation and local last-known-good rollback are the next
-implementation step.
+The Windows directory ACL and an operating-system-protected persistent record of the
+last accepted release sequence are not implemented yet. Current rollback protection
+uses the signed active package and the minimum sequence supplied by the caller.

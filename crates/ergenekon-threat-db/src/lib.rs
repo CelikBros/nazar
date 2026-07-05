@@ -2,6 +2,10 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use ergenekon_core::{ThreatLookup, ThreatMatch};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use thiserror::Error;
 
 const SHA256_HEX_BYTES: usize = 64;
@@ -14,6 +18,11 @@ const MAX_PACKAGE_RECORDS: usize = 5_000_000;
 const SIGNATURE_HEX_BYTES: usize = 128;
 const DATABASE_FORMAT_VERSION: u16 = 1;
 const SIGNING_DOMAIN: &[u8] = b"ergenekon-threat-database-v1\0";
+const ACTIVE_PACKAGE_NAME: &str = "active.etdb";
+const PREVIOUS_PACKAGE_NAME: &str = "previous.etdb";
+const STAGED_PACKAGE_NAME: &str = "staged.etdb";
+const SWAP_PACKAGE_NAME: &str = "swap.etdb";
+static TEMPORARY_FILE_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -187,6 +196,258 @@ impl PackageVerifier {
             created_at_unix,
         })
     }
+
+    pub fn with_minimum_release_sequence(self, minimum_release_sequence: u64) -> Self {
+        Self {
+            verifying_key: self.verifying_key,
+            minimum_release_sequence,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseReleaseSummary {
+    pub version: String,
+    pub release_sequence: u64,
+    pub signature_count: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ThreatDatabaseStore {
+    root: PathBuf,
+}
+
+impl ThreatDatabaseStore {
+    pub fn open(root: impl Into<PathBuf>) -> Result<Self, StoreError> {
+        let store = Self { root: root.into() };
+        store.ensure_root()?;
+        store.recover()?;
+        Ok(store)
+    }
+
+    pub fn stage(
+        &self,
+        package_bytes: &[u8],
+        verifier: PackageVerifier,
+    ) -> Result<DatabaseReleaseSummary, StoreError> {
+        let active = self.load_optional(
+            &self.active_path(),
+            verifier.with_minimum_release_sequence(0),
+        )?;
+        let minimum = match active {
+            Some(active) => active
+                .release_sequence
+                .checked_add(1)
+                .ok_or(StoreError::ReleaseSequenceExhausted)?,
+            None => verifier.minimum_release_sequence,
+        }
+        .max(verifier.minimum_release_sequence);
+        let verified = verifier
+            .with_minimum_release_sequence(minimum)
+            .verify_json(package_bytes)?;
+
+        self.write_staged(package_bytes)?;
+        Ok(release_summary(&verified))
+    }
+
+    pub fn activate(
+        &self,
+        verifier: PackageVerifier,
+    ) -> Result<DatabaseReleaseSummary, StoreError> {
+        let active = self.load_optional(
+            &self.active_path(),
+            verifier.with_minimum_release_sequence(0),
+        )?;
+        let minimum = match active.as_ref() {
+            Some(active) => active
+                .release_sequence
+                .checked_add(1)
+                .ok_or(StoreError::ReleaseSequenceExhausted)?,
+            None => verifier.minimum_release_sequence,
+        }
+        .max(verifier.minimum_release_sequence);
+        let staged = self
+            .load_optional(
+                &self.staged_path(),
+                verifier.with_minimum_release_sequence(minimum),
+            )?
+            .ok_or(StoreError::NoStagedPackage)?;
+
+        remove_if_exists(&self.previous_path(), StoreOperation::RemovePrevious)?;
+        if active.is_some() {
+            fs::rename(self.active_path(), self.previous_path()).map_err(|source| {
+                StoreError::Io {
+                    operation: StoreOperation::MoveActiveToPrevious,
+                    source,
+                }
+            })?;
+        }
+
+        if let Err(source) = fs::rename(self.staged_path(), self.active_path()) {
+            if self.previous_path().exists() && !self.active_path().exists() {
+                let _ = fs::rename(self.previous_path(), self.active_path());
+            }
+            return Err(StoreError::Io {
+                operation: StoreOperation::ActivateStaged,
+                source,
+            });
+        }
+        sync_directory(&self.root)?;
+        Ok(release_summary(&staged))
+    }
+
+    pub fn load_active(&self, verifier: PackageVerifier) -> Result<VerifiedDatabase, StoreError> {
+        self.load_optional(&self.active_path(), verifier)?
+            .ok_or(StoreError::NoActivePackage)
+    }
+
+    pub fn rollback(
+        &self,
+        verifier: PackageVerifier,
+    ) -> Result<DatabaseReleaseSummary, StoreError> {
+        let previous = self
+            .load_optional(
+                &self.previous_path(),
+                verifier.with_minimum_release_sequence(0),
+            )?
+            .ok_or(StoreError::NoPreviousPackage)?;
+        self.load_optional(
+            &self.active_path(),
+            verifier.with_minimum_release_sequence(0),
+        )?
+        .ok_or(StoreError::NoActivePackage)?;
+
+        remove_if_exists(&self.swap_path(), StoreOperation::RemoveSwap)?;
+        fs::rename(self.active_path(), self.swap_path()).map_err(|source| StoreError::Io {
+            operation: StoreOperation::MoveActiveToSwap,
+            source,
+        })?;
+        if let Err(source) = fs::rename(self.previous_path(), self.active_path()) {
+            let _ = fs::rename(self.swap_path(), self.active_path());
+            return Err(StoreError::Io {
+                operation: StoreOperation::RestorePrevious,
+                source,
+            });
+        }
+        if let Err(source) = fs::rename(self.swap_path(), self.previous_path()) {
+            return Err(StoreError::Io {
+                operation: StoreOperation::PreserveReplacedActive,
+                source,
+            });
+        }
+        sync_directory(&self.root)?;
+        Ok(release_summary(&previous))
+    }
+
+    fn ensure_root(&self) -> Result<(), StoreError> {
+        fs::create_dir_all(&self.root).map_err(|source| StoreError::Io {
+            operation: StoreOperation::CreateRoot,
+            source,
+        })?;
+        let metadata = fs::symlink_metadata(&self.root).map_err(|source| StoreError::Io {
+            operation: StoreOperation::InspectRoot,
+            source,
+        })?;
+        if !metadata.is_dir() || is_link_or_reparse_point(&metadata) {
+            return Err(StoreError::UnsafeRoot);
+        }
+        Ok(())
+    }
+
+    fn recover(&self) -> Result<(), StoreError> {
+        if self.active_path().exists() {
+            if self.swap_path().exists() && !self.previous_path().exists() {
+                fs::rename(self.swap_path(), self.previous_path()).map_err(|source| {
+                    StoreError::Io {
+                        operation: StoreOperation::RecoverPrevious,
+                        source,
+                    }
+                })?;
+            }
+            return Ok(());
+        }
+
+        if self.previous_path().exists() {
+            fs::rename(self.previous_path(), self.active_path()).map_err(|source| {
+                StoreError::Io {
+                    operation: StoreOperation::RecoverActive,
+                    source,
+                }
+            })?;
+        } else if self.swap_path().exists() {
+            fs::rename(self.swap_path(), self.active_path()).map_err(|source| StoreError::Io {
+                operation: StoreOperation::RecoverActive,
+                source,
+            })?;
+        }
+        Ok(())
+    }
+
+    fn write_staged(&self, bytes: &[u8]) -> Result<(), StoreError> {
+        if bytes.len() > MAX_PACKAGE_BYTES {
+            return Err(StoreError::Package(PackageError::PackageTooLarge));
+        }
+        let temporary_path = self.root.join(format!(
+            ".staged-{}-{}.tmp",
+            std::process::id(),
+            TEMPORARY_FILE_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let write_result = (|| {
+            let mut file = open_private_temporary(&temporary_path)?;
+            file.write_all(bytes).map_err(|source| StoreError::Io {
+                operation: StoreOperation::WriteStaged,
+                source,
+            })?;
+            file.sync_all().map_err(|source| StoreError::Io {
+                operation: StoreOperation::SyncStaged,
+                source,
+            })?;
+            drop(file);
+            remove_if_exists(&self.staged_path(), StoreOperation::RemoveStaged)?;
+            fs::rename(&temporary_path, self.staged_path()).map_err(|source| StoreError::Io {
+                operation: StoreOperation::PublishStaged,
+                source,
+            })?;
+            sync_directory(&self.root)
+        })();
+
+        if write_result.is_err() {
+            let _ = fs::remove_file(&temporary_path);
+        }
+        write_result
+    }
+
+    fn load_optional(
+        &self,
+        path: &Path,
+        verifier: PackageVerifier,
+    ) -> Result<Option<VerifiedDatabase>, StoreError> {
+        let bytes = match read_bounded(path) {
+            Ok(bytes) => bytes,
+            Err(StoreError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        Ok(Some(verifier.verify_json(&bytes)?))
+    }
+
+    fn active_path(&self) -> PathBuf {
+        self.root.join(ACTIVE_PACKAGE_NAME)
+    }
+
+    fn previous_path(&self) -> PathBuf {
+        self.root.join(PREVIOUS_PACKAGE_NAME)
+    }
+
+    fn staged_path(&self) -> PathBuf {
+        self.root.join(STAGED_PACKAGE_NAME)
+    }
+
+    fn swap_path(&self) -> PathBuf {
+        self.root.join(SWAP_PACKAGE_NAME)
+    }
 }
 
 pub fn canonical_signing_bytes(payload: &DatabasePayload) -> Result<Vec<u8>, PackageError> {
@@ -254,6 +515,145 @@ pub enum PackageError {
     RecordsNotCanonical,
     #[error("package exceeds size limit / paket boyut sınırını aşıyor")]
     PackageTooLarge,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoreOperation {
+    ActivateStaged,
+    CreateRoot,
+    InspectPackage,
+    InspectRoot,
+    MoveActiveToPrevious,
+    MoveActiveToSwap,
+    OpenPackage,
+    OpenTemporary,
+    PreserveReplacedActive,
+    PublishStaged,
+    ReadPackage,
+    RecoverActive,
+    RecoverPrevious,
+    RemovePrevious,
+    RemoveStaged,
+    RemoveSwap,
+    RestorePrevious,
+    SyncDirectory,
+    SyncStaged,
+    WriteStaged,
+}
+
+#[derive(Debug, Error)]
+pub enum StoreError {
+    #[error("I/O failure during {operation:?} / {operation:?} sırasında G/Ç hatası")]
+    Io {
+        operation: StoreOperation,
+        #[source]
+        source: io::Error,
+    },
+    #[error("no active threat database package / etkin tehdit veritabanı paketi yok")]
+    NoActivePackage,
+    #[error("no previous threat database package / önceki tehdit veritabanı paketi yok")]
+    NoPreviousPackage,
+    #[error("no staged threat database package / hazırlanmış tehdit veritabanı paketi yok")]
+    NoStagedPackage,
+    #[error(transparent)]
+    Package(#[from] PackageError),
+    #[error("release sequence is exhausted / yayın sıra numarası tükendi")]
+    ReleaseSequenceExhausted,
+    #[error(
+        "database package is a link or reparse point / veritabanı paketi link veya reparse noktası"
+    )]
+    UnsafePackageFile,
+    #[error("database store root is unsafe / veritabanı depo kökü güvenli değil")]
+    UnsafeRoot,
+}
+
+fn release_summary(verified: &VerifiedDatabase) -> DatabaseReleaseSummary {
+    let database = verified.database.summary();
+    DatabaseReleaseSummary {
+        version: database.version.unwrap_or_default(),
+        release_sequence: verified.release_sequence,
+        signature_count: database.signature_count,
+    }
+}
+
+fn read_bounded(path: &Path) -> Result<Vec<u8>, StoreError> {
+    let path_metadata = fs::symlink_metadata(path).map_err(|source| StoreError::Io {
+        operation: StoreOperation::InspectPackage,
+        source,
+    })?;
+    if is_link_or_reparse_point(&path_metadata) || !path_metadata.is_file() {
+        return Err(StoreError::UnsafePackageFile);
+    }
+    if path_metadata.len() > MAX_PACKAGE_BYTES as u64 {
+        return Err(StoreError::Package(PackageError::PackageTooLarge));
+    }
+
+    let file = File::open(path).map_err(|source| StoreError::Io {
+        operation: StoreOperation::OpenPackage,
+        source,
+    })?;
+    let mut bytes = Vec::with_capacity(path_metadata.len() as usize);
+    file.take(MAX_PACKAGE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|source| StoreError::Io {
+            operation: StoreOperation::ReadPackage,
+            source,
+        })?;
+    if bytes.len() > MAX_PACKAGE_BYTES {
+        return Err(StoreError::Package(PackageError::PackageTooLarge));
+    }
+    Ok(bytes)
+}
+
+fn remove_if_exists(path: &Path, operation: StoreOperation) -> Result<(), StoreError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(StoreError::Io { operation, source }),
+    }
+}
+
+fn open_private_temporary(path: &Path) -> Result<File, StoreError> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path).map_err(|source| StoreError::Io {
+        operation: StoreOperation::OpenTemporary,
+        source,
+    })
+}
+
+#[cfg(unix)]
+fn sync_directory(path: &Path) -> Result<(), StoreError> {
+    File::open(path)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|source| StoreError::Io {
+            operation: StoreOperation::SyncDirectory,
+            source,
+        })
+}
+
+#[cfg(not(unix))]
+fn sync_directory(_path: &Path) -> Result<(), StoreError> {
+    Ok(())
+}
+
+#[cfg(windows)]
+fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    metadata.file_type().is_symlink()
+        || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
+    metadata.file_type().is_symlink()
 }
 
 fn decode_sha256(value: &str) -> Result<[u8; 32], DatabaseError> {
@@ -364,7 +764,7 @@ fn append_bounded(output: &mut Vec<u8>, value: &[u8]) -> Result<(), PackageError
 mod tests {
     use super::{
         DatabaseError, DatabasePayload, DatabaseSummary, ExactHashDatabase, ExactHashRecord,
-        PackageError, PackageVerifier, SignedDatabasePackage, SourceReference,
+        PackageError, PackageVerifier, SignedDatabasePackage, SourceReference, ThreatDatabaseStore,
         canonical_signing_bytes,
     };
     use ed25519_dalek::{Signer, SigningKey};
@@ -392,6 +792,14 @@ mod tests {
             created_at_unix: 1_783_296_000,
             records,
         }
+    }
+
+    fn payload_at(release_sequence: u64) -> DatabasePayload {
+        let mut value = payload(vec![record(HASH)]);
+        value.release_sequence = release_sequence;
+        value.version = format!("test-{release_sequence}");
+        value.created_at_unix += release_sequence;
+        value
     }
 
     fn signed_json(payload: DatabasePayload, signing_key: &SigningKey) -> Vec<u8> {
@@ -499,6 +907,97 @@ mod tests {
             canonical_signing_bytes(&payload(vec![record(HASH), record(second_hash)]))
                 .expect_err("unsorted records must fail"),
             PackageError::RecordsNotCanonical
+        );
+    }
+
+    #[test]
+    fn store_stages_activates_and_rolls_back_verified_packages() {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let store = ThreatDatabaseStore::open(directory.path().join("database"))
+            .expect("store should open");
+        let signing_key = SigningKey::from_bytes(&[7_u8; 32]);
+        let verifier = PackageVerifier::new(signing_key.verifying_key().to_bytes(), 0)
+            .expect("public key should be valid");
+
+        let first = signed_json(payload_at(1), &signing_key);
+        assert_eq!(
+            store
+                .stage(&first, verifier)
+                .expect("first package should stage")
+                .release_sequence,
+            1
+        );
+        store
+            .activate(verifier)
+            .expect("first package should activate");
+
+        let second = signed_json(payload_at(2), &signing_key);
+        store
+            .stage(&second, verifier)
+            .expect("second package should stage");
+        store
+            .activate(verifier)
+            .expect("second package should activate");
+        assert_eq!(
+            store
+                .load_active(verifier)
+                .expect("active package should load")
+                .release_sequence,
+            2
+        );
+
+        assert_eq!(
+            store
+                .rollback(verifier)
+                .expect("previous package should be restored")
+                .release_sequence,
+            1
+        );
+        assert_eq!(
+            store
+                .load_active(verifier)
+                .expect("rolled-back package should load")
+                .release_sequence,
+            1
+        );
+    }
+
+    #[test]
+    fn store_rejects_a_nonincreasing_release() {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let store = ThreatDatabaseStore::open(directory.path().join("database"))
+            .expect("store should open");
+        let signing_key = SigningKey::from_bytes(&[7_u8; 32]);
+        let verifier = PackageVerifier::new(signing_key.verifying_key().to_bytes(), 0)
+            .expect("public key should be valid");
+        let first = signed_json(payload_at(1), &signing_key);
+        store.stage(&first, verifier).expect("package should stage");
+        store.activate(verifier).expect("package should activate");
+
+        assert!(store.stage(&first, verifier).is_err());
+    }
+
+    #[test]
+    fn store_recovers_previous_package_when_activation_was_interrupted() {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let root = directory.path().join("database");
+        let store = ThreatDatabaseStore::open(&root).expect("store should open");
+        let signing_key = SigningKey::from_bytes(&[7_u8; 32]);
+        let verifier = PackageVerifier::new(signing_key.verifying_key().to_bytes(), 0)
+            .expect("public key should be valid");
+        let first = signed_json(payload_at(1), &signing_key);
+        store.stage(&first, verifier).expect("package should stage");
+        store.activate(verifier).expect("package should activate");
+        std::fs::rename(store.active_path(), store.previous_path())
+            .expect("interrupted state should be simulated");
+
+        let recovered = ThreatDatabaseStore::open(&root).expect("store should recover");
+        assert_eq!(
+            recovered
+                .load_active(verifier)
+                .expect("recovered package should load")
+                .release_sequence,
+            1
         );
     }
 }
