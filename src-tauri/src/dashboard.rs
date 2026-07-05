@@ -51,7 +51,7 @@ pub enum ModuleId {
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ModuleState {
-    Foundation,
+    InDevelopment,
     Planned,
 }
 
@@ -89,7 +89,7 @@ impl DashboardSnapshot {
             modules: vec![
                 SecurityModule {
                     id: ModuleId::Scanner,
-                    state: ModuleState::Foundation,
+                    state: ModuleState::InDevelopment,
                 },
                 SecurityModule {
                     id: ModuleId::Realtime,
@@ -130,7 +130,7 @@ mod tests {
         let snapshot = DashboardSnapshot::initial();
 
         assert_eq!(snapshot.modules.len(), 4);
-        assert_eq!(snapshot.modules[0].state, ModuleState::Foundation);
+        assert_eq!(snapshot.modules[0].state, ModuleState::InDevelopment);
         assert!(
             snapshot.modules[1..]
                 .iter()

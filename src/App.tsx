@@ -4,7 +4,7 @@ import { detectLanguage, translate, type Language, type TranslationKey } from ".
 import "./App.css";
 
 type ModuleId = "scanner" | "realtime" | "firewall" | "vpn";
-type ModuleState = "foundation" | "planned";
+type ModuleState = "in_development" | "planned";
 
 type DashboardSnapshot = {
   productName: string;
@@ -253,9 +253,6 @@ function App() {
               </button>
             ))}
           </div>
-          <button aria-label={t("settingsComingSoon")} className="icon-button" disabled type="button">
-            <Icon name="settings" />
-          </button>
         </header>
 
         <div className="dashboard">
@@ -267,12 +264,14 @@ function App() {
               </div>
               <h1 id="protection-title">{t("protectionTitle")}</h1>
               <p>{t("protectionDescription")}</p>
-              <div className="hero__actions">
-                <button className="primary-button" disabled type="button">
+              <div className="milestone-note">
+                <div className="milestone-note__icon">
                   <Icon name="scan" size={18} />
-                  {t("quickScan")}
-                </button>
-                <span>{t("scanUnavailable")}</span>
+                </div>
+                <div>
+                  <span>{t("quickScan")}</span>
+                  <strong>{t("scanUnavailable")}</strong>
+                </div>
               </div>
             </div>
             <div className="hero-shield" aria-hidden="true">
@@ -304,7 +303,7 @@ function App() {
                       <p>{t(content.descriptionKey)}</p>
                     </div>
                     <span className={`state-badge state-badge--${module.state}`}>
-                      {t(module.state === "foundation" ? "stateFoundation" : "statePlanned")}
+                      {t(module.state === "in_development" ? "stateFoundation" : "statePlanned")}
                     </span>
                   </article>
                 );
