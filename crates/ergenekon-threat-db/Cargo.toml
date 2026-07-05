@@ -1,0 +1,11 @@
+[package]
+name = "ergenekon-threat-db"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Ergenekon threat database reader and verifier / Ergenekon tehdit veritabanı okuyucusu ve doğrulayıcısı"
+
+[dependencies]
+serde.workspace = true

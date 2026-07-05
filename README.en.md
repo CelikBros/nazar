@@ -20,6 +20,7 @@ This repository currently contains the first desktop foundation of the product.
 - [Initial architecture](docs/architecture.en.md)
 - [Development roadmap](docs/roadmap.en.md)
 - [Threat model](docs/threat-model.en.md)
+- [Local IPC protocol](docs/ipc-protocol.en.md)
 - [Third-party threat data policy](docs/third-party-data-policy.en.md)
 
 ## Security boundary
@@ -40,8 +41,8 @@ npm run tauri dev
 
 ```powershell
 npm run build
-cargo test --manifest-path src-tauri/Cargo.toml
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 ## Documentation standard

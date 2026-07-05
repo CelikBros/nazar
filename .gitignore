@@ -10,6 +10,7 @@ node_modules
 dist
 dist-ssr
 *.local
+target
 src-tauri/target
 .agents/
 .codex/

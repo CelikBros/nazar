@@ -1,0 +1,11 @@
+[package]
+name = "ergenekon-core"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Platform-independent Ergenekon scan core / Platformdan bağımsız Ergenekon tarama çekirdeği"
+
+[dependencies]
+serde.workspace = true

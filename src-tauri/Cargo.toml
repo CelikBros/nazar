@@ -1,10 +1,11 @@
 [package]
 name = "ergenekon"
-version = "0.1.0"
+version.workspace = true
 description = "Ergenekon cross-platform cybersecurity desktop application / Ergenekon platformlar arası siber güvenlik masaüstü uygulaması"
-authors = ["CELIKBROS"]
-edition = "2024"
-license = "MPL-2.0"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [lib]
 name = "ergenekon_lib"
@@ -15,4 +16,4 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
-serde = { version = "1", features = ["derive"] }
+serde.workspace = true

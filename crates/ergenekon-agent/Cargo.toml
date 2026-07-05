@@ -1,0 +1,16 @@
+[package]
+name = "ergenekon-agent"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Separate local Ergenekon security Agent / Ayrı yerel Ergenekon güvenlik Agent süreci"
+
+[dependencies]
+ergenekon-core = { path = "../ergenekon-core" }
+ergenekon-protocol = { path = "../ergenekon-protocol" }
+ergenekon-threat-db = { path = "../ergenekon-threat-db" }
+interprocess.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

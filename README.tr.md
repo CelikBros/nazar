@@ -20,6 +20,7 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
 - [Başlangıç mimarisi](docs/architecture.tr.md)
 - [Geliştirme yol haritası](docs/roadmap.tr.md)
 - [Tehdit modeli](docs/threat-model.tr.md)
+- [Yerel IPC protokolü](docs/ipc-protocol.tr.md)
 - [Üçüncü taraf tehdit verisi politikası](docs/third-party-data-policy.tr.md)
 
 ## Güven sınırı
@@ -40,8 +41,8 @@ npm run tauri dev
 
 ```powershell
 npm run build
-cargo test --manifest-path src-tauri/Cargo.toml
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 ## Belge standardı
