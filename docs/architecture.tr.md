@@ -1,0 +1,43 @@
+# Ergenekon başlangıç mimarisi
+
+[English](architecture.en.md)
+
+Bu belge ilk masaüstü temelinin sınırlarını tanımlar. Planlanan bir modül,
+uygulanmış veya koruma sağlıyor gibi gösterilmez.
+
+## Bileşenler
+
+### Desktop UI
+
+Tauri 2, React ve TypeScript tabanlı ayrıcalıksız kullanıcı arayüzüdür. Uzak web
+içeriği yüklemez; shell, dosya sistemi veya URL açma yetkisine sahip değildir.
+
+### Tauri bridge
+
+Arayüz ile Rust arasındaki dar komut sınırıdır. Mevcut sürüm yalnızca dil bağımsız
+dashboard durumunu okur. Güvenlik kararları frontend tarafından verilmez.
+
+### Ergenekon Agent
+
+Tarama, gerçek zamanlı koruma, karantina, firewall ve VPN işlemlerini yürütecek
+gelecekteki ayrı sistem servisidir. Tauri sürecinin içine gömülmeyecektir.
+
+### Threat database
+
+İmzalanmış, sürümlenmiş ve geri alınabilir Ergenekon tehdit veritabanıdır. Ham
+üçüncü taraf verisi doğrudan istemcilere gönderilmeyecektir.
+
+## Değişmez güvenlik kuralları
+
+1. GUI yönetici veya root yetkisiyle çalışmaz.
+2. Frontend sır, imza anahtarı veya üçüncü taraf API anahtarı tutmaz.
+3. IPC mesajları şemalı, kapsamı dar ve servis tarafında doğrulanmış olur.
+4. Güncellemeler uygulanmadan önce kriptografik olarak doğrulanır.
+5. Motor etkin değilken arayüz kullanıcıya korunduğunu söylemez.
+6. İşletim sistemine özel ayrıcalıklı kod ortak GUI katmanından ayrılır.
+
+## Platform yönü
+
+- Windows: Rust kullanıcı modu servisi, ileride minifilter ve WFP entegrasyonu.
+- macOS: Rust çekirdeği, Endpoint Security ve Network Extension köprüsü.
+- Linux: Rust systemd servisi, fanotify ve nftables entegrasyonu.

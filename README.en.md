@@ -1,0 +1,49 @@
+# Ergenekon
+
+[Türkçe](README.tr.md)
+
+Ergenekon is an open-core cybersecurity platform for Windows, macOS, and Linux.
+This repository currently contains the first desktop foundation of the product.
+
+## Current foundation
+
+- Tauri 2 desktop shell
+- Unprivileged React and TypeScript user interface
+- Built-in Turkish and English interface infrastructure
+- Language-neutral, typed status model provided by Rust
+- Strict Content Security Policy with no remote content
+- Minimal capability without shell, file system, or URL opener permissions
+- Honest setup state for modules that are not active yet
+
+See the [architecture document](docs/architecture.en.md) for technical boundaries.
+
+## Security boundary
+
+The Tauri process is only the user interface. Privileged operations such as the
+scanning engine, real-time protection, firewall, and VPN will run in a separate
+Ergenekon Agent process in later phases. The interface will reach that service
+through narrow and validated local IPC messages.
+
+## Development
+
+```powershell
+npm install
+npm run tauri dev
+```
+
+## Verification
+
+```powershell
+npm run build
+cargo test --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+```
+
+## Documentation standard
+
+File and folder names are in English. Explanatory documents are maintained as
+matching Turkish (`*.tr.md`) and English (`*.en.md`) versions.
+
+## License
+
+The source code is released under the [Mozilla Public License 2.0](LICENSE).

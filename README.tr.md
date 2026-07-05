@@ -1,0 +1,49 @@
+# Ergenekon
+
+[English](README.en.md)
+
+Ergenekon; Windows, macOS ve Linux için geliştirilen, açık kaynak çekirdekli bir
+siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini içerir.
+
+## Mevcut temel
+
+- Tauri 2 masaüstü kabuğu
+- React ve TypeScript ile ayrıcalıksız kullanıcı arayüzü
+- Türkçe ve İngilizce yerleşik arayüz altyapısı
+- Rust tarafından sağlanan, dile bağımlı olmayan tipli durum modeli
+- Uzak içerik yüklemeyen sıkı Content Security Policy
+- Shell, dosya sistemi ve URL açma izinleri bulunmayan minimal capability
+- Henüz etkin olmayan modüller için dürüst hazırlık durumu
+
+Teknik sınırlar için [mimari belgesine](docs/architecture.tr.md) bakın.
+
+## Güven sınırı
+
+Tauri süreci yalnızca kullanıcı arayüzüdür. Tarama motoru, gerçek zamanlı koruma,
+firewall ve VPN gibi ayrıcalıklı işlemler ilerleyen aşamalarda ayrı bir Ergenekon
+Agent sürecinde çalışacaktır. Arayüz bu servise dar ve doğrulanan yerel IPC
+mesajlarıyla erişecektir.
+
+## Geliştirme
+
+```powershell
+npm install
+npm run tauri dev
+```
+
+## Doğrulama
+
+```powershell
+npm run build
+cargo test --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+```
+
+## Belge standardı
+
+Dosya ve klasör adları İngilizcedir. Açıklayıcı belgeler Türkçe (`*.tr.md`) ve
+İngilizce (`*.en.md`) eşleriyle birlikte tutulur.
+
+## Lisans
+
+Kaynak kod [Mozilla Public License 2.0](LICENSE) ile yayımlanır.
