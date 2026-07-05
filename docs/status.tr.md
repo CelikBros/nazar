@@ -15,6 +15,7 @@ Son güncelleme: 6 Temmuz 2026
 - Kanonik veri gösterimi, kaynak kökeni ve Ed25519 `verify_strict` kontrollü imzalı paket okuyucusu.
 - Monoton yayın sırası ile eski paket yükleme girişiminin reddedilmesi.
 - Doğrulanmış paket için staging, ikinci doğrulama, etkinleştirme, yarım işlem toparlama ve son-bilinen-iyi geri alma.
+- Windows named pipe için korumalı sahip DACL'i, eş süreç PID sorgusu ve kullanıcı SID eşleştirmesi.
 
 ## Doğrulanan davranış
 
@@ -26,7 +27,7 @@ dosyanın güvenli olduğu iddia edilmez.
 ## Devam eden iş
 
 - Son kabul edilen yayın sırasının işletim sistemi tarafından korunan kalıcı kaydı.
-- Windows named pipe kullanıcı ACL'i ve eş süreç kimliği kontrolü.
+- Gelecekteki ayrıcalıklı servis için kurulumla yönetilen izinli kullanıcı SID politikası.
 - Agent yaşam döngüsünün Tauri tarafından yönetilmesi.
 - Gerçek tarama akışının masaüstü arayüzüne bağlanması.
 

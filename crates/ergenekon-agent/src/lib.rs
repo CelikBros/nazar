@@ -18,6 +18,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use thiserror::Error;
 
+#[cfg(windows)]
+use interprocess::os::windows::{
+    local_socket::ListenerOptionsExt, security_descriptor::SecurityDescriptor,
+};
+#[cfg(windows)]
+use widestring::U16CString;
+
 const INVALID_REQUEST_ID: &str = "invalid";
 const MAX_ENDPOINT_BYTES: usize = 120;
 const MAX_ACTIVE_SCANS: usize = 2;
@@ -30,6 +37,8 @@ pub enum AgentError {
     InvalidScanConfiguration,
     #[error("invalid session token / geçersiz oturum anahtarı")]
     InvalidSessionToken,
+    #[error("IPC peer identity rejected / IPC eş kimliği reddedildi")]
+    UnauthorizedPeer,
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
@@ -187,6 +196,7 @@ pub fn serve(endpoint: &str, session_token: String) -> Result<(), AgentError> {
 
     loop {
         let stream = listener.accept()?;
+        validate_peer(&stream)?;
         let session = Arc::clone(&session);
         thread::Builder::new()
             .name("ergenekon-ipc".to_owned())
@@ -201,7 +211,151 @@ pub fn serve(endpoint: &str, session_token: String) -> Result<(), AgentError> {
 fn create_listener(endpoint: &str) -> Result<Listener, AgentError> {
     validate_endpoint(endpoint)?;
     let name = endpoint.to_ns_name::<GenericNamespaced>()?;
-    Ok(ListenerOptions::new().name(name).create_sync()?)
+    let options = ListenerOptions::new().name(name);
+    #[cfg(windows)]
+    let options = options.security_descriptor(current_owner_security_descriptor()?);
+    Ok(options.create_sync()?)
+}
+
+#[cfg(windows)]
+fn current_owner_security_descriptor() -> Result<SecurityDescriptor, AgentError> {
+    const SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)";
+    let value = U16CString::from_str(SDDL).map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("invalid built-in SDDL / geçersiz yerleşik SDDL: {error}"),
+        )
+    })?;
+    Ok(SecurityDescriptor::deserialize(&value)?)
+}
+
+#[cfg(windows)]
+fn validate_peer(stream: &Stream) -> Result<(), AgentError> {
+    let peer_pid = stream
+        .peer_creds()?
+        .pid()
+        .ok_or(AgentError::UnauthorizedPeer)?;
+    if windows_peer_has_same_user(peer_pid)? {
+        Ok(())
+    } else {
+        Err(AgentError::UnauthorizedPeer)
+    }
+}
+
+#[cfg(unix)]
+fn validate_peer(stream: &Stream) -> Result<(), AgentError> {
+    let peer_user = stream
+        .peer_creds()?
+        .euid()
+        .ok_or(AgentError::UnauthorizedPeer)?;
+    // SAFETY: geteuid has no pointer arguments or caller preconditions. / GÜVENLİK: geteuid işaretçi argümanı veya önkoşul taşımaz.
+    let current_user = unsafe { libc::geteuid() };
+    if peer_user == current_user {
+        Ok(())
+    } else {
+        Err(AgentError::UnauthorizedPeer)
+    }
+}
+
+#[cfg(not(any(windows, unix)))]
+fn validate_peer(_stream: &Stream) -> Result<(), AgentError> {
+    Err(AgentError::UnauthorizedPeer)
+}
+
+#[cfg(windows)]
+fn windows_peer_has_same_user(peer_pid: u32) -> Result<bool, AgentError> {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    // SAFETY: OpenProcess receives a PID reported by the connected named pipe and no raw pointers. / GÜVENLİK: OpenProcess bağlı named pipe tarafından bildirilen PID'yi alır ve ham işaretçi kullanmaz.
+    let peer_process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, peer_pid) };
+    if peer_process.is_null() {
+        return Err(io::Error::last_os_error().into());
+    }
+    let peer_process = WindowsHandle(peer_process);
+
+    // SAFETY: GetCurrentProcess returns a process pseudo-handle valid for token queries. / GÜVENLİK: GetCurrentProcess token sorguları için geçerli bir süreç sözde tutamacı döndürür.
+    let current_user = process_user_token(unsafe { GetCurrentProcess() })?;
+    let peer_user = process_user_token(peer_process.0)?;
+    let current_sid = token_user_sid(&current_user)?;
+    let peer_sid = token_user_sid(&peer_user)?;
+
+    // SAFETY: both SID pointers refer to TOKEN_USER buffers that stay alive for this call. / GÜVENLİK: iki SID işaretçisi de bu çağrı boyunca yaşayan TOKEN_USER tamponlarına aittir.
+    Ok(unsafe { windows_sys::Win32::Security::EqualSid(current_sid, peer_sid) } != 0)
+}
+
+#[cfg(windows)]
+struct WindowsHandle(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Drop for WindowsHandle {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: this wrapper uniquely owns the non-null Windows handle. / GÜVENLİK: bu sarmalayıcı null olmayan Windows tutamacını tekil olarak sahiplenir.
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn process_user_token(
+    process: windows_sys::Win32::Foundation::HANDLE,
+) -> Result<Vec<usize>, AgentError> {
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TokenUser};
+    use windows_sys::Win32::System::Threading::OpenProcessToken;
+
+    let mut token = std::ptr::null_mut();
+    // SAFETY: token is a valid out pointer and process is a live process handle or pseudo-handle. / GÜVENLİK: token geçerli bir çıkış işaretçisidir; process canlı süreç tutamacı veya sözde tutamaçtır.
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    let token = WindowsHandle(token);
+    let mut required = 0_u32;
+    // SAFETY: the first query intentionally supplies a null buffer to obtain the required size. / GÜVENLİK: ilk sorgu gerekli boyutu almak için bilerek null tampon verir.
+    unsafe {
+        GetTokenInformation(token.0, TokenUser, std::ptr::null_mut(), 0, &mut required);
+    }
+    if required == 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+
+    let word_size = std::mem::size_of::<usize>();
+    let word_count = (required as usize).div_ceil(word_size);
+    let mut buffer = vec![0_usize; word_count];
+    // SAFETY: buffer is aligned and has at least the byte length returned by the size query. / GÜVENLİK: tampon hizalıdır ve boyut sorgusunun döndürdüğü bayt uzunluğuna sahiptir.
+    if unsafe {
+        GetTokenInformation(
+            token.0,
+            TokenUser,
+            buffer.as_mut_ptr().cast(),
+            required,
+            &mut required,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error().into());
+    }
+    Ok(buffer)
+}
+
+#[cfg(windows)]
+fn token_user_sid(buffer: &[usize]) -> Result<*mut core::ffi::c_void, AgentError> {
+    use windows_sys::Win32::Security::{IsValidSid, TOKEN_USER};
+
+    if buffer.is_empty() {
+        return Err(AgentError::UnauthorizedPeer);
+    }
+    // SAFETY: process_user_token creates an aligned buffer containing a successful TOKEN_USER query. / GÜVENLİK: process_user_token başarılı TOKEN_USER sorgusunu içeren hizalı bir tampon oluşturur.
+    let sid = unsafe { (*(buffer.as_ptr().cast::<TOKEN_USER>())).User.Sid };
+    // SAFETY: SID points inside the live TOKEN_USER buffer. / GÜVENLİK: SID yaşayan TOKEN_USER tamponunun içini gösterir.
+    if sid.is_null() || unsafe { IsValidSid(sid) } == 0 {
+        Err(AgentError::UnauthorizedPeer)
+    } else {
+        Ok(sid)
+    }
 }
 
 #[cfg(test)]
@@ -209,6 +363,7 @@ fn serve_once(endpoint: &str, session_token: String) -> Result<(), AgentError> {
     let session = AgentSession::new(session_token)?;
     let listener = create_listener(endpoint)?;
     let stream = listener.accept()?;
+    validate_peer(&stream)?;
     handle_connection(stream, &session)
 }
 
@@ -461,6 +616,22 @@ mod tests {
         assert!(validate_endpoint("ergenekon-agent-123").is_ok());
         assert!(validate_endpoint("other-agent").is_err());
         assert!(validate_endpoint("ergenekon-agent/../../bad").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_pipe_descriptor_has_no_everyone_access() {
+        use interprocess::os::windows::security_descriptor::AsSecurityDescriptorExt;
+        use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
+
+        let descriptor = super::current_owner_security_descriptor()
+            .expect("security descriptor should be created");
+        let sddl = descriptor
+            .serialize(DACL_SECURITY_INFORMATION, |value| value.to_string_lossy())
+            .expect("security descriptor should serialize");
+
+        assert!(sddl.contains("OW"));
+        assert!(!sddl.contains("WD"));
     }
 
     #[test]

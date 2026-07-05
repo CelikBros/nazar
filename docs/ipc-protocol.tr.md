@@ -25,9 +25,14 @@ Oturum anahtarı 32 rastgele baytın 64 karakterlik küçük harfli hexadecimal
 gösterimidir. Gelecekteki masaüstü başlatıcısı her Agent oturumunda yeni anahtar
 üretir. Agent anahtarı sabit süreli karşılaştırmaya uygun bir kontrolle doğrular.
 
-Named pipe için açık Windows kullanıcı ACL'i ve eş süreç kimliği doğrulaması
-henüz uygulanmamıştır. Bu nedenle mevcut kanal geliştirme temelidir; ayrıcalıklı
-bir sistem servisi için henüz yeterli kabul edilmez.
+Windows named pipe korumalı DACL ile oluşturulur; SYSTEM, yöneticiler ve nesnenin
+sahibi dışında genel erişim verilmez. Bağlantıdan alınan eş süreç kimliği açılır
+ve kullanıcı SID'i Agent kullanıcısıyla karşılaştırılır. Unix platformlarında
+etkin kullanıcı kimliği karşılaştırılır.
+
+Bu model kullanıcı yetkili Agent içindir. Gelecekteki ayrıcalıklı sistem servisi,
+kurulum sırasında izin verilen kullanıcı SID'lerini ayrı bir servis politikasıyla
+tanımlamadan bu kanalı yeniden kullanmaz.
 
 ## Protokol sürümü 1
 

@@ -814,9 +814,12 @@ dependencies = [
  "ergenekon-protocol",
  "ergenekon-threat-db",
  "interprocess",
+ "libc",
  "serde_json",
  "tempfile",
  "thiserror 2.0.18",
+ "widestring",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -847,6 +850,7 @@ dependencies = [
  "hex",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.18",
 ]
 

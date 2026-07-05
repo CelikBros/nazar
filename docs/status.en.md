@@ -15,6 +15,7 @@ Last updated: July 6, 2026
 - Signed package reader with canonical data representation, provenance, and Ed25519 `verify_strict` validation.
 - Rejection of older packages through a monotonic release sequence.
 - Staging, second verification, activation, interrupted-operation recovery, and last-known-good rollback for verified packages.
+- Protected owner DACL, peer-process PID query, and user-SID matching for the Windows named pipe.
 
 ## Verified behavior
 
@@ -26,7 +27,7 @@ that the file is safe.
 ## Work in progress
 
 - An operating-system-protected persistent record of the last accepted release sequence.
-- Windows named-pipe user ACL and peer-process identity checks.
+- An installer-managed allowed-user SID policy for the future privileged service.
 - Agent lifecycle management from Tauri.
 - Connecting the real scan flow to the desktop interface.
 

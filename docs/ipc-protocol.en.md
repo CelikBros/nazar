@@ -25,9 +25,13 @@ The session token is the 64-character lowercase hexadecimal representation of 32
 bytes. The future desktop launcher generates a new token for every Agent session. The
 Agent validates it with a comparison suitable for constant-time checking.
 
-An explicit Windows user ACL and peer-process identity check for the named pipe have not
-yet been implemented. The current channel is therefore a development foundation and is
-not considered sufficient for a privileged system service.
+The Windows named pipe is created with a protected DACL that grants no general access
+outside SYSTEM, administrators, and the object owner. The peer process identifier from
+the connection is opened and its user SID is compared with the Agent user. Effective
+user identifiers are compared on Unix platforms.
+
+This model is for the user-privileged Agent. A future privileged system service will not
+reuse the channel until installation establishes a separate policy of allowed user SIDs.
 
 ## Protocol version 1
 
