@@ -6,6 +6,7 @@ pub const PROTOCOL_VERSION: u16 = 1;
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_REQUEST_ID_BYTES: usize = 64;
 pub const SESSION_TOKEN_HEX_BYTES: usize = 64;
+pub const MAX_PATH_BYTES: usize = 32_768;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -20,6 +21,21 @@ pub struct RequestEnvelope {
 #[serde(tag = "type", content = "payload", rename_all = "snake_case")]
 pub enum AgentRequest {
     Health,
+    ScanPath(ScanPathRequest),
+    CancelScan(CancelScanRequest),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanPathRequest {
+    pub scan_id: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelScanRequest {
+    pub scan_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -34,7 +50,16 @@ pub struct ResponseEnvelope {
 #[serde(tag = "type", content = "payload", rename_all = "snake_case")]
 pub enum AgentResponse {
     Health(HealthResponse),
+    ScanCompleted(ScanReportResponse),
+    CancellationRequested(CancellationResponse),
     Error(ErrorResponse),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CancellationResponse {
+    pub scan_id: String,
+    pub was_active: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -43,6 +68,49 @@ pub struct HealthResponse {
     pub agent_version: String,
     pub protocol_version: u16,
     pub platform: String,
+    pub database_version: Option<String>,
+    pub signature_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanReportResponse {
+    pub target: String,
+    pub files_seen: u64,
+    pub files_scanned: u64,
+    pub bytes_scanned: u64,
+    pub detections: Vec<DetectionResponse>,
+    pub issues: Vec<ScanIssueResponse>,
+    pub report_truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectionResponse {
+    pub path: String,
+    pub sha256: String,
+    pub signature_id: String,
+    pub threat_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanIssueResponse {
+    pub path: String,
+    pub code: ScanIssueCode,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanIssueCode {
+    DepthLimitReached,
+    EntryUnavailable,
+    FileChanged,
+    FileTooLarge,
+    FileUnavailable,
+    LinkOrReparsePointSkipped,
+    MetadataUnavailable,
+    UnsupportedFileType,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -54,10 +122,15 @@ pub struct ErrorResponse {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
+    AgentBusy,
     Unauthorized,
     UnsupportedProtocol,
     InvalidRequest,
+    InvalidPath,
     FrameTooLarge,
+    ScanCancelled,
+    ScanFailed,
+    ScanLimitExceeded,
 }
 
 #[derive(Debug, Error)]

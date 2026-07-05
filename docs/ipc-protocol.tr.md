@@ -31,5 +31,9 @@ bir sistem servisi için henüz yeterli kabul edilmez.
 
 ## Protokol sürümü 1
 
-Uygulanan tek komut `health` komutudur. Yanıt Agent sürümünü, protokol sürümünü
-ve platformu verir. Tarama komutları ayrı bir protokol değişikliğiyle eklenecektir.
+- `health`: Agent, protokol, platform ve etkin veritabanı durumunu verir.
+- `scan_path`: Sınırlı dosya veya dizin taraması başlatır ve tamamlanma raporu döndürür.
+- `cancel_scan`: Ayrı bir IPC bağlantısından etkin taramanın iptal anahtarını tetikler.
+
+Agent aynı anda en fazla iki taramayı kaydeder. Sonraki protokol değişikliğinde
+ilerleme olayları ve masaüstü yaşam döngüsü mesajları eklenecektir.

@@ -1,0 +1,33 @@
+# Current Ergenekon development status
+
+[Türkçe](status.tr.md)
+
+Last updated: July 6, 2026
+
+## Completed foundation
+
+- M0 architecture, threat model, roadmap, and third-party data policy.
+- Rust workspace and `core`, `protocol`, `agent`, and `threat-db` crate boundaries.
+- Versioned local IPC with a 64 KiB bound and session-token authentication.
+- Agent health, file/directory scan, and active-scan cancellation commands.
+- Streaming SHA-256 plus file-size, file-count, directory-depth, and reparse-point/symlink controls.
+- In-memory threat index using exact SHA-256 matching.
+
+## Verified behavior
+
+The local Windows Agent has answered a health request over real IPC and scanned the
+repository `README.md` file. Because the development database is empty, this result
+only proves that the hash was calculated and no known match existed; it does not claim
+that the file is safe.
+
+## Work in progress
+
+- Monotonically versioned threat database packages with Ed25519 verification.
+- Windows named-pipe user ACL and peer-process identity checks.
+- Agent lifecycle management from Tauri.
+- Connecting the real scan flow to the desktop interface.
+
+## Areas that do not provide protection yet
+
+Real-time protection, automatic quarantine, firewall, VPN, cloud reputation, and the
+behavior engine have not been implemented.

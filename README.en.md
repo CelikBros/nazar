@@ -11,6 +11,8 @@ This repository currently contains the first desktop foundation of the product.
 - Unprivileged React and TypeScript user interface
 - Built-in Turkish and English interface infrastructure
 - Language-neutral, typed status model provided by Rust
+- Separate Ergenekon Agent process and versioned local IPC protocol
+- First bounded file/directory scan core with SHA-256 matching
 - Strict Content Security Policy with no remote content
 - Minimal capability without shell, file system, or URL opener permissions
 - Honest setup state for modules that are not active yet
@@ -21,6 +23,7 @@ This repository currently contains the first desktop foundation of the product.
 - [Development roadmap](docs/roadmap.en.md)
 - [Threat model](docs/threat-model.en.md)
 - [Local IPC protocol](docs/ipc-protocol.en.md)
+- [Current development status](docs/status.en.md)
 - [Third-party threat data policy](docs/third-party-data-policy.en.md)
 
 ## Security boundary

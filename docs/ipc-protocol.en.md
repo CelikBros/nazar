@@ -31,5 +31,9 @@ not considered sufficient for a privileged system service.
 
 ## Protocol version 1
 
-The only implemented command is `health`. Its response contains the Agent version,
-protocol version, and platform. Scan commands will be added as a separate protocol change.
+- `health`: returns Agent, protocol, platform, and active database status.
+- `scan_path`: starts a bounded file or directory scan and returns a completion report.
+- `cancel_scan`: triggers the cancellation token of an active scan over a separate IPC connection.
+
+The Agent registers at most two concurrent scans. Progress events and desktop lifecycle
+messages will be added in a later protocol change.

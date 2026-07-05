@@ -1,4 +1,4 @@
-use ergenekon_agent::{request_health, serve};
+use ergenekon_agent::{request_cancel, request_health, request_scan, serve};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -21,9 +21,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let response = request_health(endpoint, token.clone())?;
             println!("{}", serde_json::to_string(&response)?);
         }
+        [command, endpoint, token, path] if command == "scan" => {
+            let response = request_scan(
+                endpoint,
+                token.clone(),
+                "cli-scan-1".to_owned(),
+                path.clone(),
+            )?;
+            println!("{}", serde_json::to_string(&response)?);
+        }
+        [command, endpoint, token, scan_id] if command == "cancel" => {
+            let response = request_cancel(endpoint, token.clone(), scan_id.clone())?;
+            println!("{}", serde_json::to_string(&response)?);
+        }
         _ => {
             return Err(
-                "usage / kullanım: ergenekon-agent <serve|health> <endpoint> <64-char-session-token>"
+                "usage / kullanım: ergenekon-agent <serve|health|scan|cancel> <endpoint> <64-char-session-token> [path-or-scan-id]"
                     .into(),
             );
         }

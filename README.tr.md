@@ -11,6 +11,8 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
 - React ve TypeScript ile ayrıcalıksız kullanıcı arayüzü
 - Türkçe ve İngilizce yerleşik arayüz altyapısı
 - Rust tarafından sağlanan, dile bağımlı olmayan tipli durum modeli
+- Ayrı Ergenekon Agent süreci ve sürümlü yerel IPC protokolü
+- Sınırlı dosya/dizin okuma ve SHA-256 eşleştirmeli ilk tarama çekirdeği
 - Uzak içerik yüklemeyen sıkı Content Security Policy
 - Shell, dosya sistemi ve URL açma izinleri bulunmayan minimal capability
 - Henüz etkin olmayan modüller için dürüst hazırlık durumu
@@ -21,6 +23,7 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
 - [Geliştirme yol haritası](docs/roadmap.tr.md)
 - [Tehdit modeli](docs/threat-model.tr.md)
 - [Yerel IPC protokolü](docs/ipc-protocol.tr.md)
+- [Güncel geliştirme durumu](docs/status.tr.md)
 - [Üçüncü taraf tehdit verisi politikası](docs/third-party-data-policy.tr.md)
 
 ## Güven sınırı

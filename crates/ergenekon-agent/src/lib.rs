@@ -1,21 +1,33 @@
-use ergenekon_protocol::{
-    AgentRequest, AgentResponse, ErrorCode, ErrorResponse, HealthResponse, PROTOCOL_VERSION,
-    ProtocolError, RequestEnvelope, ResponseEnvelope, SESSION_TOKEN_HEX_BYTES, decode_request,
-    read_frame, write_frame,
+use ergenekon_core::{
+    CancellationToken, ScanError, ScanIssueCode as CoreScanIssueCode, ScanLimits, Scanner,
 };
+use ergenekon_protocol::{
+    AgentRequest, AgentResponse, CancelScanRequest, CancellationResponse, DetectionResponse,
+    ErrorCode, ErrorResponse, HealthResponse, MAX_PATH_BYTES, PROTOCOL_VERSION, ProtocolError,
+    RequestEnvelope, ResponseEnvelope, SESSION_TOKEN_HEX_BYTES, ScanIssueCode, ScanIssueResponse,
+    ScanPathRequest, ScanReportResponse, decode_request, read_frame, write_frame,
+};
+use ergenekon_threat_db::ExactHashDatabase;
 use interprocess::local_socket::{
     GenericNamespaced, Listener, ListenerOptions, Stream, prelude::*,
 };
+use std::collections::HashMap;
 use std::io::{self, BufReader};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::thread;
 use thiserror::Error;
 
 const INVALID_REQUEST_ID: &str = "invalid";
 const MAX_ENDPOINT_BYTES: usize = 120;
+const MAX_ACTIVE_SCANS: usize = 2;
 
 #[derive(Debug, Error)]
 pub enum AgentError {
     #[error("invalid endpoint name / geçersiz uç nokta adı")]
     InvalidEndpoint,
+    #[error("invalid scan configuration / geçersiz tarama yapılandırması")]
+    InvalidScanConfiguration,
     #[error("invalid session token / geçersiz oturum anahtarı")]
     InvalidSessionToken,
     #[error(transparent)]
@@ -27,14 +39,32 @@ pub enum AgentError {
 #[derive(Debug, Clone)]
 pub struct AgentSession {
     expected_token: String,
+    database: Arc<ExactHashDatabase>,
+    scanner: Scanner<Arc<ExactHashDatabase>>,
+    active_scans: Arc<Mutex<HashMap<String, CancellationToken>>>,
 }
 
 impl AgentSession {
     pub fn new(expected_token: String) -> Result<Self, AgentError> {
+        Self::with_database(expected_token, ExactHashDatabase::empty_for_development())
+    }
+
+    pub fn with_database(
+        expected_token: String,
+        database: ExactHashDatabase,
+    ) -> Result<Self, AgentError> {
         if !is_valid_session_token(&expected_token) {
             return Err(AgentError::InvalidSessionToken);
         }
-        Ok(Self { expected_token })
+        let database = Arc::new(database);
+        let scanner = Scanner::new(Arc::clone(&database), ScanLimits::default())
+            .map_err(|_| AgentError::InvalidScanConfiguration)?;
+        Ok(Self {
+            expected_token,
+            database,
+            scanner,
+            active_scans: Arc::new(Mutex::new(HashMap::new())),
+        })
     }
 
     pub fn handle(&self, request: RequestEnvelope) -> ResponseEnvelope {
@@ -54,26 +84,117 @@ impl AgentSession {
         }
 
         match request.request {
-            AgentRequest::Health => ResponseEnvelope {
+            AgentRequest::Health => {
+                let summary = self.database.summary();
+                ResponseEnvelope {
+                    protocol_version: PROTOCOL_VERSION,
+                    request_id,
+                    response: AgentResponse::Health(HealthResponse {
+                        agent_version: env!("CARGO_PKG_VERSION").to_owned(),
+                        protocol_version: PROTOCOL_VERSION,
+                        platform: std::env::consts::OS.to_owned(),
+                        database_version: (summary.signature_count > 0)
+                            .then_some(summary.version)
+                            .flatten(),
+                        signature_count: summary.signature_count,
+                    }),
+                }
+            }
+            AgentRequest::ScanPath(scan) => self.scan_path(request_id, scan),
+            AgentRequest::CancelScan(cancel) => self.cancel_scan(request_id, cancel),
+        }
+    }
+
+    fn scan_path(&self, request_id: String, scan: ScanPathRequest) -> ResponseEnvelope {
+        if validated_request_id(&scan.scan_id).is_none() || !is_valid_path(&scan.path) {
+            return error_response(request_id, ErrorCode::InvalidPath);
+        }
+
+        let cancellation = match self.register_scan(&scan.scan_id) {
+            Ok(cancellation) => cancellation,
+            Err(code) => return error_response(request_id, code),
+        };
+
+        let result = self.scanner.scan_path(Path::new(&scan.path), &cancellation);
+        self.unregister_scan(&scan.scan_id);
+
+        match result {
+            Ok(report) => ResponseEnvelope {
                 protocol_version: PROTOCOL_VERSION,
                 request_id,
-                response: AgentResponse::Health(HealthResponse {
-                    agent_version: env!("CARGO_PKG_VERSION").to_owned(),
-                    protocol_version: PROTOCOL_VERSION,
-                    platform: std::env::consts::OS.to_owned(),
-                }),
+                response: AgentResponse::ScanCompleted(scan_report_response(report)),
             },
+            Err(ScanError::Cancelled) => error_response(request_id, ErrorCode::ScanCancelled),
+            Err(ScanError::FileLimitExceeded { .. } | ScanError::FileTooLarge { .. }) => {
+                error_response(request_id, ErrorCode::ScanLimitExceeded)
+            }
+            Err(ScanError::RootLinkOrReparsePoint | ScanError::UnsupportedRootType) => {
+                error_response(request_id, ErrorCode::InvalidPath)
+            }
+            Err(_) => error_response(request_id, ErrorCode::ScanFailed),
+        }
+    }
+
+    fn cancel_scan(&self, request_id: String, cancel: CancelScanRequest) -> ResponseEnvelope {
+        if validated_request_id(&cancel.scan_id).is_none() {
+            return error_response(request_id, ErrorCode::InvalidRequest);
+        }
+
+        let was_active = match self.active_scans.lock() {
+            Ok(scans) => scans.get(&cancel.scan_id).is_some_and(|token| {
+                token.cancel();
+                true
+            }),
+            Err(_) => return error_response(request_id, ErrorCode::ScanFailed),
+        };
+        ResponseEnvelope {
+            protocol_version: PROTOCOL_VERSION,
+            request_id,
+            response: AgentResponse::CancellationRequested(CancellationResponse {
+                scan_id: cancel.scan_id,
+                was_active,
+            }),
+        }
+    }
+
+    fn register_scan(&self, scan_id: &str) -> Result<CancellationToken, ErrorCode> {
+        let mut scans = self
+            .active_scans
+            .lock()
+            .map_err(|_| ErrorCode::ScanFailed)?;
+        if scans.len() >= MAX_ACTIVE_SCANS {
+            return Err(ErrorCode::AgentBusy);
+        }
+        if scans.contains_key(scan_id) {
+            return Err(ErrorCode::InvalidRequest);
+        }
+
+        let cancellation = CancellationToken::default();
+        scans.insert(scan_id.to_owned(), cancellation.clone());
+        Ok(cancellation)
+    }
+
+    fn unregister_scan(&self, scan_id: &str) {
+        if let Ok(mut scans) = self.active_scans.lock() {
+            scans.remove(scan_id);
         }
     }
 }
 
 pub fn serve(endpoint: &str, session_token: String) -> Result<(), AgentError> {
-    let session = AgentSession::new(session_token)?;
+    let session = Arc::new(AgentSession::new(session_token)?);
     let listener = create_listener(endpoint)?;
 
     loop {
         let stream = listener.accept()?;
-        handle_connection(stream, &session)?;
+        let session = Arc::clone(&session);
+        thread::Builder::new()
+            .name("ergenekon-ipc".to_owned())
+            .spawn(move || {
+                if let Err(error) = handle_connection(stream, &session) {
+                    eprintln!("Agent IPC error / Agent IPC hatası: {error}");
+                }
+            })?;
     }
 }
 
@@ -95,16 +216,54 @@ pub fn request_health(
     endpoint: &str,
     session_token: String,
 ) -> Result<ResponseEnvelope, AgentError> {
+    request_once(endpoint, session_token, "health-1", AgentRequest::Health)
+}
+
+pub fn request_scan(
+    endpoint: &str,
+    session_token: String,
+    scan_id: String,
+    path: String,
+) -> Result<ResponseEnvelope, AgentError> {
+    request_once(
+        endpoint,
+        session_token,
+        "scan-1",
+        AgentRequest::ScanPath(ScanPathRequest { scan_id, path }),
+    )
+}
+
+pub fn request_cancel(
+    endpoint: &str,
+    session_token: String,
+    scan_id: String,
+) -> Result<ResponseEnvelope, AgentError> {
+    request_once(
+        endpoint,
+        session_token,
+        "cancel-1",
+        AgentRequest::CancelScan(CancelScanRequest { scan_id }),
+    )
+}
+
+fn request_once(
+    endpoint: &str,
+    session_token: String,
+    request_id: &str,
+    request: AgentRequest,
+) -> Result<ResponseEnvelope, AgentError> {
     validate_endpoint(endpoint)?;
-    AgentSession::new(session_token.clone())?;
+    if !is_valid_session_token(&session_token) {
+        return Err(AgentError::InvalidSessionToken);
+    }
     let name = endpoint.to_ns_name::<GenericNamespaced>()?;
     let stream = Stream::connect(name)?;
     let mut connection = BufReader::new(stream);
     let request = RequestEnvelope {
         protocol_version: PROTOCOL_VERSION,
-        request_id: "health-1".to_owned(),
+        request_id: request_id.to_owned(),
         session_token,
-        request: AgentRequest::Health,
+        request,
     };
 
     write_frame(connection.get_mut(), &request)?;
@@ -146,6 +305,51 @@ fn error_response(request_id: String, code: ErrorCode) -> ResponseEnvelope {
     }
 }
 
+fn scan_report_response(report: ergenekon_core::ScanReport) -> ScanReportResponse {
+    ScanReportResponse {
+        target: display_path(&report.target),
+        files_seen: report.files_seen,
+        files_scanned: report.files_scanned,
+        bytes_scanned: report.bytes_scanned,
+        detections: report
+            .detections
+            .into_iter()
+            .map(|detection| DetectionResponse {
+                path: display_path(&detection.path),
+                sha256: detection.sha256,
+                signature_id: detection.threat.signature_id,
+                threat_name: detection.threat.threat_name,
+            })
+            .collect(),
+        issues: report
+            .issues
+            .into_iter()
+            .map(|issue| ScanIssueResponse {
+                path: display_path(&issue.path),
+                code: scan_issue_code(issue.code),
+            })
+            .collect(),
+        report_truncated: report.report_truncated,
+    }
+}
+
+fn scan_issue_code(code: CoreScanIssueCode) -> ScanIssueCode {
+    match code {
+        CoreScanIssueCode::DepthLimitReached => ScanIssueCode::DepthLimitReached,
+        CoreScanIssueCode::EntryUnavailable => ScanIssueCode::EntryUnavailable,
+        CoreScanIssueCode::FileChanged => ScanIssueCode::FileChanged,
+        CoreScanIssueCode::FileTooLarge => ScanIssueCode::FileTooLarge,
+        CoreScanIssueCode::FileUnavailable => ScanIssueCode::FileUnavailable,
+        CoreScanIssueCode::LinkOrReparsePointSkipped => ScanIssueCode::LinkOrReparsePointSkipped,
+        CoreScanIssueCode::MetadataUnavailable => ScanIssueCode::MetadataUnavailable,
+        CoreScanIssueCode::UnsupportedFileType => ScanIssueCode::UnsupportedFileType,
+    }
+}
+
+fn display_path(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
 fn validate_endpoint(endpoint: &str) -> Result<(), AgentError> {
     let valid = endpoint.starts_with("ergenekon-")
         && endpoint.len() <= MAX_ENDPOINT_BYTES
@@ -165,6 +369,10 @@ fn is_valid_session_token(token: &str) -> bool {
         && token
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn is_valid_path(path: &str) -> bool {
+    !path.is_empty() && path.len() <= MAX_PATH_BYTES && !path.contains('\0')
 }
 
 fn validated_request_id(request_id: &str) -> Option<&str> {
@@ -193,11 +401,15 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 mod tests {
     use super::{AgentSession, request_health, serve_once, validate_endpoint};
     use ergenekon_protocol::{
-        AgentRequest, AgentResponse, ErrorCode, PROTOCOL_VERSION, RequestEnvelope,
+        AgentRequest, AgentResponse, CancelScanRequest, ErrorCode, PROTOCOL_VERSION,
+        RequestEnvelope, ScanPathRequest,
     };
+    use ergenekon_threat_db::{ExactHashDatabase, ExactHashRecord};
+    use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::thread;
     use std::time::Duration;
+    use tempfile::tempdir;
 
     const TOKEN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     static ENDPOINT_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -282,5 +494,60 @@ mod tests {
             .join()
             .expect("Agent thread should not panic")
             .expect("Agent should serve one connection");
+    }
+
+    #[test]
+    fn scan_request_uses_the_agent_threat_database() {
+        let directory = tempdir().expect("temporary directory should be created");
+        let path = directory.path().join("synthetic.bin");
+        fs::write(&path, b"a").expect("fixture should be written");
+        let database = ExactHashDatabase::from_records(
+            "test-1",
+            [ExactHashRecord {
+                sha256: "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"
+                    .to_owned(),
+                signature_id: "test.synthetic.1".to_owned(),
+                threat_name: "Synthetic.Test.Detection".to_owned(),
+            }],
+        )
+        .expect("database should be valid");
+        let session = AgentSession::with_database(TOKEN.to_owned(), database)
+            .expect("session should be created");
+        let response = session.handle(RequestEnvelope {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: "scan-test".to_owned(),
+            session_token: TOKEN.to_owned(),
+            request: AgentRequest::ScanPath(ScanPathRequest {
+                scan_id: "scan-test".to_owned(),
+                path: path.to_string_lossy().into_owned(),
+            }),
+        });
+
+        assert!(matches!(
+            response.response,
+            AgentResponse::ScanCompleted(report) if report.detections.len() == 1
+        ));
+    }
+
+    #[test]
+    fn cancellation_request_reaches_an_active_scan_token() {
+        let session = AgentSession::new(TOKEN.to_owned()).expect("session should be created");
+        let token = session
+            .register_scan("active-scan")
+            .expect("scan should be registered");
+        let response = session.handle(RequestEnvelope {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: "cancel-test".to_owned(),
+            session_token: TOKEN.to_owned(),
+            request: AgentRequest::CancelScan(CancelScanRequest {
+                scan_id: "active-scan".to_owned(),
+            }),
+        });
+
+        assert!(token.is_cancelled());
+        assert!(matches!(
+            response.response,
+            AgentResponse::CancellationRequested(cancelled) if cancelled.was_active
+        ));
     }
 }
