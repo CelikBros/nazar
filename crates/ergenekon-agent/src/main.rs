@@ -1,4 +1,5 @@
-use ergenekon_agent::{request_cancel, request_health, request_scan, serve};
+use ergenekon_agent::serve;
+use ergenekon_ipc_client::AgentClient;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -18,20 +19,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             serve(endpoint, token.clone())?;
         }
         [command, endpoint, token] if command == "health" => {
-            let response = request_health(endpoint, token.clone())?;
+            let client = AgentClient::new(endpoint.clone(), token.clone(), None)?;
+            let response = client.health()?;
             println!("{}", serde_json::to_string(&response)?);
         }
         [command, endpoint, token, path] if command == "scan" => {
-            let response = request_scan(
-                endpoint,
-                token.clone(),
-                "cli-scan-1".to_owned(),
-                path.clone(),
-            )?;
+            let client = AgentClient::new(endpoint.clone(), token.clone(), None)?;
+            let response = client.scan_path("cli-scan-1".to_owned(), path.clone())?;
             println!("{}", serde_json::to_string(&response)?);
         }
         [command, endpoint, token, scan_id] if command == "cancel" => {
-            let response = request_cancel(endpoint, token.clone(), scan_id.clone())?;
+            let client = AgentClient::new(endpoint.clone(), token.clone(), None)?;
+            let response = client.cancel_scan(scan_id.clone())?;
             println!("{}", serde_json::to_string(&response)?);
         }
         _ => {

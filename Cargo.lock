@@ -811,6 +811,7 @@ name = "ergenekon-agent"
 version = "0.1.0"
 dependencies = [
  "ergenekon-core",
+ "ergenekon-ipc-client",
  "ergenekon-protocol",
  "ergenekon-threat-db",
  "interprocess",
@@ -829,6 +830,16 @@ dependencies = [
  "serde",
  "sha2",
  "tempfile",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "ergenekon-ipc-client"
+version = "0.1.0"
+dependencies = [
+ "ergenekon-protocol",
+ "interprocess",
+ "serde_json",
  "thiserror 2.0.18",
 ]
 

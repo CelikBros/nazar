@@ -367,67 +367,6 @@ fn serve_once(endpoint: &str, session_token: String) -> Result<(), AgentError> {
     handle_connection(stream, &session)
 }
 
-pub fn request_health(
-    endpoint: &str,
-    session_token: String,
-) -> Result<ResponseEnvelope, AgentError> {
-    request_once(endpoint, session_token, "health-1", AgentRequest::Health)
-}
-
-pub fn request_scan(
-    endpoint: &str,
-    session_token: String,
-    scan_id: String,
-    path: String,
-) -> Result<ResponseEnvelope, AgentError> {
-    request_once(
-        endpoint,
-        session_token,
-        "scan-1",
-        AgentRequest::ScanPath(ScanPathRequest { scan_id, path }),
-    )
-}
-
-pub fn request_cancel(
-    endpoint: &str,
-    session_token: String,
-    scan_id: String,
-) -> Result<ResponseEnvelope, AgentError> {
-    request_once(
-        endpoint,
-        session_token,
-        "cancel-1",
-        AgentRequest::CancelScan(CancelScanRequest { scan_id }),
-    )
-}
-
-fn request_once(
-    endpoint: &str,
-    session_token: String,
-    request_id: &str,
-    request: AgentRequest,
-) -> Result<ResponseEnvelope, AgentError> {
-    validate_endpoint(endpoint)?;
-    if !is_valid_session_token(&session_token) {
-        return Err(AgentError::InvalidSessionToken);
-    }
-    let name = endpoint.to_ns_name::<GenericNamespaced>()?;
-    let stream = Stream::connect(name)?;
-    let mut connection = BufReader::new(stream);
-    let request = RequestEnvelope {
-        protocol_version: PROTOCOL_VERSION,
-        request_id: request_id.to_owned(),
-        session_token,
-        request,
-    };
-
-    write_frame(connection.get_mut(), &request)?;
-    let frame = read_frame(&mut connection)?.ok_or_else(|| {
-        io::Error::new(io::ErrorKind::UnexpectedEof, "Agent closed the IPC channel")
-    })?;
-    Ok(serde_json::from_slice(&frame).map_err(ProtocolError::from)?)
-}
-
 fn handle_connection(stream: Stream, session: &AgentSession) -> Result<(), AgentError> {
     let mut connection = BufReader::new(stream);
 
@@ -554,7 +493,8 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{AgentSession, request_health, serve_once, validate_endpoint};
+    use super::{AgentSession, serve_once, validate_endpoint};
+    use ergenekon_ipc_client::AgentClient;
     use ergenekon_protocol::{
         AgentRequest, AgentResponse, CancelScanRequest, ErrorCode, PROTOCOL_VERSION,
         RequestEnvelope, ScanPathRequest,
@@ -646,7 +586,9 @@ mod tests {
 
         let mut response = None;
         for _ in 0..50 {
-            match request_health(&endpoint, TOKEN.to_owned()) {
+            let client = AgentClient::new(endpoint.clone(), TOKEN.to_owned(), None)
+                .expect("client should be valid");
+            match client.health() {
                 Ok(value) => {
                     response = Some(value);
                     break;

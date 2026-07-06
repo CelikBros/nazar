@@ -9,6 +9,7 @@ description = "Separate local Ergenekon security Agent / Ayrı yerel Ergenekon g
 
 [dependencies]
 ergenekon-core = { path = "../ergenekon-core" }
+ergenekon-ipc-client = { path = "../ergenekon-ipc-client" }
 ergenekon-protocol = { path = "../ergenekon-protocol" }
 ergenekon-threat-db = { path = "../ergenekon-threat-db" }
 interprocess.workspace = true
