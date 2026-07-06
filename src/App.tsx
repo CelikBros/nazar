@@ -5,6 +5,8 @@ import "./App.css";
 
 type ModuleId = "scanner" | "realtime" | "firewall" | "vpn";
 type ModuleState = "in_development" | "planned";
+type PageId = "home" | "scan";
+type ScanUiState = "idle" | "running";
 
 type DashboardSnapshot = {
   productName: string;
@@ -18,6 +20,42 @@ type DashboardSnapshot = {
   };
   modules: Array<{ id: ModuleId; state: ModuleState }>;
   activities: Array<{ id: "foundation_ready"; level: "info" }>;
+};
+
+type AgentStatus = {
+  state: "running" | "unavailable";
+  agentVersion: string | null;
+  protocolVersion: number | null;
+  platform: string | null;
+  databaseVersion: string | null;
+  signatureCount: number;
+  processId: number | null;
+  lastError: string | null;
+};
+
+type ScanReport = {
+  target: string;
+  filesSeen: number;
+  filesScanned: number;
+  bytesScanned: number;
+  detections: Array<{
+    path: string;
+    sha256: string;
+    signatureId: string;
+    threatName: string;
+  }>;
+  issues: Array<{
+    path: string;
+    code: string;
+  }>;
+  reportTruncated: boolean;
+};
+
+type ScanCommandResult = {
+  state: "completed" | "agent_rejected" | "cancelled_by_user";
+  selectedPath: string | null;
+  report: ScanReport | null;
+  errorCode: string | null;
 };
 
 type IconName =
@@ -35,17 +73,18 @@ type IconName =
   | "vpn";
 
 const navigation: Array<{
+  id: PageId | "planned";
   labelKey: TranslationKey;
   icon: IconName;
   available: boolean;
 }> = [
-  { labelKey: "navHome", icon: "home", available: true },
-  { labelKey: "navScan", icon: "scan", available: false },
-  { labelKey: "navProtection", icon: "shield", available: false },
-  { labelKey: "navFirewall", icon: "firewall", available: false },
-  { labelKey: "navVpn", icon: "vpn", available: false },
-  { labelKey: "navQuarantine", icon: "quarantine", available: false },
-  { labelKey: "navActivity", icon: "activity", available: false },
+  { id: "home", labelKey: "navHome", icon: "home", available: true },
+  { id: "scan", labelKey: "navScan", icon: "scan", available: true },
+  { id: "planned", labelKey: "navProtection", icon: "shield", available: false },
+  { id: "planned", labelKey: "navFirewall", icon: "firewall", available: false },
+  { id: "planned", labelKey: "navVpn", icon: "vpn", available: false },
+  { id: "planned", labelKey: "navQuarantine", icon: "quarantine", available: false },
+  { id: "planned", labelKey: "navActivity", icon: "activity", available: false },
 ];
 
 const moduleContent: Record<
@@ -140,10 +179,50 @@ function BrandMark({ large = false }: { large?: boolean }) {
 function App() {
   const [language, setLanguage] = useState<Language>(detectLanguage);
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
+  const [agentStatus, setAgentStatus] = useState<AgentStatus | null>(null);
+  const [activePage, setActivePage] = useState<PageId>("home");
+  const [scanState, setScanState] = useState<ScanUiState>("idle");
+  const [scanResult, setScanResult] = useState<ScanCommandResult | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const t = (key: TranslationKey, variables?: Record<string, string | number>) =>
     translate(language, key, variables);
+
+  const refreshAgentStatus = () =>
+    invoke<AgentStatus>("get_agent_status")
+      .then(setAgentStatus)
+      .catch((error) =>
+        setAgentStatus({
+          state: "unavailable",
+          agentVersion: null,
+          protocolVersion: null,
+          platform: null,
+          databaseVersion: null,
+          signatureCount: 0,
+          processId: null,
+          lastError: formatInvokeError(error),
+        }),
+      );
+
+  const runFileScan = async () => {
+    setScanState("running");
+    setScanError(null);
+
+    try {
+      const result = await invoke<ScanCommandResult>("pick_file_and_scan");
+      setScanResult(result);
+      await refreshAgentStatus();
+      if (result.state !== "cancelled_by_user") {
+        setActivePage("scan");
+      }
+    } catch (error) {
+      setScanError(formatInvokeError(error));
+      setActivePage("scan");
+    } finally {
+      setScanState("idle");
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -153,6 +232,10 @@ function App() {
     return () => {
       active = false;
     };
+  }, []);
+
+  useEffect(() => {
+    void refreshAgentStatus();
   }, []);
 
   useEffect(() => {
@@ -193,19 +276,28 @@ function App() {
         </div>
 
         <nav aria-label={t("securityCenter")} className="navigation">
-          {navigation.map((item) => (
-            <button
-              aria-current={item.available ? "page" : undefined}
-              className={`navigation__item ${item.available ? "navigation__item--active" : ""}`}
-              disabled={!item.available}
-              key={item.labelKey}
-              type="button"
-            >
-              <Icon name={item.icon} />
-              <span>{t(item.labelKey)}</span>
-              {!item.available && <small>{t("comingSoon")}</small>}
-            </button>
-          ))}
+          {navigation.map((item) => {
+            const isActive = item.available && item.id === activePage;
+            return (
+              <button
+                aria-current={isActive ? "page" : undefined}
+                className={`navigation__item ${isActive ? "navigation__item--active" : ""}`}
+                disabled={!item.available}
+                key={item.labelKey}
+                onClick={() => {
+                  if (item.id === "home" || item.id === "scan") {
+                    setActivePage(item.id);
+                    setSidebarOpen(false);
+                  }
+                }}
+                type="button"
+              >
+                <Icon name={item.icon} />
+                <span>{t(item.labelKey)}</span>
+                {!item.available && <small>{t("comingSoon")}</small>}
+              </button>
+            );
+          })}
         </nav>
 
         <div className="sidebar__footer">
@@ -238,7 +330,7 @@ function App() {
           </button>
           <div className="topbar__copy">
             <span>{t("securityCenter")}</span>
-            <strong>{t("overview")}</strong>
+            <strong>{t(activePage === "scan" ? "scanWorkspace" : "overview")}</strong>
           </div>
           <div className="language-switch" aria-label="Language / Dil">
             {(["tr", "en"] as const).map((option) => (
@@ -270,8 +362,18 @@ function App() {
                 </div>
                 <div>
                   <span>{t("quickScan")}</span>
-                  <strong>{t("scanUnavailable")}</strong>
+                  <strong>
+                    {agentStatus?.state === "running" ? t("scanReady") : t("scanUnavailable")}
+                  </strong>
                 </div>
+                <button
+                  className="primary-action"
+                  disabled={scanState === "running"}
+                  onClick={runFileScan}
+                  type="button"
+                >
+                  {scanState === "running" ? t("scanning") : t("selectFileAndScan")}
+                </button>
               </div>
             </div>
             <div className="hero-shield" aria-hidden="true">
@@ -280,6 +382,82 @@ function App() {
               <div className="hero-shield__core"><Icon name="shield" size={48} /></div>
             </div>
           </section>
+
+          {activePage === "scan" && (
+            <section className="section scan-workspace" aria-labelledby="scan-title">
+              <div className="section-heading">
+                <div>
+                  <span>{t("firstCapability")}</span>
+                  <h2 id="scan-title">{t("scanWorkspaceTitle")}</h2>
+                </div>
+                <button
+                  className="secondary-action"
+                  disabled={scanState === "running"}
+                  onClick={() => void refreshAgentStatus()}
+                  type="button"
+                >
+                  {t("refreshAgent")}
+                </button>
+              </div>
+
+              <div className="scan-grid">
+                <section className="panel scan-panel" aria-labelledby="agent-status-title">
+                  <div className="panel__header">
+                    <div>
+                      <span>{t("agentStatus")}</span>
+                      <h2 id="agent-status-title">
+                        {agentStatus?.state === "running" ? t("agentOnline") : t("agentOffline")}
+                      </h2>
+                    </div>
+                    <span
+                      className={`agent-indicator agent-indicator--${agentStatus?.state ?? "unavailable"}`}
+                    />
+                  </div>
+                  <p>{t("scanWorkspaceIntro")}</p>
+                  <div className="scan-stats">
+                    <div>
+                      <strong>{agentStatus?.processId ?? "—"}</strong>
+                      <span>{t("agentProcess")}</span>
+                    </div>
+                    <div>
+                      <strong>{agentStatus?.signatureCount.toLocaleString(language) ?? "0"}</strong>
+                      <span>{t("knownSignatures")}</span>
+                    </div>
+                    <div>
+                      <strong>{agentStatus?.databaseVersion ?? "—"}</strong>
+                      <span>{t("databaseVersion")}</span>
+                    </div>
+                  </div>
+                  {agentStatus?.lastError && (
+                    <p className="inline-error">{agentStatus.lastError}</p>
+                  )}
+                </section>
+
+                <section className="panel scan-panel" aria-labelledby="scan-result-title">
+                  <div className="panel__header">
+                    <div>
+                      <span>{t("lastScan")}</span>
+                      <h2 id="scan-result-title">{scanResultTitle(scanResult, t)}</h2>
+                    </div>
+                    <Icon name="scan" size={20} />
+                  </div>
+
+                  <button
+                    className="wide-action"
+                    disabled={scanState === "running"}
+                    onClick={runFileScan}
+                    type="button"
+                  >
+                    {scanState === "running" ? t("scanning") : t("selectFileAndScan")}
+                  </button>
+
+                  {scanError && <p className="inline-error">{scanError}</p>}
+                  {!scanError && !scanResult && <p>{t("noScanYet")}</p>}
+                  {!scanError && scanResult && renderScanResult(scanResult, language, t)}
+                </section>
+              </div>
+            </section>
+          )}
 
           <section className="section" aria-labelledby="modules-title">
             <div className="section-heading">
@@ -357,6 +535,102 @@ function App() {
       </main>
     </div>
   );
+}
+
+type TranslateFn = (key: TranslationKey, variables?: Record<string, string | number>) => string;
+
+function scanResultTitle(result: ScanCommandResult | null, t: TranslateFn): string {
+  if (!result) return t("noScanYet");
+  if (result.state === "cancelled_by_user") return t("scanCancelled");
+  if (result.state === "agent_rejected") return t("scanRejected");
+  const detectionCount = result.report?.detections.length ?? 0;
+  return detectionCount > 0
+    ? t("scanCompletedDetection", { count: detectionCount })
+    : t("scanCompletedNoKnownMatch");
+}
+
+function renderScanResult(
+  result: ScanCommandResult,
+  language: Language,
+  t: TranslateFn,
+): ReactNode {
+  if (result.state === "cancelled_by_user") {
+    return <p>{t("scanCancelledDescription")}</p>;
+  }
+
+  if (result.state === "agent_rejected") {
+    return (
+      <p className="inline-error">
+        {t("scanRejectedDescription")} {result.errorCode && `${t("errorCode")}: ${result.errorCode}`}
+      </p>
+    );
+  }
+
+  if (!result.report) return null;
+
+  const report = result.report;
+  return (
+    <div className="scan-result">
+      <div className="path-row">
+        <span>{t("path")}</span>
+        <code>{result.selectedPath ?? report.target}</code>
+      </div>
+      <div className="scan-stats">
+        <div>
+          <strong>{report.filesSeen.toLocaleString(language)}</strong>
+          <span>{t("filesSeen")}</span>
+        </div>
+        <div>
+          <strong>{report.filesScanned.toLocaleString(language)}</strong>
+          <span>{t("filesScanned")}</span>
+        </div>
+        <div>
+          <strong>{formatBytes(report.bytesScanned, language)}</strong>
+          <span>{t("bytesScanned")}</span>
+        </div>
+      </div>
+      {report.reportTruncated && <p className="inline-warning">{t("reportTruncated")}</p>}
+      {report.detections.length > 0 ? (
+        <div className="result-list result-list--danger">
+          <strong>{t("detections")}</strong>
+          {report.detections.slice(0, 8).map((detection) => (
+            <article key={`${detection.path}-${detection.signatureId}`}>
+              <span>{detection.threatName}</span>
+              <code>{detection.sha256}</code>
+            </article>
+          ))}
+        </div>
+      ) : (
+        <p className="inline-success">{t("noKnownMatchDescription")}</p>
+      )}
+      {report.issues.length > 0 && (
+        <div className="result-list">
+          <strong>{t("issues")}</strong>
+          {report.issues.slice(0, 8).map((issue) => (
+            <article key={`${issue.path}-${issue.code}`}>
+              <span>{issue.code}</span>
+              <code>{issue.path}</code>
+            </article>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function formatBytes(bytes: number, language: Language): string {
+  return new Intl.NumberFormat(language, {
+    maximumFractionDigits: 1,
+    style: "unit",
+    unit: "byte",
+    unitDisplay: "short",
+  }).format(bytes);
+}
+
+function formatInvokeError(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  return "Unknown application error";
 }
 
 export default App;

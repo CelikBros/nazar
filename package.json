@@ -6,7 +6,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:tauri": "npm run prepare:agent:dev && vite",
     "build": "tsc && vite build",
+    "build:tauri": "npm run prepare:agent:release && tsc && vite build",
+    "prepare:agent:dev": "node scripts/prepare-agent-sidecar.mjs dev",
+    "prepare:agent:release": "node scripts/prepare-agent-sidecar.mjs release",
     "preview": "vite preview",
     "tauri": "tauri"
   },

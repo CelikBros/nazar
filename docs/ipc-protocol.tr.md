@@ -22,8 +22,9 @@ harfleri, rakamlar ve tire ile sınırlıdır.
 ## Oturum doğrulama
 
 Oturum anahtarı 32 rastgele baytın 64 karakterlik küçük harfli hexadecimal
-gösterimidir. Gelecekteki masaüstü başlatıcısı her Agent oturumunda yeni anahtar
-üretir. Agent anahtarı sabit süreli karşılaştırmaya uygun bir kontrolle doğrular.
+gösterimidir. Masaüstü başlatıcısı her Agent oturumunda yeni anahtar üretir.
+Tauri tarafındaki istemci, sidecar için beklenen süreç kimliğini de doğrular.
+Agent anahtarı sabit süreli karşılaştırmaya uygun bir kontrolle doğrular.
 
 Windows named pipe korumalı DACL ile oluşturulur; SYSTEM, yöneticiler ve nesnenin
 sahibi dışında genel erişim verilmez. Bağlantıdan alınan eş süreç kimliği açılır

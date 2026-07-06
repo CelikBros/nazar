@@ -22,8 +22,9 @@ lowercase ASCII letters, digits, and hyphens.
 ## Session authentication
 
 The session token is the 64-character lowercase hexadecimal representation of 32 random
-bytes. The future desktop launcher generates a new token for every Agent session. The
-Agent validates it with a comparison suitable for constant-time checking.
+bytes. The desktop launcher generates a new token for every Agent session. The Tauri
+client also validates the expected process identifier for the sidecar. The Agent
+validates the token with a comparison suitable for constant-time checking.
 
 The Windows named pipe is created with a protected DACL that grants no general access
 outside SYSTEM, administrators, and the object owner. The peer process identifier from

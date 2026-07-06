@@ -10,19 +10,23 @@ uygulanmış veya koruma sağlıyor gibi gösterilmez.
 ### Desktop UI
 
 Tauri 2, React ve TypeScript tabanlı ayrıcalıksız kullanıcı arayüzüdür. Uzak web
-içeriği yüklemez; shell, dosya sistemi veya URL açma yetkisine sahip değildir.
+içeriği yüklemez; frontend tarafında shell, dosya sistemi veya URL açma yetkisi
+verilmez. Dosya seçimi native işletim sistemi dialog'u üzerinden Rust komutuyla yapılır.
 
 ### Tauri bridge
 
-Arayüz ile Rust arasındaki dar komut sınırıdır. Mevcut sürüm yalnızca dil bağımsız
-dashboard durumunu okur. Güvenlik kararları frontend tarafından verilmez.
+Arayüz ile Rust arasındaki dar komut sınırıdır. Mevcut sürüm dashboard durumunu,
+Agent sağlığını ve kullanıcı tarafından seçilmiş tek dosya taramasını yönetir.
+Agent sidecar'ı Rust tarafında başlatılır; frontend shell komutu çalıştırmaz.
+Güvenlik kararları frontend tarafından verilmez.
 
 ### Ergenekon Agent
 
 Tarama, gerçek zamanlı koruma, karantina, firewall ve VPN işlemlerini yürütecek
 gelecekteki ayrı sistem servisidir. Tauri sürecinin içine gömülmeyecektir.
 İlk dikey dilimde kullanıcı yetkileriyle ayrı bir süreç olarak çalışır; yalnızca
-ayrıcalıklı işlevler eklendiğinde sistem servisine dönüştürülür.
+ayrıcalıklı işlevler eklendiğinde sistem servisine dönüştürülür. Masaüstü
+uygulaması Agent'ı oturuma özel rastgele anahtar ve beklenen süreç kimliği ile bağlar.
 
 ### Threat database
 

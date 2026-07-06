@@ -12,6 +12,8 @@ dist-ssr
 *.local
 target
 src-tauri/target
+src-tauri/binaries/*
+!src-tauri/binaries/.gitkeep
 .agents/
 .codex/
 .env

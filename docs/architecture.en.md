@@ -10,13 +10,16 @@ module is never presented as implemented or providing protection.
 ### Desktop UI
 
 The unprivileged user interface built with Tauri 2, React, and TypeScript. It
-loads no remote web content and has no shell, file-system, or URL-opening access.
+loads no remote web content and grants no shell, file-system, or URL-opening access
+to the frontend. File selection is performed by a Rust command through the native
+operating-system dialog.
 
 ### Tauri bridge
 
 The narrow command boundary between the interface and Rust. The current version
-only reads language-neutral dashboard state. The frontend makes no security
-decisions.
+reads dashboard state, reads Agent health, and manages a user-selected single-file
+scan. The Agent sidecar is started from Rust; the frontend does not run shell
+commands. The frontend makes no security decisions.
 
 ### Ergenekon Agent
 
@@ -24,7 +27,8 @@ The future standalone system service for scanning, real-time protection,
 quarantine, firewall, and VPN operations. It will not be embedded in the Tauri
 process.
 In the first vertical slice it runs as a separate process with user privileges;
-it becomes a system service only when privileged features are introduced.
+it becomes a system service only when privileged features are introduced. The desktop
+application connects to it with a per-session random token and an expected process ID.
 
 ### Threat database
 

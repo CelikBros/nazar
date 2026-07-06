@@ -16,6 +16,9 @@ Son güncelleme: 6 Temmuz 2026
 - Monoton yayın sırası ile eski paket yükleme girişiminin reddedilmesi.
 - Doğrulanmış paket için staging, ikinci doğrulama, etkinleştirme, yarım işlem toparlama ve son-bilinen-iyi geri alma.
 - Windows named pipe için korumalı sahip DACL'i, eş süreç PID sorgusu ve kullanıcı SID eşleştirmesi.
+- Ayrı `ergenekon-ipc-client` crate'i ve Tauri tarafında beklenen Agent PID doğrulaması.
+- Tauri sidecar hazırlama akışı; geliştirme ve paketleme öncesinde Agent binary'si hedef triple adına kopyalanır.
+- Masaüstü arayüzünde Agent durum okuma ve native dosya seçici üzerinden tek dosya tarama akışı.
 
 ## Doğrulanan davranış
 
@@ -28,8 +31,8 @@ dosyanın güvenli olduğu iddia edilmez.
 
 - Son kabul edilen yayın sırasının işletim sistemi tarafından korunan kalıcı kaydı.
 - Gelecekteki ayrıcalıklı servis için kurulumla yönetilen izinli kullanıcı SID politikası.
-- Agent yaşam döngüsünün Tauri tarafından yönetilmesi.
-- Gerçek tarama akışının masaüstü arayüzüne bağlanması.
+- Tarama ilerleme olayları, uzun tarama iptali ve dizin taramasının arayüzde kademeli gösterimi.
+- İmzalı tehdit veritabanı aktivasyonunun masaüstü arayüzünden yönetilmesi.
 
 ## Henüz koruma sağlamayan alanlar
 

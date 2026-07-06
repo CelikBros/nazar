@@ -16,6 +16,9 @@ Last updated: July 6, 2026
 - Rejection of older packages through a monotonic release sequence.
 - Staging, second verification, activation, interrupted-operation recovery, and last-known-good rollback for verified packages.
 - Protected owner DACL, peer-process PID query, and user-SID matching for the Windows named pipe.
+- A separate `ergenekon-ipc-client` crate and expected Agent PID validation from the Tauri side.
+- Tauri sidecar preparation; before development and packaging, the Agent binary is copied under the target-triple sidecar name.
+- Desktop Agent status reading and a single-file scan flow through a native file picker.
 
 ## Verified behavior
 
@@ -28,8 +31,8 @@ that the file is safe.
 
 - An operating-system-protected persistent record of the last accepted release sequence.
 - An installer-managed allowed-user SID policy for the future privileged service.
-- Agent lifecycle management from Tauri.
-- Connecting the real scan flow to the desktop interface.
+- Scan progress events, long-scan cancellation, and staged directory-scan display in the interface.
+- Managing signed threat database activation from the desktop interface.
 
 ## Areas that do not provide protection yet
 
