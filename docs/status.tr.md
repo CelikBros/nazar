@@ -2,7 +2,7 @@
 
 [English](status.en.md)
 
-Son güncelleme: 6 Temmuz 2026
+Son güncelleme: 7 Temmuz 2026
 
 ## Tamamlanan temel
 
@@ -19,6 +19,7 @@ Son güncelleme: 6 Temmuz 2026
 - Ayrı `ergenekon-ipc-client` crate'i ve Tauri tarafında beklenen Agent PID doğrulaması.
 - Tauri sidecar hazırlama akışı; geliştirme ve paketleme öncesinde Agent binary'si hedef triple adına kopyalanır.
 - Masaüstü arayüzünde Agent durum okuma ve native dosya seçici üzerinden tek dosya tarama akışı.
+- Masaüstü arayüzünden imzalı `.etdb` paketi seçme, doğrulama, yerel store'a aktive etme ve Agent'ı aktif veritabanıyla yeniden başlatma akışı.
 
 ## Doğrulanan davranış
 
@@ -32,7 +33,7 @@ dosyanın güvenli olduğu iddia edilmez.
 - Son kabul edilen yayın sırasının işletim sistemi tarafından korunan kalıcı kaydı.
 - Gelecekteki ayrıcalıklı servis için kurulumla yönetilen izinli kullanıcı SID politikası.
 - Tarama ilerleme olayları, uzun tarama iptali ve dizin taramasının arayüzde kademeli gösterimi.
-- İmzalı tehdit veritabanı aktivasyonunun masaüstü arayüzünden yönetilmesi.
+- Production tehdit veritabanı imzalama public key'inin release yönetimi ve development trust root'un kaldırılması.
 
 ## Henüz koruma sağlamayan alanlar
 

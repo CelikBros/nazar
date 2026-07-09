@@ -7,6 +7,7 @@ type ModuleId = "scanner" | "realtime" | "firewall" | "vpn";
 type ModuleState = "in_development" | "planned";
 type PageId = "home" | "scan";
 type ScanUiState = "idle" | "running";
+type DatabaseUiState = "idle" | "running";
 
 type DashboardSnapshot = {
   productName: string;
@@ -56,6 +57,27 @@ type ScanCommandResult = {
   selectedPath: string | null;
   report: ScanReport | null;
   errorCode: string | null;
+};
+
+type DatabaseStatus = {
+  state: "active" | "not_installed" | "error";
+  version: string | null;
+  releaseSequence: number | null;
+  signatureCount: number;
+  trustMode: "development";
+  publicKeyFingerprint: string;
+  lastError: string | null;
+};
+
+type DatabaseActivationResult = {
+  state: "activated" | "cancelled_by_user" | "rejected";
+  selectedPath: string | null;
+  summary: {
+    version: string;
+    releaseSequence: number;
+    signatureCount: number;
+  } | null;
+  error: string | null;
 };
 
 type IconName =
@@ -180,10 +202,14 @@ function App() {
   const [language, setLanguage] = useState<Language>(detectLanguage);
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
   const [agentStatus, setAgentStatus] = useState<AgentStatus | null>(null);
+  const [databaseStatus, setDatabaseStatus] = useState<DatabaseStatus | null>(null);
   const [activePage, setActivePage] = useState<PageId>("home");
   const [scanState, setScanState] = useState<ScanUiState>("idle");
   const [scanResult, setScanResult] = useState<ScanCommandResult | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [databaseState, setDatabaseState] = useState<DatabaseUiState>("idle");
+  const [databaseActivation, setDatabaseActivation] = useState<DatabaseActivationResult | null>(null);
+  const [databaseError, setDatabaseError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const t = (key: TranslationKey, variables?: Record<string, string | number>) =>
@@ -201,6 +227,21 @@ function App() {
           databaseVersion: null,
           signatureCount: 0,
           processId: null,
+          lastError: formatInvokeError(error),
+        }),
+      );
+
+  const refreshDatabaseStatus = () =>
+    invoke<DatabaseStatus>("get_database_status")
+      .then(setDatabaseStatus)
+      .catch((error) =>
+        setDatabaseStatus({
+          state: "error",
+          version: null,
+          releaseSequence: null,
+          signatureCount: 0,
+          trustMode: "development",
+          publicKeyFingerprint: "unknown",
           lastError: formatInvokeError(error),
         }),
       );
@@ -224,6 +265,22 @@ function App() {
     }
   };
 
+  const activateDatabasePackage = async () => {
+    setDatabaseState("running");
+    setDatabaseError(null);
+
+    try {
+      const result = await invoke<DatabaseActivationResult>("pick_database_package_and_activate");
+      setDatabaseActivation(result);
+      await refreshDatabaseStatus();
+      await refreshAgentStatus();
+    } catch (error) {
+      setDatabaseError(formatInvokeError(error));
+    } finally {
+      setDatabaseState("idle");
+    }
+  };
+
   useEffect(() => {
     let active = true;
     invoke<DashboardSnapshot>("get_dashboard_snapshot")
@@ -236,6 +293,7 @@ function App() {
 
   useEffect(() => {
     void refreshAgentStatus();
+    void refreshDatabaseStatus();
   }, []);
 
   useEffect(() => {
@@ -494,18 +552,36 @@ function App() {
               <div className="panel__icon"><Icon name="database" size={22} /></div>
               <div className="panel__content">
                 <span>{t("threatDatabase")}</span>
-                <h2 id="database-title">{t("databaseNotInstalled")}</h2>
+                <h2 id="database-title">{databaseStatusTitle(databaseStatus, t)}</h2>
                 <p>{t("databaseDescription")}</p>
+                {databaseStatus && (
+                  <small className="trust-note">
+                    {t("databaseTrustNote", { fingerprint: databaseStatus.publicKeyFingerprint })}
+                  </small>
+                )}
                 <div className="database-stats">
                   <div>
-                    <strong>{snapshot.threatDatabase.signatureCount.toLocaleString(language)}</strong>
+                    <strong>
+                      {(databaseStatus?.signatureCount ?? snapshot.threatDatabase.signatureCount).toLocaleString(language)}
+                    </strong>
                     <span>{t("activeSignatures")}</span>
                   </div>
                   <div>
-                    <strong>{snapshot.threatDatabase.version ?? "—"}</strong>
+                    <strong>{databaseStatus?.version ?? snapshot.threatDatabase.version ?? "—"}</strong>
                     <span>{t("databaseVersion")}</span>
                   </div>
                 </div>
+                <button
+                  className="wide-action wide-action--compact"
+                  disabled={databaseState === "running"}
+                  onClick={activateDatabasePackage}
+                  type="button"
+                >
+                  {databaseState === "running" ? t("databaseActivating") : t("activateDatabase")}
+                </button>
+                {databaseActivation && renderDatabaseActivation(databaseActivation, language, t)}
+                {databaseError && <p className="inline-error">{databaseError}</p>}
+                {databaseStatus?.lastError && <p className="inline-error">{databaseStatus.lastError}</p>}
               </div>
             </section>
 
@@ -538,6 +614,49 @@ function App() {
 }
 
 type TranslateFn = (key: TranslationKey, variables?: Record<string, string | number>) => string;
+
+function databaseStatusTitle(status: DatabaseStatus | null, t: TranslateFn): string {
+  if (!status) return t("databaseChecking");
+  if (status.state === "active") return t("databaseActive");
+  if (status.state === "error") return t("databaseErrorTitle");
+  return t("databaseNotInstalled");
+}
+
+function renderDatabaseActivation(
+  result: DatabaseActivationResult,
+  language: Language,
+  t: TranslateFn,
+): ReactNode {
+  if (result.state === "cancelled_by_user") {
+    return <p>{t("databaseActivationCancelled")}</p>;
+  }
+
+  if (result.state === "rejected") {
+    return <p className="inline-error">{result.error ?? t("databaseActivationRejected")}</p>;
+  }
+
+  if (!result.summary) return null;
+
+  return (
+    <div className="activation-summary">
+      <p className="inline-success">{t("databaseActivationSucceeded")}</p>
+      <div className="scan-stats">
+        <div>
+          <strong>{result.summary.version}</strong>
+          <span>{t("databaseVersion")}</span>
+        </div>
+        <div>
+          <strong>{result.summary.releaseSequence.toLocaleString(language)}</strong>
+          <span>{t("releaseSequence")}</span>
+        </div>
+        <div>
+          <strong>{result.summary.signatureCount.toLocaleString(language)}</strong>
+          <span>{t("activeSignatures")}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function scanResultTitle(result: ScanCommandResult | null, t: TranslateFn): string {
   if (!result) return t("noScanYet");

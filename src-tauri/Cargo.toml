@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 ergenekon-ipc-client = { path = "../crates/ergenekon-ipc-client" }
 ergenekon-protocol = { path = "../crates/ergenekon-protocol" }
+ergenekon-threat-db = { path = "../crates/ergenekon-threat-db" }
 getrandom.workspace = true
 hex.workspace = true
 tauri = { version = "2", features = [] }

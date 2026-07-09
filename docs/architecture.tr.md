@@ -31,7 +31,10 @@ uygulaması Agent'ı oturuma özel rastgele anahtar ve beklenen süreç kimliği
 ### Threat database
 
 İmzalanmış, sürümlenmiş ve geri alınabilir Ergenekon tehdit veritabanıdır. Ham
-üçüncü taraf verisi doğrudan istemcilere gönderilmeyecektir.
+üçüncü taraf verisi doğrudan istemcilere gönderilmeyecektir. Masaüstü arayüzü
+yalnızca public key ile doğrulanmış `.etdb` paketlerini yerel store'a aktive eder;
+ilk önizleme development trust root kullanır ve production release öncesi bu kök
+anahtar değiştirilecektir.
 
 ## Değişmez güvenlik kuralları
 

@@ -162,6 +162,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .primary-action { min-height: 36px; padding: 0 13px; }
 .secondary-action { min-height: 34px; padding: 0 12px; color: #cfe7e5; background: rgba(75, 210, 190, 0.1); }
 .wide-action { width: 100%; min-height: 42px; margin-top: 16px; }
+.wide-action--compact { min-height: 36px; margin-top: 14px; }
 .primary-action:hover:not(:disabled), .secondary-action:hover:not(:disabled), .wide-action:hover:not(:disabled) { transform: translateY(-1px); }
 .primary-action:disabled, .secondary-action:disabled, .wide-action:disabled { cursor: wait; opacity: 0.6; }
 
@@ -194,6 +195,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .panel { min-height: 216px; border: 1px solid var(--border); border-radius: 17px; background: linear-gradient(145deg, var(--surface-raised), var(--surface)); }
 .database-panel { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; padding: 22px; }
 .panel__content p { max-width: 480px; margin: 12px 0 0; color: #73898d; font-size: 11px; line-height: 1.55; }
+.trust-note { display: block; margin-top: 8px; color: #60777b; font-size: 9px; font-weight: 800; letter-spacing: 0.04em; }
 .database-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 20px; }
 .database-stats div { padding: 12px; border: 1px solid var(--border); border-radius: 11px; background: rgba(8, 15, 17, 0.34); }
 .database-stats strong, .database-stats span { display: block; }
@@ -230,6 +232,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .result-list article { display: grid; gap: 5px; padding: 10px 11px; border: 1px solid var(--border); border-radius: 10px; background: rgba(8, 15, 17, 0.28); }
 .result-list article span { color: #c8d8da; font-size: 11px; font-weight: 700; }
 .result-list--danger article { border-color: rgba(224, 83, 70, 0.24); background: rgba(224, 83, 70, 0.08); }
+.activation-summary { margin-top: 12px; }
 
 .center-screen { display: grid; min-height: 100vh; place-content: center; justify-items: center; padding: 28px; color: var(--muted); background: var(--background); text-align: center; }
 .center-screen h1 { margin: 20px 0 0; color: var(--text); font-size: 22px; }

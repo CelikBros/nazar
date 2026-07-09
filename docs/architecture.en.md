@@ -33,7 +33,10 @@ application connects to it with a per-session random token and an expected proce
 ### Threat database
 
 The signed, versioned, and rollback-capable Ergenekon threat database. Raw
-third-party data will not be delivered directly to clients.
+third-party data will not be delivered directly to clients. The desktop interface
+activates only `.etdb` packages verified with a public key into the local store;
+the first preview uses a development trust root that must be replaced before a
+production release.
 
 ## Security invariants
 

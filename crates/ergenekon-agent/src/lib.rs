@@ -7,13 +7,13 @@ use ergenekon_protocol::{
     RequestEnvelope, ResponseEnvelope, SESSION_TOKEN_HEX_BYTES, ScanIssueCode, ScanIssueResponse,
     ScanPathRequest, ScanReportResponse, decode_request, read_frame, write_frame,
 };
-use ergenekon_threat_db::ExactHashDatabase;
+use ergenekon_threat_db::{ExactHashDatabase, PackageVerifier, StoreError, ThreatDatabaseStore};
 use interprocess::local_socket::{
     GenericNamespaced, Listener, ListenerOptions, Stream, prelude::*,
 };
 use std::collections::HashMap;
 use std::io::{self, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use thiserror::Error;
@@ -39,6 +39,10 @@ pub enum AgentError {
     InvalidSessionToken,
     #[error("IPC peer identity rejected / IPC eş kimliği reddedildi")]
     UnauthorizedPeer,
+    #[error("invalid database public key / geçersiz veritabanı açık anahtarı")]
+    InvalidDatabasePublicKey,
+    #[error(transparent)]
+    ThreatDatabase(#[from] StoreError),
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
@@ -192,6 +196,21 @@ impl AgentSession {
 
 pub fn serve(endpoint: &str, session_token: String) -> Result<(), AgentError> {
     let session = Arc::new(AgentSession::new(session_token)?);
+    serve_session(endpoint, session)
+}
+
+pub fn serve_with_database_store(
+    endpoint: &str,
+    session_token: String,
+    database_root: impl Into<PathBuf>,
+    public_key_hex: &str,
+) -> Result<(), AgentError> {
+    let database = load_active_database_or_empty(database_root.into(), public_key_hex)?;
+    let session = Arc::new(AgentSession::with_database(session_token, database)?);
+    serve_session(endpoint, session)
+}
+
+fn serve_session(endpoint: &str, session: Arc<AgentSession>) -> Result<(), AgentError> {
     let listener = create_listener(endpoint)?;
 
     loop {
@@ -206,6 +225,35 @@ pub fn serve(endpoint: &str, session_token: String) -> Result<(), AgentError> {
                 }
             })?;
     }
+}
+
+fn load_active_database_or_empty(
+    database_root: PathBuf,
+    public_key_hex: &str,
+) -> Result<ExactHashDatabase, AgentError> {
+    let public_key = decode_public_key(public_key_hex)?;
+    let verifier =
+        PackageVerifier::new(public_key, 0).map_err(|_| AgentError::InvalidDatabasePublicKey)?;
+    let store = ThreatDatabaseStore::open(database_root)?;
+    match store.load_active(verifier) {
+        Ok(verified) => Ok(verified.database),
+        Err(StoreError::NoActivePackage) => Ok(ExactHashDatabase::empty_for_development()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn decode_public_key(public_key_hex: &str) -> Result<[u8; 32], AgentError> {
+    if public_key_hex.len() != 64
+        || !public_key_hex
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(AgentError::InvalidDatabasePublicKey);
+    }
+    let mut key = [0_u8; 32];
+    hex::decode_to_slice(public_key_hex, &mut key)
+        .map_err(|_| AgentError::InvalidDatabasePublicKey)?;
+    Ok(key)
 }
 
 fn create_listener(endpoint: &str) -> Result<Listener, AgentError> {
@@ -494,12 +542,17 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{AgentSession, serve_once, validate_endpoint};
+    use ed25519_dalek::{Signer, SigningKey};
+    use ergenekon_core::ThreatLookup;
     use ergenekon_ipc_client::AgentClient;
     use ergenekon_protocol::{
         AgentRequest, AgentResponse, CancelScanRequest, ErrorCode, PROTOCOL_VERSION,
         RequestEnvelope, ScanPathRequest,
     };
-    use ergenekon_threat_db::{ExactHashDatabase, ExactHashRecord, SourceReference};
+    use ergenekon_threat_db::{
+        DatabasePayload, ExactHashDatabase, ExactHashRecord, PackageVerifier,
+        SignedDatabasePackage, SourceReference, ThreatDatabaseStore, canonical_signing_bytes,
+    };
     use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::thread;
@@ -644,6 +697,57 @@ mod tests {
             response.response,
             AgentResponse::ScanCompleted(report) if report.detections.len() == 1
         ));
+    }
+
+    #[test]
+    fn agent_loads_the_active_signed_database_store() {
+        let directory = tempdir().expect("temporary directory should be created");
+        let store = ThreatDatabaseStore::open(directory.path().join("database"))
+            .expect("database store should open");
+        let signing_key = SigningKey::from_bytes(&[7_u8; 32]);
+        let verifier = PackageVerifier::new(signing_key.verifying_key().to_bytes(), 0)
+            .expect("verifier should be created");
+        let payload = DatabasePayload {
+            format_version: 1,
+            release_sequence: 1,
+            version: "test-1".to_owned(),
+            created_at_unix: 1_783_296_000,
+            records: vec![ExactHashRecord {
+                sha256: "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"
+                    .to_owned(),
+                signature_id: "test.synthetic.1".to_owned(),
+                threat_name: "Synthetic.Test.Detection".to_owned(),
+                source: SourceReference {
+                    source_id: "test-fixture".to_owned(),
+                    source_record_id: "synthetic-a".to_owned(),
+                },
+            }],
+        };
+        let signature = signing_key
+            .sign(&canonical_signing_bytes(&payload).expect("payload should canonicalize"));
+        let package = serde_json::to_vec(&SignedDatabasePackage {
+            payload,
+            signature: hex::encode(signature.to_bytes()),
+        })
+        .expect("package should serialize");
+        store
+            .stage(&package, verifier)
+            .expect("package should stage");
+        store.activate(verifier).expect("package should activate");
+
+        let database = super::load_active_database_or_empty(
+            directory.path().join("database"),
+            &hex::encode(signing_key.verifying_key().to_bytes()),
+        )
+        .expect("active database should load");
+        let mut digest = [0_u8; 32];
+        hex::decode_to_slice(
+            "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            &mut digest,
+        )
+        .expect("fixture hash should decode");
+
+        assert!(database.lookup_sha256(&digest).is_some());
     }
 
     #[test]

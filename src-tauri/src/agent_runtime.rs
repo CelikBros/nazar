@@ -14,7 +14,9 @@ use tauri::{AppHandle, async_runtime};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_shell::{ShellExt, process::CommandChild};
 
-const AGENT_SIDECAR_NAME: &str = "ergenekon-agent";
+use crate::database_runtime::{database_store_root, trusted_database_public_key_hex};
+
+const AGENT_SIDECAR_NAME: &str = "ergenekon-agent-sidecar";
 const AGENT_READY_ATTEMPTS: usize = 50;
 const AGENT_READY_WAIT: Duration = Duration::from_millis(50);
 
@@ -91,6 +93,14 @@ impl AgentRuntime {
     pub fn record_start_error(&self, error: String) {
         let mut state = self.state.lock().expect("Agent runtime lock poisoned");
         state.last_error = Some(error);
+    }
+
+    pub fn restart(&self, app: &AppHandle) -> Result<(), String> {
+        {
+            let mut state = self.state.lock().expect("Agent runtime lock poisoned");
+            state.process = None;
+        }
+        self.ensure_started(app).map(|_| ())
     }
 
     pub fn health(&self) -> AgentStatusDto {
@@ -238,11 +248,22 @@ pub fn cancelled_scan_result() -> ScanCommandResult {
 fn spawn_agent(app: &AppHandle) -> Result<AgentProcess, String> {
     let endpoint = format!("ergenekon-agent-{}-{}", std::process::id(), random_hex(8)?);
     let token = random_hex(32)?;
+    let database_root = database_store_root(app)
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "database path is not valid Unicode".to_owned())?;
+    let public_key = trusted_database_public_key_hex();
     let (mut rx, child) = app
         .shell()
         .sidecar(AGENT_SIDECAR_NAME)
         .map_err(|error| format!("Agent sidecar is not available: {error}"))?
-        .args(["serve", endpoint.as_str(), token.as_str()])
+        .args([
+            "serve",
+            endpoint.as_str(),
+            token.as_str(),
+            database_root.as_str(),
+            public_key,
+        ])
         .spawn()
         .map_err(|error| format!("Agent sidecar could not be started: {error}"))?;
 

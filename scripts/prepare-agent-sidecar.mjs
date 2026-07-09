@@ -67,8 +67,8 @@ mkdirSync(binaryDir, { recursive: true });
 
 const sidecarName =
   process.platform === "win32"
-    ? `ergenekon-agent-${hostTriple}.exe`
-    : `ergenekon-agent-${hostTriple}`;
+    ? `ergenekon-agent-sidecar-${hostTriple}.exe`
+    : `ergenekon-agent-sidecar-${hostTriple}`;
 const destinationPath = join(binaryDir, sidecarName);
 
 copyFileSync(sourcePath, destinationPath);

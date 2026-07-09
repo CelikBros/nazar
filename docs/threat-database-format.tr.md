@@ -38,6 +38,9 @@ yer değiştirerek son-bilinen-iyi sürüme döner.
 
 ## Mevcut sınır
 
-Windows dizin ACL'i ve son kabul edilen yayın sırasının işletim sistemi tarafından
-korunan kalıcı kaydı henüz uygulanmamıştır. Mevcut geri alma koruması imzalı etkin
-paket ve çağıranın verdiği minimum sıra üzerinden çalışır.
+Masaüstü arayüzü imzalı paketi seçip doğrulayabilir, yerel store'a aktive edebilir
+ve Agent'ı aktif veritabanıyla yeniden başlatabilir. Bu geliştirme önizlemesi
+development trust root kullanır; production public key yönetimi release sürecinde
+ayrıca yapılmalıdır. Windows dizin ACL'i ve son kabul edilen yayın sırasının işletim
+sistemi tarafından korunan kalıcı kaydı henüz uygulanmamıştır. Mevcut geri alma
+koruması imzalı etkin paket ve çağıranın verdiği minimum sıra üzerinden çalışır.

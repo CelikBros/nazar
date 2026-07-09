@@ -812,6 +812,7 @@ version = "0.1.0"
 dependencies = [
  "ergenekon-ipc-client",
  "ergenekon-protocol",
+ "ergenekon-threat-db",
  "getrandom 0.3.4",
  "hex",
  "serde",
@@ -825,10 +826,12 @@ dependencies = [
 name = "ergenekon-agent"
 version = "0.1.0"
 dependencies = [
+ "ed25519-dalek",
  "ergenekon-core",
  "ergenekon-ipc-client",
  "ergenekon-protocol",
  "ergenekon-threat-db",
+ "hex",
  "interprocess",
  "libc",
  "serde_json",

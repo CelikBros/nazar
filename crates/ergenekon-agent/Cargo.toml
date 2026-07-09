@@ -12,6 +12,7 @@ ergenekon-core = { path = "../ergenekon-core" }
 ergenekon-ipc-client = { path = "../ergenekon-ipc-client" }
 ergenekon-protocol = { path = "../ergenekon-protocol" }
 ergenekon-threat-db = { path = "../ergenekon-threat-db" }
+hex.workspace = true
 interprocess.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -28,4 +29,5 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+ed25519-dalek.workspace = true
 tempfile = "3"

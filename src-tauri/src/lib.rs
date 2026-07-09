@@ -1,10 +1,15 @@
 mod agent_runtime;
 mod dashboard;
+mod database_runtime;
 
 use agent_runtime::{
     AgentRuntime, AgentStatusDto, ScanCommandResult, cancelled_scan_result, pick_scan_file,
 };
 use dashboard::DashboardSnapshot;
+use database_runtime::{
+    DatabaseActivationResult, DatabaseRuntime, DatabaseStatusDto, cancelled_database_activation,
+    pick_database_package,
+};
 use tauri::Manager;
 
 #[tauri::command]
@@ -15,6 +20,14 @@ fn get_dashboard_snapshot() -> DashboardSnapshot {
 #[tauri::command]
 fn get_agent_status(agent_runtime: tauri::State<'_, AgentRuntime>) -> AgentStatusDto {
     agent_runtime.health()
+}
+
+#[tauri::command]
+fn get_database_status(
+    app: tauri::AppHandle,
+    database_runtime: tauri::State<'_, DatabaseRuntime>,
+) -> DatabaseStatusDto {
+    database_runtime.status(&app)
 }
 
 #[tauri::command]
@@ -29,12 +42,33 @@ async fn pick_file_and_scan(
     agent_runtime.scan_path(&app, selected_path)
 }
 
+#[tauri::command]
+async fn pick_database_package_and_activate(
+    app: tauri::AppHandle,
+    database_runtime: tauri::State<'_, DatabaseRuntime>,
+    agent_runtime: tauri::State<'_, AgentRuntime>,
+) -> Result<DatabaseActivationResult, String> {
+    let Some(selected_path) = pick_database_package(app.clone()).await? else {
+        return Ok(cancelled_database_activation());
+    };
+
+    let result = database_runtime.activate_package(&app, selected_path);
+    if matches!(
+        result.state,
+        database_runtime::DatabaseActivationState::Activated
+    ) {
+        agent_runtime.restart(&app)?;
+    }
+    Ok(result)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(AgentRuntime::default())
+        .manage(DatabaseRuntime::default())
         .setup(|app| {
             let runtime = app.state::<AgentRuntime>();
             if let Err(error) = runtime.start(app.handle()) {
@@ -45,7 +79,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_dashboard_snapshot,
             get_agent_status,
-            pick_file_and_scan
+            get_database_status,
+            pick_file_and_scan,
+            pick_database_package_and_activate
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

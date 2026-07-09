@@ -38,6 +38,10 @@ to return to the last-known-good release.
 
 ## Current boundary
 
-The Windows directory ACL and an operating-system-protected persistent record of the
-last accepted release sequence are not implemented yet. Current rollback protection
-uses the signed active package and the minimum sequence supplied by the caller.
+The desktop interface can select and verify a signed package, activate it into the
+local store, and restart the Agent with the active database. This development preview
+uses a development trust root; production public-key management must be handled in
+the release process. The Windows directory ACL and an operating-system-protected
+persistent record of the last accepted release sequence are not implemented yet.
+Current rollback protection uses the signed active package and the minimum sequence
+supplied by the caller.

@@ -29,7 +29,7 @@
     "active": true,
     "targets": "all",
     "externalBin": [
-      "binaries/ergenekon-agent"
+      "binaries/ergenekon-agent-sidecar"
     ],
     "icon": [
       "icons/32x32.png",

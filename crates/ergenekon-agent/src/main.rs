@@ -1,4 +1,4 @@
-use ergenekon_agent::serve;
+use ergenekon_agent::{serve, serve_with_database_store};
 use ergenekon_ipc_client::AgentClient;
 use std::process::ExitCode;
 
@@ -18,6 +18,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         [command, endpoint, token] if command == "serve" => {
             serve(endpoint, token.clone())?;
         }
+        [command, endpoint, token, database_root, public_key] if command == "serve" => {
+            serve_with_database_store(endpoint, token.clone(), database_root, public_key)?;
+        }
         [command, endpoint, token] if command == "health" => {
             let client = AgentClient::new(endpoint.clone(), token.clone(), None)?;
             let response = client.health()?;
@@ -35,7 +38,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "usage / kullanım: ergenekon-agent <serve|health|scan|cancel> <endpoint> <64-char-session-token> [path-or-scan-id]"
+                "usage / kullanım: ergenekon-agent <serve|health|scan|cancel> <endpoint> <64-char-session-token> [path-or-scan-id|database-root public-key]"
                     .into(),
             );
         }
