@@ -6,7 +6,7 @@ import "./App.css";
 type ModuleId = "scanner" | "realtime" | "firewall" | "vpn";
 type ModuleState = "in_development" | "planned";
 type PageId = "home" | "scan";
-type ScanUiState = "idle" | "running";
+type ScanUiState = "idle" | "selecting" | "running" | "cancellation_requested";
 type DatabaseUiState = "idle" | "running";
 
 type DashboardSnapshot = {
@@ -57,6 +57,20 @@ type ScanCommandResult = {
   selectedPath: string | null;
   report: ScanReport | null;
   errorCode: string | null;
+};
+
+type ScanStartResult = {
+  state: "started" | "cancelled_by_user";
+  scanId: string | null;
+  selectedPath: string | null;
+};
+
+type ScanStatus = {
+  scanId: string;
+  selectedPath: string;
+  state: "running" | "cancellation_requested" | "completed" | "agent_rejected" | "cancelled_by_user" | "failed";
+  result: ScanCommandResult | null;
+  error: string | null;
 };
 
 type DatabaseStatus = {
@@ -205,6 +219,8 @@ function App() {
   const [databaseStatus, setDatabaseStatus] = useState<DatabaseStatus | null>(null);
   const [activePage, setActivePage] = useState<PageId>("home");
   const [scanState, setScanState] = useState<ScanUiState>("idle");
+  const [activeScanId, setActiveScanId] = useState<string | null>(null);
+  const [activeScanPath, setActiveScanPath] = useState<string | null>(null);
   const [scanResult, setScanResult] = useState<ScanCommandResult | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [databaseState, setDatabaseState] = useState<DatabaseUiState>("idle");
@@ -246,22 +262,44 @@ function App() {
         }),
       );
 
-  const runFileScan = async () => {
-    setScanState("running");
+  const startScan = async (target: "file" | "folder") => {
+    setScanState("selecting");
     setScanError(null);
 
     try {
-      const result = await invoke<ScanCommandResult>("pick_file_and_scan");
-      setScanResult(result);
-      await refreshAgentStatus();
-      if (result.state !== "cancelled_by_user") {
-        setActivePage("scan");
+      const command = target === "file" ? "pick_file_and_start_scan" : "pick_folder_and_start_scan";
+      const result = await invoke<ScanStartResult>(command);
+      if (result.state === "cancelled_by_user" || !result.scanId || !result.selectedPath) {
+        setScanResult({
+          state: "cancelled_by_user",
+          selectedPath: null,
+          report: null,
+          errorCode: null,
+        });
+        setScanState("idle");
+        return;
       }
+
+      setScanResult(null);
+      setActiveScanId(result.scanId);
+      setActiveScanPath(result.selectedPath);
+      setScanState("running");
+      setActivePage("scan");
     } catch (error) {
       setScanError(formatInvokeError(error));
       setActivePage("scan");
-    } finally {
       setScanState("idle");
+    }
+  };
+
+  const cancelScan = async () => {
+    if (!activeScanId) return;
+
+    try {
+      const requested = await invoke<boolean>("cancel_active_scan", { scanId: activeScanId });
+      if (requested) setScanState("cancellation_requested");
+    } catch (error) {
+      setScanError(formatInvokeError(error));
     }
   };
 
@@ -295,6 +333,45 @@ function App() {
     void refreshAgentStatus();
     void refreshDatabaseStatus();
   }, []);
+
+  useEffect(() => {
+    if (!activeScanId) return;
+
+    let disposed = false;
+    const poll = async () => {
+      try {
+        const status = await invoke<ScanStatus>("get_scan_status", { scanId: activeScanId });
+        if (disposed) return;
+        setActiveScanPath(status.selectedPath);
+
+        if (status.state === "cancellation_requested") {
+          setScanState("cancellation_requested");
+          return;
+        }
+        if (status.state === "running") return;
+
+        if (status.result) setScanResult(status.result);
+        if (status.error) setScanError(status.error);
+        setActiveScanId(null);
+        setActiveScanPath(null);
+        setScanState("idle");
+        void refreshAgentStatus();
+      } catch (error) {
+        if (disposed) return;
+        setScanError(formatInvokeError(error));
+        setActiveScanId(null);
+        setActiveScanPath(null);
+        setScanState("idle");
+      }
+    };
+
+    void poll();
+    const interval = window.setInterval(() => void poll(), 400);
+    return () => {
+      disposed = true;
+      window.clearInterval(interval);
+    };
+  }, [activeScanId]);
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -426,11 +503,11 @@ function App() {
                 </div>
                 <button
                   className="primary-action"
-                  disabled={scanState === "running"}
-                  onClick={runFileScan}
+                  disabled={scanState !== "idle"}
+                  onClick={() => void startScan("file")}
                   type="button"
                 >
-                  {scanState === "running" ? t("scanning") : t("selectFileAndScan")}
+                  {scanState === "selecting" ? t("scanStarting") : scanState === "running" ? t("scanning") : scanState === "cancellation_requested" ? t("scanCancellationRequested") : t("selectFileAndScan")}
                 </button>
               </div>
             </div>
@@ -450,7 +527,7 @@ function App() {
                 </div>
                 <button
                   className="secondary-action"
-                  disabled={scanState === "running"}
+                  disabled={scanState !== "idle"}
                   onClick={() => void refreshAgentStatus()}
                   type="button"
                 >
@@ -500,14 +577,41 @@ function App() {
                     <Icon name="scan" size={20} />
                   </div>
 
-                  <button
-                    className="wide-action"
-                    disabled={scanState === "running"}
-                    onClick={runFileScan}
-                    type="button"
-                  >
-                    {scanState === "running" ? t("scanning") : t("selectFileAndScan")}
-                  </button>
+                  <div className="scan-actions">
+                    <button
+                      className="wide-action"
+                      disabled={scanState !== "idle"}
+                      onClick={() => void startScan("file")}
+                      type="button"
+                    >
+                      {t("selectFileAndScan")}
+                    </button>
+                    <button
+                      className="secondary-action"
+                      disabled={scanState !== "idle"}
+                      onClick={() => void startScan("folder")}
+                      type="button"
+                    >
+                      {t("selectFolderAndScan")}
+                    </button>
+                  </div>
+
+                  {activeScanPath && scanState !== "idle" && (
+                    <div className="scan-live-status">
+                      <div>
+                        <strong>{scanState === "cancellation_requested" ? t("scanCancellationRequested") : t("scanInProgress")}</strong>
+                        <code>{activeScanPath}</code>
+                      </div>
+                      <button
+                        className="secondary-action"
+                        disabled={scanState === "cancellation_requested"}
+                        onClick={() => void cancelScan()}
+                        type="button"
+                      >
+                        {t("cancelScan")}
+                      </button>
+                    </div>
+                  )}
 
                   {scanError && <p className="inline-error">{scanError}</p>}
                   {!scanError && !scanResult && <p>{t("noScanYet")}</p>}
@@ -674,7 +778,7 @@ function renderScanResult(
   t: TranslateFn,
 ): ReactNode {
   if (result.state === "cancelled_by_user") {
-    return <p>{t("scanCancelledDescription")}</p>;
+    return <p>{result.selectedPath ? t("scanCancelledDescription") : t("scanPickerCancelledDescription")}</p>;
   }
 
   if (result.state === "agent_rejected") {

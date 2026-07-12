@@ -13,6 +13,7 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
 - Rust tarafından sağlanan, dile bağımlı olmayan tipli durum modeli
 - Ayrı Ergenekon Agent süreci ve sürümlü yerel IPC protokolü
 - Sınırlı dosya/dizin okuma ve SHA-256 eşleştirmeli ilk tarama çekirdeği
+- Native dosya veya klasör seçimi, arka plan tarama durumu ve kullanıcı tarafından istenen tarama iptali
 - Uzak içerik yüklemeyen sıkı Content Security Policy
 - Shell, dosya sistemi ve URL açma izinleri bulunmayan minimal capability
 - Henüz etkin olmayan modüller için dürüst hazırlık durumu
@@ -26,6 +27,7 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
 - [Tehdit veritabanı paket formatı](docs/threat-database-format.tr.md)
 - [Güncel geliştirme durumu](docs/status.tr.md)
 - [Üçüncü taraf tehdit verisi politikası](docs/third-party-data-policy.tr.md)
+- [Geliştirme tarama örneği](examples/development/README.tr.md)
 
 ## Güven sınırı
 
@@ -38,13 +40,13 @@ mesajlarıyla erişecektir.
 
 ```powershell
 npm install
-npm run tauri dev
+npm.cmd run tauri dev
 ```
 
 ## Doğrulama
 
 ```powershell
-npm run build
+npm.cmd run build
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```

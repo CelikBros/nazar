@@ -1,0 +1,20 @@
+{
+  "payload": {
+    "formatVersion": 1,
+    "releaseSequence": 1,
+    "version": "development-sample-1",
+    "createdAtUnix": 1783555200,
+    "records": [
+      {
+        "sha256": "6ded1c6164e7a9e0e02f61475100602cfffb2a5b857f10f40f44469fb6dd709b",
+        "signatureId": "ergenekon.development.fixture.1",
+        "threatName": "Development.Sample.Detection",
+        "source": {
+          "sourceId": "ergenekon-development",
+          "sourceRecordId": "safe-scan-fixture-v1"
+        }
+      }
+    ]
+  },
+  "signature": "16d71fa3e42829fb9e81456d900591baf633254f3fa579312ef744a8affe271750de78d5926072a38a77d80464b82666ea14443a5e4eaa47cf61b6889de94604"
+}

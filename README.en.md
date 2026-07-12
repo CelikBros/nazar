@@ -13,6 +13,7 @@ This repository currently contains the first desktop foundation of the product.
 - Language-neutral, typed status model provided by Rust
 - Separate Ergenekon Agent process and versioned local IPC protocol
 - First bounded file/directory scan core with SHA-256 matching
+- Native file or folder selection, background scan state, and user-requested scan cancellation
 - Strict Content Security Policy with no remote content
 - Minimal capability without shell, file system, or URL opener permissions
 - Honest setup state for modules that are not active yet
@@ -26,6 +27,7 @@ This repository currently contains the first desktop foundation of the product.
 - [Threat database package format](docs/threat-database-format.en.md)
 - [Current development status](docs/status.en.md)
 - [Third-party threat data policy](docs/third-party-data-policy.en.md)
+- [Development scan fixture](examples/development/README.en.md)
 
 ## Security boundary
 
@@ -38,13 +40,13 @@ through narrow and validated local IPC messages.
 
 ```powershell
 npm install
-npm run tauri dev
+npm.cmd run tauri dev
 ```
 
 ## Verification
 
 ```powershell
-npm run build
+npm.cmd run build
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```

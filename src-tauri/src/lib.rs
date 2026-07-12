@@ -3,7 +3,8 @@ mod dashboard;
 mod database_runtime;
 
 use agent_runtime::{
-    AgentRuntime, AgentStatusDto, ScanCommandResult, cancelled_scan_result, pick_scan_file,
+    AgentRuntime, AgentStatusDto, ScanStartResult, ScanStatusDto, cancelled_scan_start,
+    pick_scan_file, pick_scan_folder,
 };
 use dashboard::DashboardSnapshot;
 use database_runtime::{
@@ -31,15 +32,43 @@ fn get_database_status(
 }
 
 #[tauri::command]
-async fn pick_file_and_scan(
+async fn pick_file_and_start_scan(
     app: tauri::AppHandle,
     agent_runtime: tauri::State<'_, AgentRuntime>,
-) -> Result<ScanCommandResult, String> {
+) -> Result<ScanStartResult, String> {
     let Some(selected_path) = pick_scan_file(app.clone()).await? else {
-        return Ok(cancelled_scan_result());
+        return Ok(cancelled_scan_start());
     };
 
-    agent_runtime.scan_path(&app, selected_path)
+    agent_runtime.start_scan_path(&app, selected_path)
+}
+
+#[tauri::command]
+async fn pick_folder_and_start_scan(
+    app: tauri::AppHandle,
+    agent_runtime: tauri::State<'_, AgentRuntime>,
+) -> Result<ScanStartResult, String> {
+    let Some(selected_path) = pick_scan_folder(app.clone()).await? else {
+        return Ok(cancelled_scan_start());
+    };
+
+    agent_runtime.start_scan_path(&app, selected_path)
+}
+
+#[tauri::command]
+fn get_scan_status(
+    scan_id: String,
+    agent_runtime: tauri::State<'_, AgentRuntime>,
+) -> Result<ScanStatusDto, String> {
+    agent_runtime.scan_status(&scan_id)
+}
+
+#[tauri::command]
+fn cancel_active_scan(
+    scan_id: String,
+    agent_runtime: tauri::State<'_, AgentRuntime>,
+) -> Result<bool, String> {
+    agent_runtime.cancel_scan(&scan_id)
 }
 
 #[tauri::command]
@@ -80,7 +109,10 @@ pub fn run() {
             get_dashboard_snapshot,
             get_agent_status,
             get_database_status,
-            pick_file_and_scan,
+            pick_file_and_start_scan,
+            pick_folder_and_start_scan,
+            get_scan_status,
+            cancel_active_scan,
             pick_database_package_and_activate
         ])
         .run(tauri::generate_context!())

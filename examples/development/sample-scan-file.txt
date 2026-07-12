@@ -1,0 +1,2 @@
+Ergenekon development fixture.
+This file is harmless and exists only to verify a local SHA-256 detection workflow.

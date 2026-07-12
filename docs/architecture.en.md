@@ -17,9 +17,12 @@ operating-system dialog.
 ### Tauri bridge
 
 The narrow command boundary between the interface and Rust. The current version
-reads dashboard state, reads Agent health, and manages a user-selected single-file
-scan. The Agent sidecar is started from Rust; the frontend does not run shell
-commands. The frontend makes no security decisions.
+reads dashboard state, reads Agent health, and manages a user-selected file or folder
+scan. A scan runs as a desktop-managed background job so the frontend can poll its
+lifecycle and request cancellation without spawning processes itself. The Agent
+sidecar is started from Rust; the frontend does not run shell commands. The frontend
+makes no security decisions. Per-file numeric progress events are not implemented
+yet and are not represented as exact progress.
 
 ### Ergenekon Agent
 

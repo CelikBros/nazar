@@ -2,7 +2,7 @@
 
 [English](status.en.md)
 
-Son güncelleme: 7 Temmuz 2026
+Son güncelleme: 12 Temmuz 2026
 
 ## Tamamlanan temel
 
@@ -18,21 +18,25 @@ Son güncelleme: 7 Temmuz 2026
 - Windows named pipe için korumalı sahip DACL'i, eş süreç PID sorgusu ve kullanıcı SID eşleştirmesi.
 - Ayrı `ergenekon-ipc-client` crate'i ve Tauri tarafında beklenen Agent PID doğrulaması.
 - Tauri sidecar hazırlama akışı; geliştirme ve paketleme öncesinde Agent binary'si hedef triple adına kopyalanır.
-- Masaüstü arayüzünde Agent durum okuma ve native dosya seçici üzerinden tek dosya tarama akışı.
+- Masaüstü arayüzünde Agent durum okuma ile native dosya ve klasör seçimi.
+- Masaüstünün yönettiği arka plan tarama yaşam döngüsü, durum sorgulama ve kullanıcı tarafından istenen Agent iptal akışı.
 - Masaüstü arayüzünden imzalı `.etdb` paketi seçme, doğrulama, yerel store'a aktive etme ve Agent'ı aktif veritabanıyla yeniden başlatma akışı.
+- Paket etkinleştirmeyi ve kesin hash tespitini uçtan uca doğrulayan zararsız, imzalı geliştirme örneği.
 
 ## Doğrulanan davranış
 
 Windows yerel Agent süreci gerçek IPC üzerinden sağlık yanıtı vermiş ve depo
-`README.md` dosyasını gerçekten taramıştır. Geliştirme veritabanı boş olduğu için
-bu sonuç yalnızca hash hesaplandığını ve bilinen eşleşme olmadığını gösterir;
-dosyanın güvenli olduğu iddia edilmez.
+`README.md` dosyasını gerçekten taramıştır. Varsayılan geliştirme veritabanı boş
+olduğu için bu sonuç yalnızca hash hesaplandığını ve bilinen eşleşme olmadığını
+gösterir; dosyanın güvenli olduğu iddia edilmez. Otomatik uçtan uca test ayrıca
+zararsız geliştirme örneğini etkinleştirir ve eş metin dosyasının taranmasıyla
+beklenen kesin hash tespitinin üretildiğini doğrular.
 
 ## Devam eden iş
 
 - Son kabul edilen yayın sırasının işletim sistemi tarafından korunan kalıcı kaydı.
 - Gelecekteki ayrıcalıklı servis için kurulumla yönetilen izinli kullanıcı SID politikası.
-- Tarama ilerleme olayları, uzun tarama iptali ve dizin taramasının arayüzde kademeli gösterimi.
+- Dosya başına sayısal tarama ilerleme olayları ve dizin sonuçlarının arayüzde kademeli gösterimi.
 - Production tehdit veritabanı imzalama public key'inin release yönetimi ve development trust root'un kaldırılması.
 
 ## Henüz koruma sağlamayan alanlar

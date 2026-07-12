@@ -2,9 +2,10 @@ use ergenekon_ipc_client::AgentClient;
 use ergenekon_protocol::{AgentResponse, ErrorCode, HealthResponse, ScanReportResponse};
 use serde::Serialize;
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     thread,
@@ -24,13 +25,14 @@ static SCAN_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Default)]
 pub struct AgentRuntime {
-    state: Mutex<RuntimeState>,
+    state: Arc<Mutex<RuntimeState>>,
 }
 
 #[derive(Debug, Default)]
 struct RuntimeState {
     process: Option<AgentProcess>,
     last_error: Option<String>,
+    scans: HashMap<String, ScanJob>,
 }
 
 #[derive(Debug)]
@@ -38,6 +40,20 @@ struct AgentProcess {
     client: AgentClient,
     child: Option<CommandChild>,
     pid: u32,
+}
+
+#[derive(Debug)]
+struct ScanJob {
+    selected_path: String,
+    state: ScanJobState,
+}
+
+#[derive(Debug)]
+enum ScanJobState {
+    Running,
+    CancellationRequested,
+    Finished(ScanCommandResult),
+    Failed(String),
 }
 
 impl Drop for AgentProcess {
@@ -85,6 +101,42 @@ pub enum ScanCommandState {
     CancelledByUser,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanStartResult {
+    pub state: ScanStartState,
+    pub scan_id: Option<String>,
+    pub selected_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanStartState {
+    Started,
+    CancelledByUser,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanStatusDto {
+    pub scan_id: String,
+    pub selected_path: String,
+    pub state: ScanStatusState,
+    pub result: Option<ScanCommandResult>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanStatusState {
+    Running,
+    CancellationRequested,
+    Completed,
+    AgentRejected,
+    CancelledByUser,
+    Failed,
+}
+
 impl AgentRuntime {
     pub fn start(&self, app: &AppHandle) -> Result<(), String> {
         self.ensure_started(app).map(|_| ())
@@ -129,11 +181,11 @@ impl AgentRuntime {
         }
     }
 
-    pub fn scan_path(
+    pub fn start_scan_path(
         &self,
         app: &AppHandle,
         selected_path: PathBuf,
-    ) -> Result<ScanCommandResult, String> {
+    ) -> Result<ScanStartResult, String> {
         let client = self.ensure_started(app)?;
         let selected_path = selected_path
             .into_os_string()
@@ -141,25 +193,89 @@ impl AgentRuntime {
             .map_err(|_| "selected path is not valid Unicode".to_owned())?;
         let scan_id = format!("ui-scan-{}", SCAN_COUNTER.fetch_add(1, Ordering::Relaxed));
 
-        let response = client
-            .scan_path(scan_id, selected_path.clone())
-            .map_err(|error| error.to_string())?;
-
-        match response.response {
-            AgentResponse::ScanCompleted(report) => Ok(ScanCommandResult {
-                state: ScanCommandState::Completed,
-                selected_path: Some(selected_path),
-                report: Some(report),
-                error_code: None,
-            }),
-            AgentResponse::Error(error) => Ok(ScanCommandResult {
-                state: ScanCommandState::AgentRejected,
-                selected_path: Some(selected_path),
-                report: None,
-                error_code: Some(error.code),
-            }),
-            _ => Err("unexpected Agent response".to_owned()),
+        {
+            let mut state = self.state.lock().expect("Agent runtime lock poisoned");
+            if state.scans.values().any(ScanJob::is_active) {
+                return Err("a desktop scan is already active".to_owned());
+            }
+            state.scans.clear();
+            state.scans.insert(
+                scan_id.clone(),
+                ScanJob {
+                    selected_path: selected_path.clone(),
+                    state: ScanJobState::Running,
+                },
+            );
         }
+
+        let state = Arc::clone(&self.state);
+        let worker_scan_id = scan_id.clone();
+        let worker_selected_path = selected_path.clone();
+        thread::Builder::new()
+            .name("ergenekon-desktop-scan".to_owned())
+            .spawn(move || {
+                let outcome = client
+                    .scan_path(worker_scan_id.clone(), worker_selected_path.clone())
+                    .map(|response| scan_command_result(response, worker_selected_path));
+                let mut state = state.lock().expect("Agent runtime lock poisoned");
+                let Some(job) = state.scans.get_mut(&worker_scan_id) else {
+                    return;
+                };
+                job.state = match outcome {
+                    Ok(result) => ScanJobState::Finished(result),
+                    Err(error) => ScanJobState::Failed(error.to_string()),
+                };
+            })
+            .map_err(|error| format!("scan worker could not be started: {error}"))?;
+
+        Ok(ScanStartResult {
+            state: ScanStartState::Started,
+            scan_id: Some(scan_id),
+            selected_path: Some(selected_path),
+        })
+    }
+
+    pub fn scan_status(&self, scan_id: &str) -> Result<ScanStatusDto, String> {
+        let state = self.state.lock().expect("Agent runtime lock poisoned");
+        state
+            .scans
+            .get(scan_id)
+            .map(|scan| scan.status(scan_id))
+            .ok_or_else(|| "scan is no longer available".to_owned())
+    }
+
+    pub fn cancel_scan(&self, scan_id: &str) -> Result<bool, String> {
+        let client = {
+            let state = self.state.lock().expect("Agent runtime lock poisoned");
+            let Some(scan) = state.scans.get(scan_id) else {
+                return Err("scan is no longer available".to_owned());
+            };
+            if !scan.is_active() {
+                return Ok(false);
+            }
+            state
+                .process
+                .as_ref()
+                .map(|process| process.client.clone())
+                .ok_or_else(|| "Agent is not running".to_owned())?
+        };
+
+        let response = client
+            .cancel_scan(scan_id.to_owned())
+            .map_err(|error| error.to_string())?;
+        let AgentResponse::CancellationRequested(cancellation) = response.response else {
+            return Err("unexpected Agent response".to_owned());
+        };
+
+        if cancellation.was_active {
+            let mut state = self.state.lock().expect("Agent runtime lock poisoned");
+            if let Some(scan) = state.scans.get_mut(scan_id)
+                && scan.is_active()
+            {
+                scan.state = ScanJobState::CancellationRequested;
+            }
+        }
+        Ok(cancellation.was_active)
     }
 
     fn ensure_started(&self, app: &AppHandle) -> Result<AgentClient, String> {
@@ -181,6 +297,75 @@ impl AgentRuntime {
                 Err(error)
             }
         }
+    }
+}
+
+impl ScanJob {
+    fn is_active(&self) -> bool {
+        matches!(
+            self.state,
+            ScanJobState::Running | ScanJobState::CancellationRequested
+        )
+    }
+
+    fn status(&self, scan_id: &str) -> ScanStatusDto {
+        let (state, result, error) = match &self.state {
+            ScanJobState::Running => (ScanStatusState::Running, None, None),
+            ScanJobState::CancellationRequested => {
+                (ScanStatusState::CancellationRequested, None, None)
+            }
+            ScanJobState::Finished(result) => (
+                match result.state {
+                    ScanCommandState::Completed => ScanStatusState::Completed,
+                    ScanCommandState::AgentRejected => ScanStatusState::AgentRejected,
+                    ScanCommandState::CancelledByUser => ScanStatusState::CancelledByUser,
+                },
+                Some(result.clone()),
+                None,
+            ),
+            ScanJobState::Failed(error) => (ScanStatusState::Failed, None, Some(error.clone())),
+        };
+        ScanStatusDto {
+            scan_id: scan_id.to_owned(),
+            selected_path: self.selected_path.clone(),
+            state,
+            result,
+            error,
+        }
+    }
+}
+
+fn scan_command_result(
+    response: ergenekon_protocol::ResponseEnvelope,
+    selected_path: String,
+) -> ScanCommandResult {
+    match response.response {
+        AgentResponse::ScanCompleted(report) => ScanCommandResult {
+            state: ScanCommandState::Completed,
+            selected_path: Some(selected_path),
+            report: Some(report),
+            error_code: None,
+        },
+        AgentResponse::Error(error) if error.code == ErrorCode::ScanCancelled => {
+            ScanCommandResult {
+                state: ScanCommandState::CancelledByUser,
+                selected_path: Some(selected_path),
+                report: None,
+                error_code: Some(error.code),
+            }
+        }
+        AgentResponse::Error(error) => ScanCommandResult {
+            state: ScanCommandState::AgentRejected,
+            selected_path: Some(selected_path),
+            report: None,
+            error_code: Some(error.code),
+        },
+        _ => ScanCommandResult {
+            state: ScanCommandState::AgentRejected,
+            selected_path: Some(selected_path),
+            report: None,
+            error_code: Some(ErrorCode::ScanFailed),
+        },
     }
 }
 
@@ -236,12 +421,35 @@ pub async fn pick_scan_file(app: AppHandle) -> Result<Option<PathBuf>, String> {
         .transpose()
 }
 
-pub fn cancelled_scan_result() -> ScanCommandResult {
-    ScanCommandResult {
-        state: ScanCommandState::CancelledByUser,
+pub async fn pick_scan_folder(app: AppHandle) -> Result<Option<PathBuf>, String> {
+    let (tx, mut rx) = async_runtime::channel(1);
+
+    app.dialog()
+        .file()
+        .set_title("Select a folder to scan / Taranacak klasörü seçin")
+        .pick_folder(move |selection| {
+            let _ = tx.blocking_send(selection);
+        });
+
+    let selection = rx
+        .recv()
+        .await
+        .ok_or_else(|| "folder dialog closed unexpectedly".to_owned())?;
+
+    selection
+        .map(|file_path| {
+            file_path
+                .into_path()
+                .map_err(|error| format!("invalid selected folder path: {error}"))
+        })
+        .transpose()
+}
+
+pub fn cancelled_scan_start() -> ScanStartResult {
+    ScanStartResult {
+        state: ScanStartState::CancelledByUser,
+        scan_id: None,
         selected_path: None,
-        report: None,
-        error_code: None,
     }
 }
 
@@ -300,7 +508,9 @@ fn random_hex(byte_count: usize) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AgentStateDto, AgentStatusDto, ScanCommandState, cancelled_scan_result};
+    use super::{
+        AgentStateDto, AgentStatusDto, ScanStartState, ScanStatusState, cancelled_scan_start,
+    };
 
     #[test]
     fn unavailable_status_never_claims_agent_protection() {
@@ -312,10 +522,29 @@ mod tests {
     }
 
     #[test]
-    fn cancelled_scan_result_has_no_report() {
-        let result = cancelled_scan_result();
+    fn cancelled_scan_start_has_no_target() {
+        let result = cancelled_scan_start();
 
-        assert_eq!(result.state, ScanCommandState::CancelledByUser);
-        assert!(result.report.is_none());
+        assert_eq!(result.state, ScanStartState::CancelledByUser);
+        assert!(result.scan_id.is_none());
+        assert!(result.selected_path.is_none());
+    }
+
+    #[test]
+    fn cancelled_agent_result_is_exposed_as_cancelled_status() {
+        let job = super::ScanJob {
+            selected_path: "C:\\fixture.txt".to_owned(),
+            state: super::ScanJobState::Finished(super::ScanCommandResult {
+                state: super::ScanCommandState::CancelledByUser,
+                selected_path: Some("C:\\fixture.txt".to_owned()),
+                report: None,
+                error_code: Some(ergenekon_protocol::ErrorCode::ScanCancelled),
+            }),
+        };
+
+        assert_eq!(
+            job.status("ui-scan-1").state,
+            ScanStatusState::CancelledByUser
+        );
     }
 }
