@@ -5,7 +5,8 @@ use ergenekon_protocol::{
     AgentRequest, AgentResponse, CancelScanRequest, CancellationResponse, DetectionResponse,
     ErrorCode, ErrorResponse, HealthResponse, MAX_PATH_BYTES, PROTOCOL_VERSION, ProtocolError,
     RequestEnvelope, ResponseEnvelope, SESSION_TOKEN_HEX_BYTES, ScanIssueCode, ScanIssueResponse,
-    ScanPathRequest, ScanReportResponse, decode_request, read_frame, write_frame,
+    ScanPathRequest, ScanProgressResponse, ScanReportResponse, decode_request, read_frame,
+    write_frame,
 };
 use ergenekon_threat_db::{ExactHashDatabase, PackageVerifier, StoreError, ThreatDatabaseStore};
 use interprocess::local_socket::{
@@ -15,7 +16,10 @@ use std::collections::HashMap;
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::thread;
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 use thiserror::Error;
 
 #[cfg(windows)]
@@ -28,6 +32,7 @@ use widestring::U16CString;
 const INVALID_REQUEST_ID: &str = "invalid";
 const MAX_ENDPOINT_BYTES: usize = 120;
 const MAX_ACTIVE_SCANS: usize = 2;
+const PROGRESS_EVENT_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Error)]
 pub enum AgentError {
@@ -81,6 +86,17 @@ impl AgentSession {
     }
 
     pub fn handle(&self, request: RequestEnvelope) -> ResponseEnvelope {
+        self.handle_with_progress(request, |_| {})
+    }
+
+    pub fn handle_with_progress<F>(
+        &self,
+        request: RequestEnvelope,
+        mut progress: F,
+    ) -> ResponseEnvelope
+    where
+        F: FnMut(ScanProgressResponse),
+    {
         let request_id = validated_request_id(&request.request_id)
             .unwrap_or(INVALID_REQUEST_ID)
             .to_owned();
@@ -113,12 +129,20 @@ impl AgentSession {
                     }),
                 }
             }
-            AgentRequest::ScanPath(scan) => self.scan_path(request_id, scan),
+            AgentRequest::ScanPath(scan) => self.scan_path(request_id, scan, &mut progress),
             AgentRequest::CancelScan(cancel) => self.cancel_scan(request_id, cancel),
         }
     }
 
-    fn scan_path(&self, request_id: String, scan: ScanPathRequest) -> ResponseEnvelope {
+    fn scan_path<F>(
+        &self,
+        request_id: String,
+        scan: ScanPathRequest,
+        progress: &mut F,
+    ) -> ResponseEnvelope
+    where
+        F: FnMut(ScanProgressResponse),
+    {
         if validated_request_id(&scan.scan_id).is_none() || !is_valid_path(&scan.path) {
             return error_response(request_id, ErrorCode::InvalidPath);
         }
@@ -128,7 +152,32 @@ impl AgentSession {
             Err(code) => return error_response(request_id, code),
         };
 
-        let result = self.scanner.scan_path(Path::new(&scan.path), &cancellation);
+        let scan_id = scan.scan_id.clone();
+        let mut last_progress_event = None;
+        let mut final_progress = None;
+        let result =
+            self.scanner
+                .scan_path_with_progress(Path::new(&scan.path), &cancellation, |update| {
+                    let update = ScanProgressResponse {
+                        scan_id: scan_id.clone(),
+                        target: display_path(&update.target),
+                        current_path: update.current_path.as_deref().map(display_path),
+                        files_seen: update.files_seen,
+                        files_scanned: update.files_scanned,
+                        bytes_scanned: update.bytes_scanned,
+                    };
+                    final_progress = Some(update.clone());
+                    if last_progress_event
+                        .is_some_and(|last: Instant| last.elapsed() < PROGRESS_EVENT_INTERVAL)
+                    {
+                        return;
+                    }
+                    last_progress_event = Some(Instant::now());
+                    progress(update);
+                });
+        if let Some(update) = final_progress {
+            progress(update);
+        }
         self.unregister_scan(&scan.scan_id);
 
         match result {
@@ -432,7 +481,28 @@ fn handle_connection(stream: Stream, session: &AgentSession) -> Result<(), Agent
         };
 
         let response = match decode_request(&frame) {
-            Ok(request) => session.handle(request),
+            Ok(request) => {
+                let request_id = validated_request_id(&request.request_id)
+                    .unwrap_or(INVALID_REQUEST_ID)
+                    .to_owned();
+                let mut progress_write_error = None;
+                let response = session.handle_with_progress(request, |progress| {
+                    if progress_write_error.is_none() {
+                        let update = ResponseEnvelope {
+                            protocol_version: PROTOCOL_VERSION,
+                            request_id: request_id.clone(),
+                            response: AgentResponse::ScanProgress(progress),
+                        };
+                        if let Err(error) = write_frame(connection.get_mut(), &update) {
+                            progress_write_error = Some(error);
+                        }
+                    }
+                });
+                if let Some(error) = progress_write_error {
+                    return Err(error.into());
+                }
+                response
+            }
             Err(_) => error_response(INVALID_REQUEST_ID.to_owned(), ErrorCode::InvalidRequest),
         };
         write_frame(connection.get_mut(), &response)?;
@@ -659,6 +729,53 @@ mod tests {
                 .response,
             AgentResponse::Health(_)
         ));
+        server
+            .join()
+            .expect("Agent thread should not panic")
+            .expect("Agent should serve one connection");
+    }
+
+    #[test]
+    fn local_ipc_scan_streams_progress_before_completion() {
+        let directory = tempdir().expect("temporary directory should be created");
+        let path = directory.path().join("progress.bin");
+        fs::write(&path, vec![3_u8; 256 * 1024]).expect("fixture should be written");
+        let endpoint = format!(
+            "ergenekon-agent-test-{}-{}",
+            std::process::id(),
+            ENDPOINT_COUNTER.fetch_add(1, Ordering::Relaxed)
+        );
+        let server_endpoint = endpoint.clone();
+        let server = thread::spawn(move || serve_once(&server_endpoint, TOKEN.to_owned()));
+
+        let mut response = None;
+        let mut progress = Vec::new();
+        for _ in 0..50 {
+            let client = AgentClient::new(endpoint.clone(), TOKEN.to_owned(), None)
+                .expect("client should be valid");
+            match client.scan_path_with_progress(
+                "progress-scan".to_owned(),
+                path.to_string_lossy().into_owned(),
+                |update| progress.push(update),
+            ) {
+                Ok(value) => {
+                    response = Some(value);
+                    break;
+                }
+                Err(_) => thread::sleep(Duration::from_millis(10)),
+            }
+        }
+
+        assert!(matches!(
+            response
+                .expect("Agent should answer within the retry window")
+                .response,
+            AgentResponse::ScanCompleted(_)
+        ));
+        let last = progress.last().expect("Agent should stream progress");
+        assert_eq!(last.scan_id, "progress-scan");
+        assert_eq!(last.files_scanned, 1);
+        assert_eq!(last.bytes_scanned, 256 * 1024);
         server
             .join()
             .expect("Agent thread should not panic")

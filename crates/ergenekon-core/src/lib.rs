@@ -103,6 +103,18 @@ impl<L: ThreatLookup> Scanner<L> {
         target: impl AsRef<Path>,
         cancellation: &CancellationToken,
     ) -> Result<ScanReport, ScanError> {
+        self.scan_path_with_progress(target, cancellation, |_| {})
+    }
+
+    pub fn scan_path_with_progress<F>(
+        &self,
+        target: impl AsRef<Path>,
+        cancellation: &CancellationToken,
+        mut progress: F,
+    ) -> Result<ScanReport, ScanError>
+    where
+        F: FnMut(ScanProgress),
+    {
         check_cancelled(cancellation)?;
         let target = target.as_ref();
         let metadata = fs::symlink_metadata(target).map_err(|source| ScanError::Io {
@@ -115,10 +127,13 @@ impl<L: ThreatLookup> Scanner<L> {
         }
 
         let mut report = ScanReport::new(target.to_path_buf());
+        emit_progress(&report, Some(target), 0, &mut progress);
         if metadata.is_file() {
             report.files_seen = 1;
-            let result = self.scan_file(target, &metadata, cancellation)?;
+            emit_progress(&report, Some(target), 0, &mut progress);
+            let result = self.scan_file(target, &metadata, cancellation, &report, &mut progress)?;
             report.record_file(result, self.limits.max_reported_entries);
+            emit_progress(&report, Some(target), 0, &mut progress);
             return Ok(report);
         }
 
@@ -126,20 +141,25 @@ impl<L: ThreatLookup> Scanner<L> {
             return Err(ScanError::UnsupportedRootType);
         }
 
-        self.scan_directory(target, cancellation, &mut report)?;
+        self.scan_directory(target, cancellation, &mut report, &mut progress)?;
         Ok(report)
     }
 
-    fn scan_directory(
+    fn scan_directory<F>(
         &self,
         root: &Path,
         cancellation: &CancellationToken,
         report: &mut ScanReport,
-    ) -> Result<(), ScanError> {
+        progress: &mut F,
+    ) -> Result<(), ScanError>
+    where
+        F: FnMut(ScanProgress),
+    {
         let mut directories = VecDeque::from([(root.to_path_buf(), 0_u32)]);
 
         while let Some((directory, depth)) = directories.pop_front() {
             check_cancelled(cancellation)?;
+            emit_progress(report, Some(&directory), 0, progress);
             let entries = fs::read_dir(&directory).map_err(|source| ScanError::Io {
                 operation: IoOperation::ReadDirectory,
                 source,
@@ -155,6 +175,7 @@ impl<L: ThreatLookup> Scanner<L> {
                             ScanIssueCode::EntryUnavailable,
                             self.limits.max_reported_entries,
                         );
+                        emit_progress(report, Some(&directory), 0, progress);
                         continue;
                     }
                 };
@@ -163,30 +184,33 @@ impl<L: ThreatLookup> Scanner<L> {
                     Ok(metadata) => metadata,
                     Err(_) => {
                         report.record_issue(
-                            path,
+                            path.clone(),
                             ScanIssueCode::MetadataUnavailable,
                             self.limits.max_reported_entries,
                         );
+                        emit_progress(report, Some(&path), 0, progress);
                         continue;
                     }
                 };
 
                 if is_link_or_reparse_point(&metadata) {
                     report.record_issue(
-                        path,
+                        path.clone(),
                         ScanIssueCode::LinkOrReparsePointSkipped,
                         self.limits.max_reported_entries,
                     );
+                    emit_progress(report, Some(&path), 0, progress);
                     continue;
                 }
 
                 if metadata.is_dir() {
                     if depth >= self.limits.max_depth {
                         report.record_issue(
-                            path,
+                            path.clone(),
                             ScanIssueCode::DepthLimitReached,
                             self.limits.max_reported_entries,
                         );
+                        emit_progress(report, Some(&path), 0, progress);
                     } else {
                         directories.push_back((path, depth + 1));
                     }
@@ -195,52 +219,63 @@ impl<L: ThreatLookup> Scanner<L> {
 
                 if !metadata.is_file() {
                     report.record_issue(
-                        path,
+                        path.clone(),
                         ScanIssueCode::UnsupportedFileType,
                         self.limits.max_reported_entries,
                     );
+                    emit_progress(report, Some(&path), 0, progress);
                     continue;
                 }
 
                 report.files_seen = report.files_seen.saturating_add(1);
+                emit_progress(report, Some(&path), 0, progress);
                 if report.files_seen > self.limits.max_files {
                     return Err(ScanError::FileLimitExceeded {
                         limit: self.limits.max_files,
                     });
                 }
 
-                match self.scan_file(&path, &metadata, cancellation) {
-                    Ok(result) => report.record_file(result, self.limits.max_reported_entries),
+                match self.scan_file(&path, &metadata, cancellation, report, progress) {
+                    Ok(result) => {
+                        report.record_file(result, self.limits.max_reported_entries);
+                        emit_progress(report, Some(&path), 0, progress);
+                    }
                     Err(ScanError::Cancelled) => return Err(ScanError::Cancelled),
                     Err(ScanError::FileTooLarge { .. }) => report.record_issue(
-                        path,
+                        path.clone(),
                         ScanIssueCode::FileTooLarge,
                         self.limits.max_reported_entries,
                     ),
                     Err(ScanError::FileChanged) => report.record_issue(
-                        path,
+                        path.clone(),
                         ScanIssueCode::FileChanged,
                         self.limits.max_reported_entries,
                     ),
                     Err(ScanError::Io { .. }) => report.record_issue(
-                        path,
+                        path.clone(),
                         ScanIssueCode::FileUnavailable,
                         self.limits.max_reported_entries,
                     ),
                     Err(error) => return Err(error),
                 }
+                emit_progress(report, Some(&path), 0, progress);
             }
         }
 
         Ok(())
     }
 
-    fn scan_file(
+    fn scan_file<F>(
         &self,
         path: &Path,
         initial_metadata: &Metadata,
         cancellation: &CancellationToken,
-    ) -> Result<FileScanResult, ScanError> {
+        report: &ScanReport,
+        progress: &mut F,
+    ) -> Result<FileScanResult, ScanError>
+    where
+        F: FnMut(ScanProgress),
+    {
         if initial_metadata.len() > self.limits.max_file_size {
             return Err(ScanError::FileTooLarge {
                 size: initial_metadata.len(),
@@ -275,6 +310,7 @@ impl<L: ThreatLookup> Scanner<L> {
                 });
             }
             hasher.update(&buffer[..bytes_read]);
+            emit_progress(report, Some(path), bytes_scanned, progress);
         }
 
         let final_metadata = file.metadata().map_err(|source| ScanError::Io {
@@ -308,6 +344,33 @@ pub struct ScanReport {
     pub detections: Vec<Detection>,
     pub issues: Vec<ScanIssue>,
     pub report_truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanProgress {
+    pub target: PathBuf,
+    pub current_path: Option<PathBuf>,
+    pub files_seen: u64,
+    pub files_scanned: u64,
+    pub bytes_scanned: u64,
+}
+
+fn emit_progress<F>(
+    report: &ScanReport,
+    current_path: Option<&Path>,
+    current_file_bytes: u64,
+    progress: &mut F,
+) where
+    F: FnMut(ScanProgress),
+{
+    progress(ScanProgress {
+        target: report.target.clone(),
+        current_path: current_path.map(Path::to_path_buf),
+        files_seen: report.files_seen,
+        files_scanned: report.files_scanned,
+        bytes_scanned: report.bytes_scanned.saturating_add(current_file_bytes),
+    });
 }
 
 impl ScanReport {
@@ -516,6 +579,30 @@ mod tests {
 
         assert_eq!(report.files_scanned, 1);
         assert!(report.detections.is_empty());
+    }
+
+    #[test]
+    fn progress_reports_current_file_and_completed_byte_count() {
+        let directory = tempdir().expect("temporary directory should be created");
+        let path = directory.path().join("progress.bin");
+        let content = vec![7_u8; 256 * 1024];
+        fs::write(&path, &content).expect("fixture should be written");
+        let scanner = Scanner::new(TestLookup::default(), ScanLimits::default())
+            .expect("limits should be valid");
+        let mut updates = Vec::new();
+
+        let report = scanner
+            .scan_path_with_progress(&path, &CancellationToken::default(), |update| {
+                updates.push(update);
+            })
+            .expect("scan should succeed");
+
+        let last = updates.last().expect("scan should emit progress");
+        assert_eq!(last.target, path);
+        assert_eq!(last.files_seen, 1);
+        assert_eq!(last.files_scanned, 1);
+        assert_eq!(last.bytes_scanned, content.len() as u64);
+        assert_eq!(report.bytes_scanned, last.bytes_scanned);
     }
 
     #[test]

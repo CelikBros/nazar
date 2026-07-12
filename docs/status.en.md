@@ -20,6 +20,7 @@ Last updated: July 12, 2026
 - Tauri sidecar preparation; before development and packaging, the Agent binary is copied under the target-triple sidecar name.
 - Desktop Agent status plus native file and folder selection.
 - Desktop-managed background scan lifecycle with polling and a user-requested Agent cancellation flow.
+- Rate-limited live scan counters for files seen, files scanned, and scanned bytes; no misleading percentage is shown for unknown directory totals.
 - Desktop selection, verification, local-store activation of a signed `.etdb` package, followed by Agent restart with the active database.
 - A harmless, signed development fixture that proves package activation and an exact-hash detection end to end.
 
@@ -36,7 +37,7 @@ the expected exact-hash detection.
 
 - An operating-system-protected persistent record of the last accepted release sequence.
 - An installer-managed allowed-user SID policy for the future privileged service.
-- Per-file numeric scan-progress events and incremental directory-result display in the UI.
+- Incremental directory-result display in the UI.
 - Production threat-database signing public-key release management and removal of the development trust root.
 
 ## Areas that do not provide protection yet

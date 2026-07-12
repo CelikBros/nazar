@@ -20,6 +20,7 @@ Son güncelleme: 12 Temmuz 2026
 - Tauri sidecar hazırlama akışı; geliştirme ve paketleme öncesinde Agent binary'si hedef triple adına kopyalanır.
 - Masaüstü arayüzünde Agent durum okuma ile native dosya ve klasör seçimi.
 - Masaüstünün yönettiği arka plan tarama yaşam döngüsü, durum sorgulama ve kullanıcı tarafından istenen Agent iptal akışı.
+- Görülen dosya, taranan dosya ve taranan bayt için hız sınırlandırılmış canlı sayaçlar; bilinmeyen dizin toplamı için yanıltıcı yüzde gösterilmez.
 - Masaüstü arayüzünden imzalı `.etdb` paketi seçme, doğrulama, yerel store'a aktive etme ve Agent'ı aktif veritabanıyla yeniden başlatma akışı.
 - Paket etkinleştirmeyi ve kesin hash tespitini uçtan uca doğrulayan zararsız, imzalı geliştirme örneği.
 
@@ -36,7 +37,7 @@ beklenen kesin hash tespitinin üretildiğini doğrular.
 
 - Son kabul edilen yayın sırasının işletim sistemi tarafından korunan kalıcı kaydı.
 - Gelecekteki ayrıcalıklı servis için kurulumla yönetilen izinli kullanıcı SID politikası.
-- Dosya başına sayısal tarama ilerleme olayları ve dizin sonuçlarının arayüzde kademeli gösterimi.
+- Dizin sonuçlarının arayüzde kademeli gösterimi.
 - Production tehdit veritabanı imzalama public key'inin release yönetimi ve development trust root'un kaldırılması.
 
 ## Henüz koruma sağlamayan alanlar

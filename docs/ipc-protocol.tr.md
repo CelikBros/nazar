@@ -35,11 +35,16 @@ Bu model kullanıcı yetkili Agent içindir. Gelecekteki ayrıcalıklı sistem s
 kurulum sırasında izin verilen kullanıcı SID'lerini ayrı bir servis politikasıyla
 tanımlamadan bu kanalı yeniden kullanmaz.
 
-## Protokol sürümü 1
+## Protokol sürümü 2
 
 - `health`: Agent, protokol, platform ve etkin veritabanı durumunu verir.
-- `scan_path`: Sınırlı dosya veya dizin taraması başlatır ve tamamlanma raporu döndürür.
+- `scan_path`: Sınırlı dosya veya dizin taraması başlatır, aynı doğrulanmış bağlantıda
+  sıfır veya daha fazla `scan_progress` yanıtı üretir; ardından tamamlanma raporu veya
+  kapalı bir hata kodu döndürür.
 - `cancel_scan`: Ayrı bir IPC bağlantısından etkin taramanın iptal anahtarını tetikler.
 
-Agent aynı anda en fazla iki taramayı kaydeder. Sonraki protokol değişikliğinde
-ilerleme olayları ve masaüstü yaşam döngüsü mesajları eklenecektir.
+Her ilerleme yanıtı tarama kimliğini, hedefi, biliniyorsa güncel yolu, görülen dosya
+sayısını, taranan dosya sayısını ve taranan baytları içerir. Agent bu olayları etkin
+istek başına en fazla 100 milisaniyede bir göndererek sınırlar. Sayaçlar gözlemseldir;
+dizin taramasında nihai dosya sayısı bitmeden bilinmediği için tahmini yüzde gösterilmez.
+Agent aynı anda en fazla iki taramayı kaydeder.

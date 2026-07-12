@@ -14,6 +14,7 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
 - Ayrı Ergenekon Agent süreci ve sürümlü yerel IPC protokolü
 - Sınırlı dosya/dizin okuma ve SHA-256 eşleştirmeli ilk tarama çekirdeği
 - Native dosya veya klasör seçimi, arka plan tarama durumu ve kullanıcı tarafından istenen tarama iptali
+- Uydurma tamamlanma yüzdesi olmadan dosya ve taranan bayt için hız sınırlandırılmış canlı sayaçlar
 - Uzak içerik yüklemeyen sıkı Content Security Policy
 - Shell, dosya sistemi ve URL açma izinleri bulunmayan minimal capability
 - Henüz etkin olmayan modüller için dürüst hazırlık durumu

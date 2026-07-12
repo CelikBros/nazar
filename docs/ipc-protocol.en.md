@@ -34,11 +34,16 @@ user identifiers are compared on Unix platforms.
 This model is for the user-privileged Agent. A future privileged system service will not
 reuse the channel until installation establishes a separate policy of allowed user SIDs.
 
-## Protocol version 1
+## Protocol version 2
 
 - `health`: returns Agent, protocol, platform, and active database status.
-- `scan_path`: starts a bounded file or directory scan and returns a completion report.
+- `scan_path`: starts a bounded file or directory scan, emits zero or more
+  `scan_progress` responses on the same authenticated connection, then returns a
+  completion report or a closed error code.
 - `cancel_scan`: triggers the cancellation token of an active scan over a separate IPC connection.
 
-The Agent registers at most two concurrent scans. Progress events and desktop lifecycle
-messages will be added in a later protocol change.
+Each progress response includes the scan identifier, target, current path when known,
+files seen, files scanned, and scanned bytes. The Agent rate-limits these events to at
+most one every 100 milliseconds for each active request. Counters are observational,
+not an estimated percentage: directory scans do not know their final file count before
+they finish. The Agent registers at most two concurrent scans.

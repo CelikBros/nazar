@@ -1,5 +1,7 @@
 use ergenekon_ipc_client::AgentClient;
-use ergenekon_protocol::{AgentResponse, ErrorCode, HealthResponse, ScanReportResponse};
+use ergenekon_protocol::{
+    AgentResponse, ErrorCode, HealthResponse, ScanProgressResponse, ScanReportResponse,
+};
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -46,6 +48,7 @@ struct AgentProcess {
 struct ScanJob {
     selected_path: String,
     state: ScanJobState,
+    progress: Option<ScanProgressResponse>,
 }
 
 #[derive(Debug)]
@@ -122,6 +125,7 @@ pub struct ScanStatusDto {
     pub scan_id: String,
     pub selected_path: String,
     pub state: ScanStatusState,
+    pub progress: Option<ScanProgressResponse>,
     pub result: Option<ScanCommandResult>,
     pub error: Option<String>,
 }
@@ -204,18 +208,33 @@ impl AgentRuntime {
                 ScanJob {
                     selected_path: selected_path.clone(),
                     state: ScanJobState::Running,
+                    progress: None,
                 },
             );
         }
 
         let state = Arc::clone(&self.state);
+        let progress_state = Arc::clone(&state);
         let worker_scan_id = scan_id.clone();
+        let progress_scan_id = scan_id.clone();
         let worker_selected_path = selected_path.clone();
         thread::Builder::new()
             .name("ergenekon-desktop-scan".to_owned())
             .spawn(move || {
                 let outcome = client
-                    .scan_path(worker_scan_id.clone(), worker_selected_path.clone())
+                    .scan_path_with_progress(
+                        worker_scan_id.clone(),
+                        worker_selected_path.clone(),
+                        move |progress| {
+                            let mut state =
+                                progress_state.lock().expect("Agent runtime lock poisoned");
+                            if let Some(scan) = state.scans.get_mut(&progress_scan_id)
+                                && scan.is_active()
+                            {
+                                scan.progress = Some(progress);
+                            }
+                        },
+                    )
                     .map(|response| scan_command_result(response, worker_selected_path));
                 let mut state = state.lock().expect("Agent runtime lock poisoned");
                 let Some(job) = state.scans.get_mut(&worker_scan_id) else {
@@ -329,6 +348,7 @@ impl ScanJob {
             scan_id: scan_id.to_owned(),
             selected_path: self.selected_path.clone(),
             state,
+            progress: self.progress.clone(),
             result,
             error,
         }
@@ -540,6 +560,7 @@ mod tests {
                 report: None,
                 error_code: Some(ergenekon_protocol::ErrorCode::ScanCancelled),
             }),
+            progress: None,
         };
 
         assert_eq!(

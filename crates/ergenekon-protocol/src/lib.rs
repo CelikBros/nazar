@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Write};
 use thiserror::Error;
 
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 2;
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_REQUEST_ID_BYTES: usize = 64;
 pub const SESSION_TOKEN_HEX_BYTES: usize = 64;
@@ -50,9 +50,21 @@ pub struct ResponseEnvelope {
 #[serde(tag = "type", content = "payload", rename_all = "snake_case")]
 pub enum AgentResponse {
     Health(HealthResponse),
+    ScanProgress(ScanProgressResponse),
     ScanCompleted(ScanReportResponse),
     CancellationRequested(CancellationResponse),
     Error(ErrorResponse),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanProgressResponse {
+    pub scan_id: String,
+    pub target: String,
+    pub current_path: Option<String>,
+    pub files_seen: u64,
+    pub files_scanned: u64,
+    pub bytes_scanned: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -221,8 +233,9 @@ fn discard_until_newline<R: BufRead>(
 #[cfg(test)]
 mod tests {
     use super::{
-        AgentRequest, MAX_FRAME_BYTES, PROTOCOL_VERSION, ProtocolError, RequestEnvelope,
-        decode_request, read_frame, write_frame,
+        AgentRequest, AgentResponse, MAX_FRAME_BYTES, PROTOCOL_VERSION, ProtocolError,
+        RequestEnvelope, ResponseEnvelope, ScanProgressResponse, decode_request, read_frame,
+        write_frame,
     };
     use std::io::{BufReader, Cursor};
 
@@ -270,5 +283,31 @@ mod tests {
             decode_request(br#"{"protocolVersion":1,"request":}"#),
             Err(ProtocolError::InvalidJson(_))
         ));
+    }
+
+    #[test]
+    fn progress_response_round_trip_preserves_scan_counters() {
+        let response = ResponseEnvelope {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: "scan-1".to_owned(),
+            response: AgentResponse::ScanProgress(ScanProgressResponse {
+                scan_id: "scan-1".to_owned(),
+                target: "C:\\fixture".to_owned(),
+                current_path: Some("C:\\fixture\\file.bin".to_owned()),
+                files_seen: 4,
+                files_scanned: 3,
+                bytes_scanned: 262_144,
+            }),
+        };
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, &response).expect("response should serialize");
+        let mut reader = BufReader::new(Cursor::new(bytes));
+        let frame = read_frame(&mut reader)
+            .expect("frame should be readable")
+            .expect("frame should exist");
+
+        let decoded: ResponseEnvelope =
+            serde_json::from_slice(&frame).expect("response should decode");
+        assert_eq!(decoded, response);
     }
 }

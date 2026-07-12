@@ -14,6 +14,7 @@ This repository currently contains the first desktop foundation of the product.
 - Separate Ergenekon Agent process and versioned local IPC protocol
 - First bounded file/directory scan core with SHA-256 matching
 - Native file or folder selection, background scan state, and user-requested scan cancellation
+- Rate-limited live counters for files and bytes scanned, without an invented completion percentage
 - Strict Content Security Policy with no remote content
 - Minimal capability without shell, file system, or URL opener permissions
 - Honest setup state for modules that are not active yet

@@ -69,8 +69,18 @@ type ScanStatus = {
   scanId: string;
   selectedPath: string;
   state: "running" | "cancellation_requested" | "completed" | "agent_rejected" | "cancelled_by_user" | "failed";
+  progress: ScanProgress | null;
   result: ScanCommandResult | null;
   error: string | null;
+};
+
+type ScanProgress = {
+  scanId: string;
+  target: string;
+  currentPath: string | null;
+  filesSeen: number;
+  filesScanned: number;
+  bytesScanned: number;
 };
 
 type DatabaseStatus = {
@@ -221,6 +231,7 @@ function App() {
   const [scanState, setScanState] = useState<ScanUiState>("idle");
   const [activeScanId, setActiveScanId] = useState<string | null>(null);
   const [activeScanPath, setActiveScanPath] = useState<string | null>(null);
+  const [activeScanProgress, setActiveScanProgress] = useState<ScanProgress | null>(null);
   const [scanResult, setScanResult] = useState<ScanCommandResult | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [databaseState, setDatabaseState] = useState<DatabaseUiState>("idle");
@@ -283,6 +294,7 @@ function App() {
       setScanResult(null);
       setActiveScanId(result.scanId);
       setActiveScanPath(result.selectedPath);
+      setActiveScanProgress(null);
       setScanState("running");
       setActivePage("scan");
     } catch (error) {
@@ -343,6 +355,7 @@ function App() {
         const status = await invoke<ScanStatus>("get_scan_status", { scanId: activeScanId });
         if (disposed) return;
         setActiveScanPath(status.selectedPath);
+        setActiveScanProgress(status.progress);
 
         if (status.state === "cancellation_requested") {
           setScanState("cancellation_requested");
@@ -354,6 +367,7 @@ function App() {
         if (status.error) setScanError(status.error);
         setActiveScanId(null);
         setActiveScanPath(null);
+        setActiveScanProgress(null);
         setScanState("idle");
         void refreshAgentStatus();
       } catch (error) {
@@ -361,6 +375,7 @@ function App() {
         setScanError(formatInvokeError(error));
         setActiveScanId(null);
         setActiveScanPath(null);
+        setActiveScanProgress(null);
         setScanState("idle");
       }
     };
@@ -600,7 +615,12 @@ function App() {
                     <div className="scan-live-status">
                       <div>
                         <strong>{scanState === "cancellation_requested" ? t("scanCancellationRequested") : t("scanInProgress")}</strong>
-                        <code>{activeScanPath}</code>
+                        <code>{activeScanProgress?.currentPath ?? activeScanPath}</code>
+                        {activeScanProgress && (
+                          <span className="scan-live-metrics">
+                            {t("filesSeen")}: {activeScanProgress.filesSeen.toLocaleString(language)} · {t("filesScanned")}: {activeScanProgress.filesScanned.toLocaleString(language)} · {t("bytesScanned")}: {formatBytes(activeScanProgress.bytesScanned, language)}
+                          </span>
+                        )}
                       </div>
                       <button
                         className="secondary-action"

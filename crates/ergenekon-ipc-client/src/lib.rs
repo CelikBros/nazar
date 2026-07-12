@@ -1,7 +1,7 @@
 use ergenekon_protocol::{
-    AgentRequest, CancelScanRequest, MAX_PATH_BYTES, MAX_REQUEST_ID_BYTES, PROTOCOL_VERSION,
-    ProtocolError, RequestEnvelope, ResponseEnvelope, SESSION_TOKEN_HEX_BYTES, ScanPathRequest,
-    read_frame, write_frame,
+    AgentRequest, AgentResponse, CancelScanRequest, MAX_PATH_BYTES, MAX_REQUEST_ID_BYTES,
+    PROTOCOL_VERSION, ProtocolError, RequestEnvelope, ResponseEnvelope, SESSION_TOKEN_HEX_BYTES,
+    ScanPathRequest, ScanProgressResponse, read_frame, write_frame,
 };
 use interprocess::local_socket::{GenericNamespaced, Stream, prelude::*};
 use std::io::{self, BufReader};
@@ -42,13 +42,26 @@ impl AgentClient {
         scan_id: String,
         path: String,
     ) -> Result<ResponseEnvelope, ClientError> {
+        self.scan_path_with_progress(scan_id, path, |_| {})
+    }
+
+    pub fn scan_path_with_progress<F>(
+        &self,
+        scan_id: String,
+        path: String,
+        progress: F,
+    ) -> Result<ResponseEnvelope, ClientError>
+    where
+        F: FnMut(ScanProgressResponse),
+    {
         validate_identifier(&scan_id)?;
         if path.is_empty() || path.len() > MAX_PATH_BYTES || path.contains('\0') {
             return Err(ClientError::InvalidPath);
         }
-        self.request(
+        self.request_with_progress(
             "scan",
             AgentRequest::ScanPath(ScanPathRequest { scan_id, path }),
+            progress,
         )
     }
 
@@ -65,6 +78,18 @@ impl AgentClient {
         request_kind: &str,
         request: AgentRequest,
     ) -> Result<ResponseEnvelope, ClientError> {
+        self.request_with_progress(request_kind, request, |_| {})
+    }
+
+    fn request_with_progress<F>(
+        &self,
+        request_kind: &str,
+        request: AgentRequest,
+        mut progress: F,
+    ) -> Result<ResponseEnvelope, ClientError>
+    where
+        F: FnMut(ScanProgressResponse),
+    {
         let name = self.endpoint.as_str().to_ns_name::<GenericNamespaced>()?;
         let stream = Stream::connect(name)?;
         validate_server_peer(&stream, self.expected_server_pid)?;
@@ -80,10 +105,18 @@ impl AgentClient {
         };
 
         write_frame(connection.get_mut(), &request)?;
-        let frame = read_frame(&mut connection)?.ok_or_else(|| {
-            io::Error::new(io::ErrorKind::UnexpectedEof, "Agent closed the IPC channel")
-        })?;
-        Ok(serde_json::from_slice(&frame).map_err(ProtocolError::from)?)
+        loop {
+            let frame = read_frame(&mut connection)?.ok_or_else(|| {
+                io::Error::new(io::ErrorKind::UnexpectedEof, "Agent closed the IPC channel")
+            })?;
+            let response: ResponseEnvelope =
+                serde_json::from_slice(&frame).map_err(ProtocolError::from)?;
+            if let AgentResponse::ScanProgress(update) = &response.response {
+                progress(update.clone());
+                continue;
+            }
+            return Ok(response);
+        }
     }
 }
 

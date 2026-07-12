@@ -20,8 +20,9 @@ Agent sağlığını ve kullanıcı tarafından seçilmiş dosya veya klasör ta
 Tarama, frontend kendi başına süreç başlatmadan durumunu sorgulayabilsin ve iptal isteği
 gönderebilsin diye masaüstünün yönettiği bir arka plan işi olarak çalışır. Agent sidecar'ı
 Rust tarafında başlatılır; frontend shell komutu çalıştırmaz. Güvenlik kararları frontend
-tarafından verilmez. Dosya başına sayısal ilerleme olayları henüz uygulanmamıştır; arayüz
-bunları kesin ilerleme gibi göstermez.
+tarafından verilmez. Agent görülen dosya, taranan dosya ve taranan bayt için hız sınırlandırılmış
+canlı sayaçlar sağlar. Dizin taramasının nihai boyutu bitmeden bilinmediği için arayüz bu
+sayaçları yüzde olarak göstermez.
 
 ### Ergenekon Agent
 

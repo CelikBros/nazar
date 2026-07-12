@@ -21,8 +21,9 @@ reads dashboard state, reads Agent health, and manages a user-selected file or f
 scan. A scan runs as a desktop-managed background job so the frontend can poll its
 lifecycle and request cancellation without spawning processes itself. The Agent
 sidecar is started from Rust; the frontend does not run shell commands. The frontend
-makes no security decisions. Per-file numeric progress events are not implemented
-yet and are not represented as exact progress.
+makes no security decisions. The Agent supplies rate-limited live counters for files
+seen, files scanned, and bytes scanned. The UI never presents those counters as a
+percentage because a directory's final size is not known before traversal completes.
 
 ### Ergenekon Agent
 
