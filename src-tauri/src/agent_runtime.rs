@@ -35,6 +35,7 @@ struct RuntimeState {
     process: Option<AgentProcess>,
     last_error: Option<String>,
     scans: HashMap<String, ScanJob>,
+    database_update_in_progress: bool,
 }
 
 #[derive(Debug)]
@@ -51,6 +52,10 @@ struct ScanJob {
     progress: Option<ScanProgressResponse>,
 }
 
+pub struct DatabaseUpdateGuard {
+    state: Arc<Mutex<RuntimeState>>,
+}
+
 #[derive(Debug)]
 enum ScanJobState {
     Running,
@@ -63,6 +68,14 @@ impl Drop for AgentProcess {
     fn drop(&mut self) {
         if let Some(child) = self.child.take() {
             let _ = child.kill();
+        }
+    }
+}
+
+impl Drop for DatabaseUpdateGuard {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.database_update_in_progress = false;
         }
     }
 }
@@ -159,30 +172,53 @@ impl AgentRuntime {
         self.ensure_started(app).map(|_| ())
     }
 
-    pub fn health(&self) -> AgentStatusDto {
-        let (client, pid, last_error) = {
-            let state = self.state.lock().expect("Agent runtime lock poisoned");
-            (
-                state.process.as_ref().map(|process| process.client.clone()),
-                state.process.as_ref().map(|process| process.pid),
-                state.last_error.clone(),
-            )
+    pub fn health(&self, app: &AppHandle) -> AgentStatusDto {
+        let client = match self.ensure_started(app) {
+            Ok(client) => client,
+            Err(error) => return AgentStatusDto::unavailable(Some(error)),
         };
-
-        let Some(client) = client else {
-            return AgentStatusDto::unavailable(last_error);
-        };
+        let pid = self
+            .state
+            .lock()
+            .expect("Agent runtime lock poisoned")
+            .process
+            .as_ref()
+            .map(|process| process.pid);
 
         match client.health() {
             Ok(response) => match response.response {
                 AgentResponse::Health(health) => AgentStatusDto::running(health, pid),
                 AgentResponse::Error(error) => {
-                    AgentStatusDto::unavailable(Some(format!("agent error: {:?}", error.code)))
+                    let error = format!("agent error: {:?}", error.code);
+                    self.invalidate_process(pid, error.clone());
+                    AgentStatusDto::unavailable(Some(error))
                 }
-                _ => AgentStatusDto::unavailable(Some("unexpected Agent response".to_owned())),
+                _ => {
+                    let error = "unexpected Agent response".to_owned();
+                    self.invalidate_process(pid, error.clone());
+                    AgentStatusDto::unavailable(Some(error))
+                }
             },
-            Err(error) => AgentStatusDto::unavailable(Some(error.to_string())),
+            Err(error) => {
+                let error = error.to_string();
+                self.invalidate_process(pid, error.clone());
+                AgentStatusDto::unavailable(Some(error))
+            }
         }
+    }
+
+    pub fn begin_database_update(&self) -> Result<DatabaseUpdateGuard, String> {
+        let mut state = self.state.lock().expect("Agent runtime lock poisoned");
+        if state.database_update_in_progress {
+            return Err("a database update is already active".to_owned());
+        }
+        if state.scans.values().any(ScanJob::is_active) {
+            return Err("the threat database cannot change during an active scan".to_owned());
+        }
+        state.database_update_in_progress = true;
+        Ok(DatabaseUpdateGuard {
+            state: Arc::clone(&self.state),
+        })
     }
 
     pub fn start_scan_path(
@@ -190,7 +226,6 @@ impl AgentRuntime {
         app: &AppHandle,
         selected_path: PathBuf,
     ) -> Result<ScanStartResult, String> {
-        let client = self.ensure_started(app)?;
         let selected_path = selected_path
             .into_os_string()
             .into_string()
@@ -199,6 +234,9 @@ impl AgentRuntime {
 
         {
             let mut state = self.state.lock().expect("Agent runtime lock poisoned");
+            if state.database_update_in_progress {
+                return Err("the threat database is being updated".to_owned());
+            }
             if state.scans.values().any(ScanJob::is_active) {
                 return Err("a desktop scan is already active".to_owned());
             }
@@ -213,12 +251,20 @@ impl AgentRuntime {
             );
         }
 
+        let client = match self.ensure_started(app) {
+            Ok(client) => client,
+            Err(error) => {
+                self.remove_scan(&scan_id);
+                return Err(error);
+            }
+        };
+
         let state = Arc::clone(&self.state);
         let progress_state = Arc::clone(&state);
         let worker_scan_id = scan_id.clone();
         let progress_scan_id = scan_id.clone();
         let worker_selected_path = selected_path.clone();
-        thread::Builder::new()
+        let worker = thread::Builder::new()
             .name("ergenekon-desktop-scan".to_owned())
             .spawn(move || {
                 let outcome = client
@@ -244,8 +290,11 @@ impl AgentRuntime {
                     Ok(result) => ScanJobState::Finished(result),
                     Err(error) => ScanJobState::Failed(error.to_string()),
                 };
-            })
-            .map_err(|error| format!("scan worker could not be started: {error}"))?;
+            });
+        if let Err(error) = worker {
+            self.remove_scan(&scan_id);
+            return Err(format!("scan worker could not be started: {error}"));
+        }
 
         Ok(ScanStartResult {
             state: ScanStartState::Started,
@@ -301,7 +350,19 @@ impl AgentRuntime {
         let mut state = self.state.lock().expect("Agent runtime lock poisoned");
 
         if let Some(process) = &state.process {
-            return Ok(process.client.clone());
+            let client = process.client.clone();
+            match client.health() {
+                Ok(response) if matches!(response.response, AgentResponse::Health(_)) => {
+                    return Ok(client);
+                }
+                Ok(_) => {
+                    state.last_error = Some("unexpected Agent health response".to_owned());
+                }
+                Err(error) => {
+                    state.last_error = Some(error.to_string());
+                }
+            }
+            state.process = None;
         }
 
         match spawn_agent(app) {
@@ -316,6 +377,27 @@ impl AgentRuntime {
                 Err(error)
             }
         }
+    }
+
+    fn invalidate_process(&self, pid: Option<u32>, error: String) {
+        let mut state = self.state.lock().expect("Agent runtime lock poisoned");
+        if pid.is_none()
+            || state
+                .process
+                .as_ref()
+                .is_some_and(|process| Some(process.pid) == pid)
+        {
+            state.process = None;
+        }
+        state.last_error = Some(error);
+    }
+
+    fn remove_scan(&self, scan_id: &str) {
+        self.state
+            .lock()
+            .expect("Agent runtime lock poisoned")
+            .scans
+            .remove(scan_id);
     }
 }
 
@@ -476,7 +558,7 @@ pub fn cancelled_scan_start() -> ScanStartResult {
 fn spawn_agent(app: &AppHandle) -> Result<AgentProcess, String> {
     let endpoint = format!("ergenekon-agent-{}-{}", std::process::id(), random_hex(8)?);
     let token = random_hex(32)?;
-    let database_root = database_store_root(app)
+    let database_root = database_store_root(app)?
         .into_os_string()
         .into_string()
         .map_err(|_| "database path is not valid Unicode".to_owned())?;
@@ -529,7 +611,8 @@ fn random_hex(byte_count: usize) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AgentStateDto, AgentStatusDto, ScanStartState, ScanStatusState, cancelled_scan_start,
+        AgentRuntime, AgentStateDto, AgentStatusDto, ScanJob, ScanJobState, ScanStartState,
+        ScanStatusState, cancelled_scan_start,
     };
 
     #[test]
@@ -567,5 +650,45 @@ mod tests {
             job.status("ui-scan-1").state,
             ScanStatusState::CancelledByUser
         );
+    }
+
+    #[test]
+    fn database_update_guard_blocks_parallel_updates_and_scans() {
+        let runtime = AgentRuntime::default();
+        let guard = runtime
+            .begin_database_update()
+            .expect("first database update should be reserved");
+
+        assert!(runtime.begin_database_update().is_err());
+        assert!(
+            runtime
+                .state
+                .lock()
+                .expect("runtime state should be available")
+                .database_update_in_progress
+        );
+
+        drop(guard);
+        assert!(runtime.begin_database_update().is_ok());
+    }
+
+    #[test]
+    fn active_scan_blocks_database_update() {
+        let runtime = AgentRuntime::default();
+        runtime
+            .state
+            .lock()
+            .expect("runtime state should be available")
+            .scans
+            .insert(
+                "ui-scan-active".to_owned(),
+                ScanJob {
+                    selected_path: "C:\\fixture.txt".to_owned(),
+                    state: ScanJobState::Running,
+                    progress: None,
+                },
+            );
+
+        assert!(runtime.begin_database_update().is_err());
     }
 }

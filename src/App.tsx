@@ -8,6 +8,7 @@ type ModuleState = "in_development" | "planned";
 type PageId = "home" | "scan";
 type ScanUiState = "idle" | "selecting" | "running" | "cancellation_requested";
 type DatabaseUiState = "idle" | "running";
+const RESULT_PREVIEW_LIMIT = 8;
 
 type DashboardSnapshot = {
   productName: string;
@@ -102,6 +103,7 @@ type DatabaseActivationResult = {
     signatureCount: number;
   } | null;
   error: string | null;
+  agentRestartError: string | null;
 };
 
 type IconName =
@@ -344,7 +346,19 @@ function App() {
   useEffect(() => {
     void refreshAgentStatus();
     void refreshDatabaseStatus();
+    const interval = window.setInterval(() => void refreshAgentStatus(), 10_000);
+    return () => window.clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    if (!sidebarOpen) return;
+
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSidebarOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [sidebarOpen]);
 
   useEffect(() => {
     if (!activeScanId) return;
@@ -395,7 +409,7 @@ function App() {
 
   if (loadError) {
     return (
-      <main className="center-screen">
+      <main className="center-screen" role="alert">
         <BrandMark large />
         <h1>{t("startupErrorTitle")}</h1>
         <p>{t("startupError")}</p>
@@ -406,7 +420,7 @@ function App() {
 
   if (!snapshot) {
     return (
-      <main className="center-screen">
+      <main aria-live="polite" className="center-screen" role="status">
         <BrandMark large />
         <p className="loading-label">{t("loading")}</p>
         <div className="loading-line" aria-hidden="true" />
@@ -416,7 +430,7 @@ function App() {
 
   return (
     <div className="app-shell">
-      <aside className={`sidebar ${sidebarOpen ? "sidebar--open" : ""}`}>
+      <aside className={`sidebar ${sidebarOpen ? "sidebar--open" : ""}`} id="primary-navigation">
         <div className="brand">
           <BrandMark />
           <div>
@@ -468,10 +482,15 @@ function App() {
         />
       )}
 
-      <main className="workspace">
+      <main
+        aria-busy={scanState !== "idle" || databaseState === "running"}
+        className="workspace"
+      >
         <header className="topbar">
           <button
-            aria-label={t("openMenu")}
+            aria-controls="primary-navigation"
+            aria-expanded={sidebarOpen}
+            aria-label={t(sidebarOpen ? "closeMenu" : "openMenu")}
             className="icon-button menu-button"
             onClick={() => setSidebarOpen((open) => !open)}
             type="button"
@@ -518,7 +537,7 @@ function App() {
                 </div>
                 <button
                   className="primary-action"
-                  disabled={scanState !== "idle"}
+                  disabled={scanState !== "idle" || databaseState === "running"}
                   onClick={() => void startScan("file")}
                   type="button"
                 >
@@ -551,7 +570,11 @@ function App() {
               </div>
 
               <div className="scan-grid">
-                <section className="panel scan-panel" aria-labelledby="agent-status-title">
+                <section
+                  aria-labelledby="agent-status-title"
+                  aria-live="polite"
+                  className="panel scan-panel"
+                >
                   <div className="panel__header">
                     <div>
                       <span>{t("agentStatus")}</span>
@@ -579,11 +602,15 @@ function App() {
                     </div>
                   </div>
                   {agentStatus?.lastError && (
-                    <p className="inline-error">{agentStatus.lastError}</p>
+                    <p className="inline-error" role="alert">{agentStatus.lastError}</p>
                   )}
                 </section>
 
-                <section className="panel scan-panel" aria-labelledby="scan-result-title">
+                <section
+                  aria-busy={scanState !== "idle"}
+                  aria-labelledby="scan-result-title"
+                  className="panel scan-panel"
+                >
                   <div className="panel__header">
                     <div>
                       <span>{t("lastScan")}</span>
@@ -595,7 +622,7 @@ function App() {
                   <div className="scan-actions">
                     <button
                       className="wide-action"
-                      disabled={scanState !== "idle"}
+                      disabled={scanState !== "idle" || databaseState === "running"}
                       onClick={() => void startScan("file")}
                       type="button"
                     >
@@ -603,7 +630,7 @@ function App() {
                     </button>
                     <button
                       className="secondary-action"
-                      disabled={scanState !== "idle"}
+                      disabled={scanState !== "idle" || databaseState === "running"}
                       onClick={() => void startScan("folder")}
                       type="button"
                     >
@@ -612,7 +639,7 @@ function App() {
                   </div>
 
                   {activeScanPath && scanState !== "idle" && (
-                    <div className="scan-live-status">
+                    <div aria-live="polite" className="scan-live-status" role="status">
                       <div>
                         <strong>{scanState === "cancellation_requested" ? t("scanCancellationRequested") : t("scanInProgress")}</strong>
                         <code>{activeScanProgress?.currentPath ?? activeScanPath}</code>
@@ -633,9 +660,11 @@ function App() {
                     </div>
                   )}
 
-                  {scanError && <p className="inline-error">{scanError}</p>}
-                  {!scanError && !scanResult && <p>{t("noScanYet")}</p>}
-                  {!scanError && scanResult && renderScanResult(scanResult, language, t)}
+                  <div aria-live="polite">
+                    {scanError && <p className="inline-error" role="alert">{scanError}</p>}
+                    {!scanError && !scanResult && <p>{t("noScanYet")}</p>}
+                    {!scanError && scanResult && renderScanResult(scanResult, language, t)}
+                  </div>
                 </section>
               </div>
             </section>
@@ -672,7 +701,12 @@ function App() {
           </section>
 
           <div className="lower-grid">
-            <section className="panel database-panel" aria-labelledby="database-title">
+            <section
+              aria-busy={databaseState === "running"}
+              aria-labelledby="database-title"
+              aria-live="polite"
+              className="panel database-panel"
+            >
               <div className="panel__icon"><Icon name="database" size={22} /></div>
               <div className="panel__content">
                 <span>{t("threatDatabase")}</span>
@@ -697,15 +731,15 @@ function App() {
                 </div>
                 <button
                   className="wide-action wide-action--compact"
-                  disabled={databaseState === "running"}
+                  disabled={databaseState === "running" || scanState !== "idle"}
                   onClick={activateDatabasePackage}
                   type="button"
                 >
                   {databaseState === "running" ? t("databaseActivating") : t("activateDatabase")}
                 </button>
                 {databaseActivation && renderDatabaseActivation(databaseActivation, language, t)}
-                {databaseError && <p className="inline-error">{databaseError}</p>}
-                {databaseStatus?.lastError && <p className="inline-error">{databaseStatus.lastError}</p>}
+                {databaseError && <p className="inline-error" role="alert">{databaseError}</p>}
+                {databaseStatus?.lastError && <p className="inline-error" role="alert">{databaseStatus.lastError}</p>}
               </div>
             </section>
 
@@ -756,14 +790,19 @@ function renderDatabaseActivation(
   }
 
   if (result.state === "rejected") {
-    return <p className="inline-error">{result.error ?? t("databaseActivationRejected")}</p>;
+    return <p className="inline-error" role="alert">{result.error ?? t("databaseActivationRejected")}</p>;
   }
 
   if (!result.summary) return null;
 
   return (
     <div className="activation-summary">
-      <p className="inline-success">{t("databaseActivationSucceeded")}</p>
+      <p className="inline-success" role="status">{t("databaseActivationSucceeded")}</p>
+      {result.agentRestartError && (
+        <p className="inline-warning" role="alert">
+          {t("databaseAgentRestartFailed", { error: result.agentRestartError })}
+        </p>
+      )}
       <div className="scan-stats">
         <div>
           <strong>{result.summary.version}</strong>
@@ -832,29 +871,44 @@ function renderScanResult(
           <span>{t("bytesScanned")}</span>
         </div>
       </div>
-      {report.reportTruncated && <p className="inline-warning">{t("reportTruncated")}</p>}
+      {report.reportTruncated && <p className="inline-warning" role="status">{t("reportTruncated")}</p>}
       {report.detections.length > 0 ? (
         <div className="result-list result-list--danger">
           <strong>{t("detections")}</strong>
-          {report.detections.slice(0, 8).map((detection) => (
+          {report.detections.slice(0, RESULT_PREVIEW_LIMIT).map((detection) => (
             <article key={`${detection.path}-${detection.signatureId}`}>
               <span>{detection.threatName}</span>
+              <code>{detection.path}</code>
               <code>{detection.sha256}</code>
             </article>
           ))}
+          {report.detections.length > RESULT_PREVIEW_LIMIT && (
+            <p className="inline-warning">
+              {t("additionalResultsHidden", {
+                count: report.detections.length - RESULT_PREVIEW_LIMIT,
+              })}
+            </p>
+          )}
         </div>
       ) : (
-        <p className="inline-success">{t("noKnownMatchDescription")}</p>
+        <p className="inline-success" role="status">{t("noKnownMatchDescription")}</p>
       )}
       {report.issues.length > 0 && (
         <div className="result-list">
           <strong>{t("issues")}</strong>
-          {report.issues.slice(0, 8).map((issue) => (
+          {report.issues.slice(0, RESULT_PREVIEW_LIMIT).map((issue) => (
             <article key={`${issue.path}-${issue.code}`}>
               <span>{issue.code}</span>
               <code>{issue.path}</code>
             </article>
           ))}
+          {report.issues.length > RESULT_PREVIEW_LIMIT && (
+            <p className="inline-warning">
+              {t("additionalResultsHidden", {
+                count: report.issues.length - RESULT_PREVIEW_LIMIT,
+              })}
+            </p>
+          )}
         </div>
       )}
     </div>

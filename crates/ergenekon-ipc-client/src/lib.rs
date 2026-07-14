@@ -90,16 +90,18 @@ impl AgentClient {
     where
         F: FnMut(ScanProgressResponse),
     {
+        let expected_response = ExpectedResponse::from_request(&request);
+        let request_id = format!(
+            "{request_kind}-{}",
+            REQUEST_COUNTER.fetch_add(1, Ordering::Relaxed)
+        );
         let name = self.endpoint.as_str().to_ns_name::<GenericNamespaced>()?;
         let stream = Stream::connect(name)?;
         validate_server_peer(&stream, self.expected_server_pid)?;
         let mut connection = BufReader::new(stream);
         let request = RequestEnvelope {
             protocol_version: PROTOCOL_VERSION,
-            request_id: format!(
-                "{request_kind}-{}",
-                REQUEST_COUNTER.fetch_add(1, Ordering::Relaxed)
-            ),
+            request_id: request_id.clone(),
             session_token: self.session_token.clone(),
             request,
         };
@@ -111,6 +113,7 @@ impl AgentClient {
             })?;
             let response: ResponseEnvelope =
                 serde_json::from_slice(&frame).map_err(ProtocolError::from)?;
+            validate_response(&response, &request_id, &expected_response)?;
             if let AgentResponse::ScanProgress(update) = &response.response {
                 progress(update.clone());
                 continue;
@@ -118,6 +121,67 @@ impl AgentClient {
             return Ok(response);
         }
     }
+}
+
+#[derive(Debug)]
+enum ExpectedResponse {
+    Health,
+    Scan(String),
+    Cancellation(String),
+}
+
+impl ExpectedResponse {
+    fn from_request(request: &AgentRequest) -> Self {
+        match request {
+            AgentRequest::Health => Self::Health,
+            AgentRequest::ScanPath(scan) => Self::Scan(scan.scan_id.clone()),
+            AgentRequest::CancelScan(cancel) => Self::Cancellation(cancel.scan_id.clone()),
+        }
+    }
+}
+
+fn validate_response(
+    response: &ResponseEnvelope,
+    expected_request_id: &str,
+    expected: &ExpectedResponse,
+) -> Result<(), ClientError> {
+    if response.protocol_version != PROTOCOL_VERSION {
+        return Err(ClientError::ResponseProtocolMismatch);
+    }
+    if response.request_id != expected_request_id {
+        return Err(ClientError::ResponseRequestIdMismatch);
+    }
+
+    let valid_type = match (expected, &response.response) {
+        (_, AgentResponse::Error(_)) => true,
+        (ExpectedResponse::Health, AgentResponse::Health(health)) => {
+            if health.protocol_version != PROTOCOL_VERSION {
+                return Err(ClientError::ResponseProtocolMismatch);
+            }
+            true
+        }
+        (ExpectedResponse::Scan(expected_scan_id), AgentResponse::ScanProgress(progress)) => {
+            if progress.scan_id.as_str() != expected_scan_id.as_str() {
+                return Err(ClientError::ResponseScanIdMismatch);
+            }
+            true
+        }
+        (ExpectedResponse::Scan(_), AgentResponse::ScanCompleted(_)) => true,
+        (
+            ExpectedResponse::Cancellation(expected_scan_id),
+            AgentResponse::CancellationRequested(cancellation),
+        ) => {
+            if cancellation.scan_id.as_str() != expected_scan_id.as_str() {
+                return Err(ClientError::ResponseScanIdMismatch);
+            }
+            true
+        }
+        _ => false,
+    };
+
+    valid_type
+        .then_some(())
+        .ok_or(ClientError::ResponseTypeMismatch)
 }
 
 #[derive(Debug, Error)]
@@ -132,6 +196,14 @@ pub enum ClientError {
     InvalidSessionToken,
     #[error("Agent process identity mismatch / Agent süreç kimliği eşleşmiyor")]
     ServerIdentityMismatch,
+    #[error("Agent response protocol mismatch / Agent yanıt protokolü eşleşmiyor")]
+    ResponseProtocolMismatch,
+    #[error("Agent response request identity mismatch / Agent yanıt istek kimliği eşleşmiyor")]
+    ResponseRequestIdMismatch,
+    #[error("Agent response scan identity mismatch / Agent yanıt tarama kimliği eşleşmiyor")]
+    ResponseScanIdMismatch,
+    #[error("unexpected Agent response type / beklenmeyen Agent yanıt türü")]
+    ResponseTypeMismatch,
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
@@ -173,16 +245,29 @@ fn validate_server_peer(
             .peer_creds()?
             .pid()
             .ok_or(ClientError::ServerIdentityMismatch)?;
-        if actual != expected {
+        if !peer_pid_matches(actual, expected) {
             return Err(ClientError::ServerIdentityMismatch);
         }
     }
     Ok(())
 }
 
+#[cfg(windows)]
+fn peer_pid_matches(actual: u32, expected: u32) -> bool {
+    actual == expected
+}
+
+#[cfg(unix)]
+fn peer_pid_matches(actual: i32, expected: u32) -> bool {
+    u32::try_from(actual).ok() == Some(expected)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{AgentClient, ClientError};
+    use super::{AgentClient, ClientError, ExpectedResponse, validate_response};
+    use ergenekon_protocol::{
+        AgentResponse, HealthResponse, PROTOCOL_VERSION, ResponseEnvelope, ScanProgressResponse,
+    };
 
     const TOKEN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -211,6 +296,77 @@ mod tests {
         assert!(matches!(
             client.scan_path("scan-1".to_owned(), String::new()),
             Err(ClientError::InvalidPath)
+        ));
+    }
+
+    fn health_response(request_id: &str) -> ResponseEnvelope {
+        ResponseEnvelope {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: request_id.to_owned(),
+            response: AgentResponse::Health(HealthResponse {
+                agent_version: "0.1.0".to_owned(),
+                protocol_version: PROTOCOL_VERSION,
+                platform: "test".to_owned(),
+                database_version: None,
+                signature_count: 0,
+            }),
+        }
+    }
+
+    #[test]
+    fn response_protocol_and_request_identity_are_bound() {
+        let mut response = health_response("health-1");
+        assert!(validate_response(&response, "health-1", &ExpectedResponse::Health).is_ok());
+
+        response.protocol_version += 1;
+        assert!(matches!(
+            validate_response(&response, "health-1", &ExpectedResponse::Health),
+            Err(ClientError::ResponseProtocolMismatch)
+        ));
+
+        let response = health_response("other-request");
+        assert!(matches!(
+            validate_response(&response, "health-1", &ExpectedResponse::Health),
+            Err(ClientError::ResponseRequestIdMismatch)
+        ));
+    }
+
+    #[test]
+    fn progress_response_is_bound_to_the_requested_scan() {
+        let response = ResponseEnvelope {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: "scan-request-1".to_owned(),
+            response: AgentResponse::ScanProgress(ScanProgressResponse {
+                scan_id: "other-scan".to_owned(),
+                target: "fixture.bin".to_owned(),
+                current_path: Some("fixture.bin".to_owned()),
+                files_seen: 1,
+                files_scanned: 0,
+                bytes_scanned: 0,
+            }),
+        };
+
+        assert!(matches!(
+            validate_response(
+                &response,
+                "scan-request-1",
+                &ExpectedResponse::Scan("scan-1".to_owned())
+            ),
+            Err(ClientError::ResponseScanIdMismatch)
+        ));
+    }
+
+    #[test]
+    fn response_type_must_match_the_request() {
+        let response = health_response("scan-request-1");
+
+        assert!(matches!(
+            validate_response(
+                &response,
+                "scan-request-1",
+                &ExpectedResponse::Scan("scan-1".to_owned())
+            ),
+            Err(ClientError::ResponseTypeMismatch)
         ));
     }
 }

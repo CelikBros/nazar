@@ -19,8 +19,11 @@ fn get_dashboard_snapshot() -> DashboardSnapshot {
 }
 
 #[tauri::command]
-fn get_agent_status(agent_runtime: tauri::State<'_, AgentRuntime>) -> AgentStatusDto {
-    agent_runtime.health()
+fn get_agent_status(
+    app: tauri::AppHandle,
+    agent_runtime: tauri::State<'_, AgentRuntime>,
+) -> AgentStatusDto {
+    agent_runtime.health(&app)
 }
 
 #[tauri::command]
@@ -81,12 +84,14 @@ async fn pick_database_package_and_activate(
         return Ok(cancelled_database_activation());
     };
 
-    let result = database_runtime.activate_package(&app, selected_path);
+    let _database_update = agent_runtime.begin_database_update()?;
+    let mut result = database_runtime.activate_package(&app, selected_path);
     if matches!(
         result.state,
         database_runtime::DatabaseActivationState::Activated
-    ) {
-        agent_runtime.restart(&app)?;
+    ) && let Err(error) = agent_runtime.restart(&app)
+    {
+        result.agent_restart_error = Some(error);
     }
     Ok(result)
 }

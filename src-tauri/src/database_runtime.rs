@@ -58,6 +58,7 @@ pub struct DatabaseActivationResult {
     pub selected_path: Option<String>,
     pub summary: Option<DatabaseReleaseSummary>,
     pub error: Option<String>,
+    pub agent_restart_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -82,7 +83,11 @@ impl DatabaseRuntime {
                 return DatabaseStatusDto::error(error);
             }
         };
-        let store = match ThreatDatabaseStore::open(database_store_root(app)) {
+        let store_root = match database_store_root(app) {
+            Ok(root) => root,
+            Err(error) => return DatabaseStatusDto::error(error),
+        };
+        let store = match ThreatDatabaseStore::open(store_root) {
             Ok(store) => store,
             Err(error) => return DatabaseStatusDto::error(error.to_string()),
         };
@@ -121,7 +126,8 @@ impl DatabaseRuntime {
         let selected_path_text = selected_path.to_string_lossy().into_owned();
         let result = (|| {
             let bytes = read_selected_package(&selected_path)?;
-            let store = ThreatDatabaseStore::open(database_store_root(app))?;
+            let store_root = database_store_root(app).map_err(StoreErrorText)?;
+            let store = ThreatDatabaseStore::open(store_root)?;
             let verifier = package_verifier().map_err(StoreErrorText)?;
             store.stage(&bytes, verifier)?;
             Ok::<DatabaseReleaseSummary, StoreErrorText>(store.activate(verifier)?)
@@ -135,6 +141,7 @@ impl DatabaseRuntime {
                     selected_path: Some(selected_path_text),
                     summary: Some(summary),
                     error: None,
+                    agent_restart_error: None,
                 }
             }
             Err(error) => {
@@ -145,6 +152,7 @@ impl DatabaseRuntime {
                     selected_path: Some(selected_path_text),
                     summary: None,
                     error: Some(error),
+                    agent_restart_error: None,
                 }
             }
         }
@@ -215,14 +223,15 @@ pub fn cancelled_database_activation() -> DatabaseActivationResult {
         selected_path: None,
         summary: None,
         error: None,
+        agent_restart_error: None,
     }
 }
 
-pub fn database_store_root(app: &AppHandle) -> PathBuf {
+pub fn database_store_root(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("Ergenekon"))
-        .join("threat-database")
+        .map(|root| root.join("threat-database"))
+        .map_err(|error| format!("application data directory is unavailable: {error}"))
 }
 
 pub fn trusted_database_public_key_hex() -> &'static str {

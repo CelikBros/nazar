@@ -264,15 +264,23 @@ fn serve_session(endpoint: &str, session: Arc<AgentSession>) -> Result<(), Agent
 
     loop {
         let stream = listener.accept()?;
-        validate_peer(&stream)?;
+        if let Err(error) = validate_peer(&stream) {
+            eprintln!("Rejected Agent IPC peer / Agent IPC eşi reddedildi: {error}");
+            continue;
+        }
         let session = Arc::clone(&session);
-        thread::Builder::new()
+        if let Err(error) = thread::Builder::new()
             .name("ergenekon-ipc".to_owned())
             .spawn(move || {
                 if let Err(error) = handle_connection(stream, &session) {
                     eprintln!("Agent IPC error / Agent IPC hatası: {error}");
                 }
-            })?;
+            })
+        {
+            eprintln!(
+                "Agent IPC worker start error / Agent IPC iş parçacığı başlatma hatası: {error}"
+            );
+        }
     }
 }
 
