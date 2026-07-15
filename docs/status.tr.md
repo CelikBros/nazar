@@ -2,7 +2,7 @@
 
 [English](status.en.md)
 
-Son güncelleme: 12 Temmuz 2026
+Son güncelleme: 15 Temmuz 2026
 
 ## Tamamlanan temel
 
@@ -13,7 +13,7 @@ Son güncelleme: 12 Temmuz 2026
 - Akış halinde SHA-256, dosya boyutu, dosya sayısı, dizin derinliği ve reparse point/symlink kontrolleri.
 - Kesin SHA-256 eşleşmesi yapan bellek içi tehdit indeksi.
 - Kanonik veri gösterimi, kaynak kökeni ve Ed25519 `verify_strict` kontrollü imzalı paket okuyucusu.
-- Monoton yayın sırası ile eski paket yükleme girişiminin reddedilmesi.
+- Bozulmamış etkin store yayın sırasına göre artmayan paketlerin reddedilmesi.
 - Doğrulanmış paket için staging, ikinci doğrulama, etkinleştirme, yarım işlem toparlama ve son-bilinen-iyi geri alma.
 - Windows named pipe için korumalı sahip DACL'i, eş süreç PID sorgusu ve kullanıcı SID eşleştirmesi.
 - Ayrı `ergenekon-ipc-client` crate'i ve Tauri tarafında beklenen Agent PID doğrulaması.
@@ -23,6 +23,12 @@ Son güncelleme: 12 Temmuz 2026
 - Görülen dosya, taranan dosya ve taranan bayt için hız sınırlandırılmış canlı sayaçlar; bilinmeyen dizin toplamı için yanıltıcı yüzde gösterilmez.
 - Masaüstü arayüzünden imzalı `.etdb` paketi seçme, doğrulama, yerel store'a aktive etme ve Agent'ı aktif veritabanıyla yeniden başlatma akışı.
 - Paket etkinleştirmeyi ve kesin hash tespitini uçtan uca doğrulayan zararsız, imzalı geliştirme örneği.
+- Sabit yükseklikte masaüstü çalışma alanı, ayrılmış Ana Sayfa ve Tarama görünümleri, sürekli Agent durumu ve yalnız gerektiğinde içerik paneliyle sınırlı kaydırma.
+- Durum denetimi, eksik veritabanı kurulumu, isteğe bağlı tarama hazırlığı, bozulmuş durum ve kullanılamayan Agent'ı ayıran dürüst kullanıcı hazırlık modeli; çalışan Agent etkin yerel paketle aynı sıfırdan büyük veritabanı sürümünü ve imza sayısını bildirmeden tarama eylemleri açılmaz.
+- Satır içi stil izni kaldırılmış; nesne, çerçeve, form ve base URI kısıtları eklenmiş sıkılaştırılmış masaüstü içerik güvenlik politikası.
+- Tauri uygulaması kapanırken açık ve idempotent Agent yan süreç sonlandırması.
+- Gömülü production arayüzünü kullanan, Vite'tan bağımsız standalone masaüstü derleme komutu.
+- Biçim, sidecar hazırlama, Rust testleri, Clippy ve arayüz derlemesi için Windows, Linux ve macOS sürekli entegrasyon işleri.
 
 ## Doğrulanan davranış
 
@@ -31,11 +37,14 @@ Windows yerel Agent süreci gerçek IPC üzerinden sağlık yanıtı vermiş ve 
 olduğu için bu sonuç yalnızca hash hesaplandığını ve bilinen eşleşme olmadığını
 gösterir; dosyanın güvenli olduğu iddia edilmez. Otomatik uçtan uca test ayrıca
 zararsız geliştirme örneğini etkinleştirir ve eş metin dosyasının taranmasıyla
-beklenen kesin hash tespitinin üretildiğini doğrular.
+beklenen kesin hash tespitinin üretildiğini doğrular. Ortak Rust temeli şu anda 36
+testten geçmektedir. Windows standalone sürümü Vite portu kapalıyken açılmış ve
+pencerenin normal kapatılmasının Agent yan sürecini sonlandırdığı doğrulanmıştır.
 
 ## Devam eden iş
 
-- Son kabul edilen yayın sırasının işletim sistemi tarafından korunan kalıcı kaydı.
+- Ayrıcalıklı servisin sahip olduğu, paket özetiyle bağlı kalıcı yayın durumu; mevcut
+  kullanıcıya ait preview store tam bir anti-rollback güven sınırı değildir.
 - Gelecekteki ayrıcalıklı servis için kurulumla yönetilen izinli kullanıcı SID politikası.
 - Dizin sonuçlarının arayüzde kademeli gösterimi.
 - Production tehdit veritabanı imzalama public key'inin release yönetimi ve development trust root'un kaldırılması.

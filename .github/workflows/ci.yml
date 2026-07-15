@@ -13,14 +13,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify-windows:
-    name: Verify Windows foundation / Windows temelini doğrula
-    runs-on: windows-latest
+  verify:
+    name: Verify ${{ matrix.name }} / ${{ matrix.name }} doğrulaması
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+          - name: Linux
+            os: ubuntu-22.04
+          - name: macOS
+            os: macos-14
 
     steps:
       - name: Check out source / Kaynağı al
         uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies / Linux sistem bağımlılıklarını kur
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes \
+            build-essential \
+            curl \
+            file \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            pkg-config \
+            wget
 
       - name: Install Rust toolchain / Rust araç zincirini kur
         uses: dtolnay/rust-toolchain@stable
@@ -40,7 +66,22 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Prepare Agent sidecar / Agent sidecar'ını hazırla
-        run: npm run prepare:agent:dev
+        run: |
+          cargo build -p ergenekon-agent --locked
+          npm run prepare:agent:dev
+
+      - name: Verify native Agent sidecar / Yerel Agent sidecar'ını doğrula
+        run: >-
+          node -e "const fs = require('node:fs'); const path = require('node:path');
+          const cp = require('node:child_process'); const hostLine =
+          cp.execFileSync('rustc', ['-vV'], { encoding: 'utf8' }).split(/\r?\n/)
+          .find((line) => line.startsWith('host: ')); if (!hostLine) throw new
+          Error('Could not determine the Rust host target triple.'); const host =
+          hostLine.slice(6).trim(); const extension = process.platform === 'win32'
+          ? '.exe' : ''; const sidecar = path.join('src-tauri', 'binaries',
+          'ergenekon-agent-sidecar-' + host + extension); fs.accessSync(sidecar,
+          process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK);
+          console.log('Verified native sidecar: ' + sidecar);"
 
       - name: Run Rust tests / Rust testlerini çalıştır
         run: cargo test --workspace --locked

@@ -9,6 +9,7 @@
     "dev:tauri": "npm run prepare:agent:dev && vite",
     "build": "tsc && vite build",
     "build:tauri": "npm run prepare:agent:release && tsc && vite build",
+    "desktop:standalone": "tauri build --no-bundle",
     "prepare:agent:dev": "node scripts/prepare-agent-sidecar.mjs dev",
     "prepare:agent:release": "node scripts/prepare-agent-sidecar.mjs release",
     "preview": "vite preview",

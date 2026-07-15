@@ -11,7 +11,8 @@ tanımlı ikili kanonik gösterimi üzerinde hesaplanır.
 ## Paket alanları
 
 - `formatVersion`: Paket şeması; mevcut değer `1`.
-- `releaseSequence`: Her yayında artan ve geri alma saldırısını önleyen sayı.
+- `releaseSequence`: Geri alma politikasının kullandığı, her yayında artan yayın
+  kimliği; bu sayı tek başına bir paketin en güncel yayın olduğunu kanıtlamaz.
 - `version`: Kullanıcıya gösterilen sürüm kimliği.
 - `createdAtUnix`: UTC Unix zamanı.
 - `records`: SHA-256 değerine göre kesin artan sırada imza kayıtları.
@@ -34,13 +35,24 @@ Doğrulanan paket önce özel izinli geçici dosyaya yazılır, diske eşitlenir
 `staged.etdb` olarak yayımlanır. Etkinleştirme öncesinde diskten yeniden doğrulanır.
 Mevcut `active.etdb`, `previous.etdb` olarak saklanır; yarım kalan taşıma işlemleri
 bir sonraki açılışta toparlanır. Açık geri alma işlemi etkin ve önceki paketi
-yer değiştirerek son-bilinen-iyi sürüme döner.
+yer değiştirerek daha önce etkin olan yayına döner.
 
 ## Mevcut sınır
 
 Masaüstü arayüzü imzalı paketi seçip doğrulayabilir, yerel store'a aktive edebilir
 ve Agent'ı aktif veritabanıyla yeniden başlatabilir. Bu geliştirme önizlemesi
 development trust root kullanır; production public key yönetimi release sürecinde
-ayrıca yapılmalıdır. Windows dizin ACL'i ve son kabul edilen yayın sırasının işletim
-sistemi tarafından korunan kalıcı kaydı henüz uygulanmamıştır. Mevcut geri alma
-koruması imzalı etkin paket ve çağıranın verdiği minimum sıra üzerinden çalışır.
+ayrıca yapılmalıdır.
+
+Önizleme, yalnızca kullanıcıya ait store bozulmadan kaldığı sürece imzalı etkin
+pakete göre artmayan bir adayı reddeder. Bağımsız olarak korunan bir yüksek-su-işareti
+yoktur. Bu nedenle etkin paketin veya yayın durumu dosyalarının silinmesi ya da
+değiştirilmesi karşılaştırma noktasını ortadan kaldırabilir. Önizleme; aynı kullanıcı
+yetkisiyle çalışan bir sürece, administrator/root saldırganına veya store ile durumun
+disk, yedek ya da sanal makine snapshot'ı üzerinden birlikte geri alınmasına karşı
+koruma sağlamaz.
+
+Production sürümü; son kabul edilen yayın sırasını izin verilen etkin ve fallback
+paketlerinin kesin digest'lerine bağlayan, ayrıcalıklı servise ait kalıcı durum
+gerektirir. Eksik, bozuk veya tutarsız durumda veritabanı koruması fail-closed
+davranmalıdır; rastgele eski bir paket ya da boş veritabanı sessizce yüklenmemelidir.

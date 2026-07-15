@@ -44,6 +44,17 @@ npm install
 npm.cmd run tauri dev
 ```
 
+Geliştirme sürümünü test ederken bu terminali açık tutun. Debug çalıştırılabilir
+dosyası `http://localhost:1420` adresindeki Vite sunucusunu kullanır ve bağımsız
+bir çıktı değildir.
+
+Arayüzü içine gömülmüş bağımsız masaüstü çalıştırılabilir dosyasını oluşturmak için:
+
+```powershell
+npm.cmd run desktop:standalone
+.\target\release\ergenekon.exe
+```
+
 ## Doğrulama
 
 ```powershell

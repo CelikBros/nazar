@@ -25,11 +25,25 @@
 | Zararlı dosyanın ayrıştırıcıyı çökertmesi | Sınırlı okuma, taşma kontrolleri, fuzz testleri ve işlem izolasyonu |
 | Frontend'in Agent yetkisini kötüye kullanması | İzin listeli komutlar, şema doğrulama, kimlik kontrolü ve en az yetki |
 | Yerel başka kullanıcının IPC'ye bağlanması | Kullanıcıya özel kanal ACL'i ve oturum doğrulama |
-| Sahte tehdit veritabanı güncellemesi | Sabitlenmiş kök açık anahtar, paket imzası ve geri alma koruması |
-| Veritabanının eski sürüme döndürülmesi | Monoton sürüm ve son bilinen iyi sürüm kaydı |
+| Sahte tehdit veritabanı güncellemesi | Sabitlenmiş kök açık anahtar, paket imzası ve servise ait geri alma durumu |
+| Veritabanının eski sürüme döndürülmesi | Servise ait yüksek-su-işareti ile digest'e bağlı etkin ve fallback paket kimlikleri |
 | Üçüncü taraf verisinin zehirlenmesi | Kaynak kökeni, karantina alanı, çoklu kaynak doğrulama ve geri çekme listesi |
 | Yanlış pozitif nedeniyle veri kaybı | İlk aşamada yalnızca raporlama; geri alınabilir karantina olmadan silme yok |
 | GUI tedarik zinciri saldırısı | Kilitli bağımlılıklar, denetim, uzak içerik yasağı ve dar Tauri capability |
+
+## Geri alma korumasının sınırı
+
+Geliştirme önizlemesi, kullanıcıya ait store bozulmadan kaldığı sürece
+`releaseSequence` değeri imzalı etkin paketi aşmayan bir adayı reddeder. Bu koruma;
+aynı kullanıcı yetkisiyle çalışan bir sürecin etkin paketi veya yayın durumu dosyalarını
+silmesine ya da değiştirmesine, administrator/root saldırganına veya tüm disk, yedek ya
+da sanal makine snapshot'ının geri alınmasına karşı koruma sağlamaz.
+
+Production tasarımı, ayrıcalıklı servisin kalıcı yüksek-su-işaretine sahip olmasını ve
+bunu izin verilen etkin ve fallback paketlerinin kesin digest'lerine bağlamasını
+gerektirir. Eksik, bozuk veya tutarsız durum fail-closed davranmalı ve korumanın
+kullanılamadığını bildirmelidir; Agent rastgele paket dosyalarından yeniden güven
+oluşturmamalı veya boş veritabanıyla sessizce başlamamalıdır.
 
 ## Gizlilik varsayımı
 

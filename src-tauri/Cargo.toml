@@ -9,7 +9,7 @@ repository.workspace = true
 
 [lib]
 name = "ergenekon_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

@@ -25,11 +25,25 @@
 | A malicious file crashes a parser | Bounded reads, overflow checks, fuzzing, and process isolation |
 | The frontend abuses Agent authority | Allowlisted commands, schema validation, identity checks, and least privilege |
 | Another local user connects to IPC | Per-user channel ACL and session authentication |
-| A forged threat database update | Pinned root public key, package signature, and rollback protection |
-| The database is downgraded | Monotonic versioning and last-known-good version storage |
+| A forged threat database update | Pinned root public key, package signature, and service-owned rollback state |
+| The database is downgraded | Service-owned high-watermark plus digest-bound active and fallback package identities |
 | Third-party data is poisoned | Provenance, staging quarantine, multi-source validation, and revocation lists |
 | A false positive causes data loss | Report-only first phase; no deletion without reversible quarantine |
 | GUI supply-chain compromise | Locked dependencies, audits, no remote content, and narrow Tauri capabilities |
+
+## Rollback-protection boundary
+
+The development preview rejects a candidate whose `releaseSequence` does not exceed
+the signed active package, provided that the user-owned store remains intact. This is
+not protection against deletion or replacement of the active package or release-state
+files by a same-user process, an administrator/root attacker, or a rollback of the
+complete disk, backup, or virtual-machine snapshot.
+
+The production design requires the privileged service to own a persistent high-watermark
+and bind it to the exact digests of the authorized active and fallback packages. Missing,
+corrupt, or inconsistent state must fail closed and report protection as unavailable;
+the Agent must not reconstruct trust from arbitrary package files or silently start with
+an empty database.
 
 ## Privacy assumption
 

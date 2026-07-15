@@ -44,6 +44,16 @@ npm install
 npm.cmd run tauri dev
 ```
 
+Keep this terminal open while testing the development build. The debug executable
+uses the Vite server at `http://localhost:1420` and is not a standalone artifact.
+
+To build a standalone desktop executable with the interface embedded:
+
+```powershell
+npm.cmd run desktop:standalone
+.\target\release\ergenekon.exe
+```
+
 ## Verification
 
 ```powershell

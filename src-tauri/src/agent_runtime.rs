@@ -36,6 +36,7 @@ struct RuntimeState {
     last_error: Option<String>,
     scans: HashMap<String, ScanJob>,
     database_update_in_progress: bool,
+    shutting_down: bool,
 }
 
 #[derive(Debug)]
@@ -66,9 +67,19 @@ enum ScanJobState {
 
 impl Drop for AgentProcess {
     fn drop(&mut self) {
-        if let Some(child) = self.child.take() {
-            let _ = child.kill();
-        }
+        let _ = self.terminate();
+    }
+}
+
+impl AgentProcess {
+    fn terminate(&mut self) -> Result<(), String> {
+        let Some(child) = self.child.take() else {
+            return Ok(());
+        };
+
+        child.kill().map_err(|error| {
+            format!("Agent sidecar could not be stopped / Agent yan süreç durdurulamadı: {error}")
+        })
     }
 }
 
@@ -167,9 +178,33 @@ impl AgentRuntime {
     pub fn restart(&self, app: &AppHandle) -> Result<(), String> {
         {
             let mut state = self.state.lock().expect("Agent runtime lock poisoned");
+            if state.shutting_down {
+                return Err("Agent is shutting down / Agent kapatılıyor".to_owned());
+            }
             state.process = None;
         }
         self.ensure_started(app).map(|_| ())
+    }
+
+    pub fn shutdown(&self) -> Result<(), String> {
+        let mut process = {
+            let mut state = self.state.lock().expect("Agent runtime lock poisoned");
+            state.shutting_down = true;
+            state.process.take()
+        };
+
+        let result = process
+            .as_mut()
+            .map(AgentProcess::terminate)
+            .transpose()
+            .map(|_| ());
+        if let Err(error) = &result {
+            self.state
+                .lock()
+                .expect("Agent runtime lock poisoned")
+                .last_error = Some(error.clone());
+        }
+        result
     }
 
     pub fn health(&self, app: &AppHandle) -> AgentStatusDto {
@@ -349,6 +384,10 @@ impl AgentRuntime {
     fn ensure_started(&self, app: &AppHandle) -> Result<AgentClient, String> {
         let mut state = self.state.lock().expect("Agent runtime lock poisoned");
 
+        if state.shutting_down {
+            return Err("Agent is shutting down / Agent kapatılıyor".to_owned());
+        }
+
         if let Some(process) = &state.process {
             let client = process.client.clone();
             match client.health() {
@@ -398,6 +437,12 @@ impl AgentRuntime {
             .expect("Agent runtime lock poisoned")
             .scans
             .remove(scan_id);
+    }
+}
+
+impl Drop for AgentRuntime {
+    fn drop(&mut self) {
+        let _ = self.shutdown();
     }
 }
 
@@ -611,8 +656,8 @@ fn random_hex(byte_count: usize) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AgentRuntime, AgentStateDto, AgentStatusDto, ScanJob, ScanJobState, ScanStartState,
-        ScanStatusState, cancelled_scan_start,
+        AgentProcess, AgentRuntime, AgentStateDto, AgentStatusDto, ScanJob, ScanJobState,
+        ScanStartState, ScanStatusState, cancelled_scan_start,
     };
 
     #[test]
@@ -690,5 +735,35 @@ mod tests {
             );
 
         assert!(runtime.begin_database_update().is_err());
+    }
+
+    #[test]
+    fn shutdown_detaches_the_agent_and_is_idempotent() {
+        let runtime = AgentRuntime::default();
+        let client = ergenekon_ipc_client::AgentClient::new(
+            "ergenekon-shutdown-test".to_owned(),
+            "00".repeat(32),
+            Some(42),
+        )
+        .expect("test client should be valid");
+        runtime
+            .state
+            .lock()
+            .expect("runtime state should be available")
+            .process = Some(AgentProcess {
+            client,
+            child: None,
+            pid: 42,
+        });
+
+        assert!(runtime.shutdown().is_ok());
+        assert!(runtime.shutdown().is_ok());
+
+        let state = runtime
+            .state
+            .lock()
+            .expect("runtime state should be available");
+        assert!(state.shutting_down);
+        assert!(state.process.is_none());
     }
 }

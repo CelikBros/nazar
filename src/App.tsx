@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { detectLanguage, translate, type Language, type TranslationKey } from "./i18n";
 import "./App.css";
@@ -6,6 +6,7 @@ import "./App.css";
 type ModuleId = "scanner" | "realtime" | "firewall" | "vpn";
 type ModuleState = "in_development" | "planned";
 type PageId = "home" | "scan";
+type HomeStatus = "checking" | "database_required" | "ready" | "offline" | "degraded";
 type ScanUiState = "idle" | "selecting" | "running" | "cancellation_requested";
 type DatabaseUiState = "idle" | "running";
 const RESULT_PREVIEW_LIMIT = 8;
@@ -161,6 +162,59 @@ const moduleContent: Record<
   },
 };
 
+const homeStatusContent: Record<
+  HomeStatus,
+  {
+    eyebrowKey: TranslationKey;
+    titleKey: TranslationKey;
+    descriptionKey: TranslationKey;
+    actionHintKey: TranslationKey;
+    actionLabelKey: TranslationKey;
+    icon: IconName;
+  }
+> = {
+  checking: {
+    eyebrowKey: "statusChecking",
+    titleKey: "statusCheckingTitle",
+    descriptionKey: "statusCheckingDescription",
+    actionHintKey: "statusCheckingHint",
+    actionLabelKey: "refreshStatus",
+    icon: "shield",
+  },
+  database_required: {
+    eyebrowKey: "statusSetupRequired",
+    titleKey: "statusDatabaseRequiredTitle",
+    descriptionKey: "statusDatabaseRequiredDescription",
+    actionHintKey: "statusDatabaseRequiredHint",
+    actionLabelKey: "activateDatabase",
+    icon: "database",
+  },
+  ready: {
+    eyebrowKey: "statusScanReady",
+    titleKey: "statusScanReadyTitle",
+    descriptionKey: "statusScanReadyDescription",
+    actionHintKey: "statusScanReadyHint",
+    actionLabelKey: "selectFileAndScan",
+    icon: "scan",
+  },
+  offline: {
+    eyebrowKey: "statusAttention",
+    titleKey: "statusOfflineTitle",
+    descriptionKey: "statusOfflineDescription",
+    actionHintKey: "statusOfflineHint",
+    actionLabelKey: "refreshStatus",
+    icon: "shield",
+  },
+  degraded: {
+    eyebrowKey: "statusAttention",
+    titleKey: "statusDatabaseErrorTitle",
+    descriptionKey: "statusDatabaseErrorDescription",
+    actionHintKey: "statusDatabaseErrorHint",
+    actionLabelKey: "refreshStatus",
+    icon: "database",
+  },
+};
+
 function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, ReactNode> = {
     activity: <path d="M4 18V9m6 9V5m6 13v-6m6 6V3" />,
@@ -241,6 +295,10 @@ function App() {
   const [databaseError, setDatabaseError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const dashboardRef = useRef<HTMLDivElement>(null);
+  const homeTitleRef = useRef<HTMLHeadingElement>(null);
+  const scanTitleRef = useRef<HTMLHeadingElement>(null);
+  const previousPageRef = useRef<PageId>(activePage);
   const t = (key: TranslationKey, variables?: Record<string, string | number>) =>
     translate(language, key, variables);
 
@@ -256,7 +314,7 @@ function App() {
           databaseVersion: null,
           signatureCount: 0,
           processId: null,
-          lastError: formatInvokeError(error),
+          lastError: formatInvokeError(error, t("unknownApplicationError")),
         }),
       );
 
@@ -270,8 +328,8 @@ function App() {
           releaseSequence: null,
           signatureCount: 0,
           trustMode: "development",
-          publicKeyFingerprint: "unknown",
-          lastError: formatInvokeError(error),
+          publicKeyFingerprint: t("unknownValue"),
+          lastError: formatInvokeError(error, t("unknownApplicationError")),
         }),
       );
 
@@ -300,7 +358,7 @@ function App() {
       setScanState("running");
       setActivePage("scan");
     } catch (error) {
-      setScanError(formatInvokeError(error));
+      setScanError(formatInvokeError(error, t("unknownApplicationError")));
       setActivePage("scan");
       setScanState("idle");
     }
@@ -313,7 +371,7 @@ function App() {
       const requested = await invoke<boolean>("cancel_active_scan", { scanId: activeScanId });
       if (requested) setScanState("cancellation_requested");
     } catch (error) {
-      setScanError(formatInvokeError(error));
+      setScanError(formatInvokeError(error, t("unknownApplicationError")));
     }
   };
 
@@ -327,7 +385,7 @@ function App() {
       await refreshDatabaseStatus();
       await refreshAgentStatus();
     } catch (error) {
-      setDatabaseError(formatInvokeError(error));
+      setDatabaseError(formatInvokeError(error, t("unknownApplicationError")));
     } finally {
       setDatabaseState("idle");
     }
@@ -364,41 +422,49 @@ function App() {
     if (!activeScanId) return;
 
     let disposed = false;
+    let timeoutId: number | undefined;
     const poll = async () => {
+      let continuePolling = false;
       try {
         const status = await invoke<ScanStatus>("get_scan_status", { scanId: activeScanId });
         if (disposed) return;
         setActiveScanPath(status.selectedPath);
-        setActiveScanProgress(status.progress);
+        setActiveScanProgress((current) =>
+          scanProgressEquals(current, status.progress) ? current : status.progress,
+        );
 
         if (status.state === "cancellation_requested") {
           setScanState("cancellation_requested");
-          return;
+          continuePolling = true;
+        } else if (status.state === "running") {
+          continuePolling = true;
+        } else {
+          if (status.result) setScanResult(status.result);
+          if (status.error) setScanError(status.error);
+          setActiveScanId(null);
+          setActiveScanPath(null);
+          setActiveScanProgress(null);
+          setScanState("idle");
+          void refreshAgentStatus();
         }
-        if (status.state === "running") return;
-
-        if (status.result) setScanResult(status.result);
-        if (status.error) setScanError(status.error);
-        setActiveScanId(null);
-        setActiveScanPath(null);
-        setActiveScanProgress(null);
-        setScanState("idle");
-        void refreshAgentStatus();
       } catch (error) {
         if (disposed) return;
-        setScanError(formatInvokeError(error));
+        setScanError(formatInvokeError(error, t("unknownApplicationError")));
         setActiveScanId(null);
         setActiveScanPath(null);
         setActiveScanProgress(null);
         setScanState("idle");
       }
+
+      if (!disposed && continuePolling) {
+        timeoutId = window.setTimeout(() => void poll(), 400);
+      }
     };
 
     void poll();
-    const interval = window.setInterval(() => void poll(), 400);
     return () => {
       disposed = true;
-      window.clearInterval(interval);
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
     };
   }, [activeScanId]);
 
@@ -406,6 +472,14 @@ function App() {
     document.documentElement.lang = language;
     window.localStorage.setItem("ergenekon.language", language);
   }, [language]);
+
+  useEffect(() => {
+    if (previousPageRef.current === activePage) return;
+    previousPageRef.current = activePage;
+    dashboardRef.current?.scrollTo({ top: 0 });
+    const title = activePage === "home" ? homeTitleRef.current : scanTitleRef.current;
+    title?.focus({ preventScroll: true });
+  }, [activePage]);
 
   if (loadError) {
     return (
@@ -427,6 +501,39 @@ function App() {
       </main>
     );
   }
+
+  const databaseReady =
+    databaseStatus?.state === "active" && databaseStatus.signatureCount > 0;
+  const agentDatabaseReady =
+    agentStatus?.state === "running" &&
+    agentStatus.signatureCount > 0 &&
+    typeof databaseStatus?.version === "string" &&
+    agentStatus.databaseVersion === databaseStatus.version &&
+    agentStatus.signatureCount === databaseStatus.signatureCount;
+  const homeStatus: HomeStatus =
+    !agentStatus || !databaseStatus
+      ? "checking"
+      : agentStatus.state !== "running"
+        ? "offline"
+        : databaseStatus.state === "error"
+          ? "degraded"
+          : !databaseReady
+            ? "database_required"
+            : agentDatabaseReady
+              ? "ready"
+              : "degraded";
+  const homeContent = homeStatusContent[homeStatus];
+  const scanAvailable = homeStatus === "ready";
+
+  const runHomeAction = () => {
+    if (homeStatus === "ready") {
+      void startScan("file");
+    } else if (homeStatus === "offline" || homeStatus === "degraded") {
+      void Promise.all([refreshAgentStatus(), refreshDatabaseStatus()]);
+    } else if (homeStatus === "database_required") {
+      void activateDatabasePackage();
+    }
+  };
 
   return (
     <div className="app-shell">
@@ -482,10 +589,7 @@ function App() {
         />
       )}
 
-      <main
-        aria-busy={scanState !== "idle" || databaseState === "running"}
-        className="workspace"
-      >
+      <main className="workspace">
         <header className="topbar">
           <button
             aria-controls="primary-navigation"
@@ -501,7 +605,24 @@ function App() {
             <span>{t("securityCenter")}</span>
             <strong>{t(activePage === "scan" ? "scanWorkspace" : "overview")}</strong>
           </div>
-          <div className="language-switch" aria-label="Language / Dil">
+          <div
+            aria-live="polite"
+            className={`runtime-status runtime-status--${agentStatus?.state ?? "checking"}`}
+            role="status"
+          >
+            <span className="runtime-status__dot" />
+            <div>
+              <span>{t("agentStatus")}</span>
+              <strong>
+                {!agentStatus
+                  ? t("agentChecking")
+                  : agentStatus.state === "running"
+                    ? t("agentOnline")
+                    : t("agentOffline")}
+              </strong>
+            </div>
+          </div>
+          <div className="language-switch" aria-label="Language / Dil" role="group">
             {(["tr", "en"] as const).map((option) => (
               <button
                 aria-pressed={language === option}
@@ -516,32 +637,47 @@ function App() {
           </div>
         </header>
 
-        <div className="dashboard">
-          <section className="hero" aria-labelledby="protection-title">
+        <div className={`dashboard dashboard--${activePage}`} ref={dashboardRef}>
+          <section
+            aria-labelledby="protection-title"
+            className={`hero hero--${homeStatus} home-only`}
+          >
             <div className="hero__content">
               <div className="hero__eyebrow">
                 <span className="status-dot" />
-                {t("developmentEnvironment")}
+                {t(homeContent.eyebrowKey)}
               </div>
-              <h1 id="protection-title">{t("protectionTitle")}</h1>
-              <p>{t("protectionDescription")}</p>
+              <h1 id="protection-title" ref={homeTitleRef} tabIndex={-1}>
+                {t(homeContent.titleKey)}
+              </h1>
+              <p>{t(homeContent.descriptionKey)}</p>
               <div className="milestone-note">
                 <div className="milestone-note__icon">
-                  <Icon name="scan" size={18} />
+                  <Icon name={homeContent.icon} size={18} />
                 </div>
                 <div>
-                  <span>{t("quickScan")}</span>
-                  <strong>
-                    {agentStatus?.state === "running" ? t("scanReady") : t("scanUnavailable")}
-                  </strong>
+                  <span>{t("recommendedAction")}</span>
+                  <strong>{t(homeContent.actionHintKey)}</strong>
                 </div>
                 <button
                   className="primary-action"
-                  disabled={scanState !== "idle" || databaseState === "running"}
-                  onClick={() => void startScan("file")}
+                  disabled={
+                    homeStatus === "checking" ||
+                    scanState !== "idle" ||
+                    databaseState === "running"
+                  }
+                  onClick={runHomeAction}
                   type="button"
                 >
-                  {scanState === "selecting" ? t("scanStarting") : scanState === "running" ? t("scanning") : scanState === "cancellation_requested" ? t("scanCancellationRequested") : t("selectFileAndScan")}
+                  {databaseState === "running"
+                    ? t("databaseActivating")
+                    : scanState === "selecting"
+                      ? t("scanStarting")
+                      : scanState === "running"
+                        ? t("scanning")
+                        : scanState === "cancellation_requested"
+                          ? t("scanCancellationRequested")
+                          : t(homeContent.actionLabelKey)}
                 </button>
               </div>
             </div>
@@ -557,7 +693,9 @@ function App() {
               <div className="section-heading">
                 <div>
                   <span>{t("firstCapability")}</span>
-                  <h2 id="scan-title">{t("scanWorkspaceTitle")}</h2>
+                  <h1 id="scan-title" ref={scanTitleRef} tabIndex={-1}>
+                    {t("scanWorkspaceTitle")}
+                  </h1>
                 </div>
                 <button
                   className="secondary-action"
@@ -570,16 +708,16 @@ function App() {
               </div>
 
               <div className="scan-grid">
-                <section
-                  aria-labelledby="agent-status-title"
-                  aria-live="polite"
-                  className="panel scan-panel"
-                >
+                <section aria-labelledby="agent-status-title" className="panel scan-panel">
                   <div className="panel__header">
                     <div>
                       <span>{t("agentStatus")}</span>
                       <h2 id="agent-status-title">
-                        {agentStatus?.state === "running" ? t("agentOnline") : t("agentOffline")}
+                        {!agentStatus
+                          ? t("agentChecking")
+                          : agentStatus.state === "running"
+                            ? t("agentOnline")
+                            : t("agentOffline")}
                       </h2>
                     </div>
                     <span
@@ -589,8 +727,8 @@ function App() {
                   <p>{t("scanWorkspaceIntro")}</p>
                   <div className="scan-stats">
                     <div>
-                      <strong>{agentStatus?.processId ?? "—"}</strong>
-                      <span>{t("agentProcess")}</span>
+                      <strong>{agentStatus?.agentVersion ?? "—"}</strong>
+                      <span>{t("agentVersion")}</span>
                     </div>
                     <div>
                       <strong>{agentStatus?.signatureCount.toLocaleString(language) ?? "0"}</strong>
@@ -614,7 +752,9 @@ function App() {
                   <div className="panel__header">
                     <div>
                       <span>{t("lastScan")}</span>
-                      <h2 id="scan-result-title">{scanResultTitle(scanResult, t)}</h2>
+                      <h2 aria-live="polite" id="scan-result-title">
+                        {scanResultTitle(scanResult, t)}
+                      </h2>
                     </div>
                     <Icon name="scan" size={20} />
                   </div>
@@ -622,7 +762,9 @@ function App() {
                   <div className="scan-actions">
                     <button
                       className="wide-action"
-                      disabled={scanState !== "idle" || databaseState === "running"}
+                      disabled={
+                        !scanAvailable || scanState !== "idle" || databaseState === "running"
+                      }
                       onClick={() => void startScan("file")}
                       type="button"
                     >
@@ -630,7 +772,9 @@ function App() {
                     </button>
                     <button
                       className="secondary-action"
-                      disabled={scanState !== "idle" || databaseState === "running"}
+                      disabled={
+                        !scanAvailable || scanState !== "idle" || databaseState === "running"
+                      }
                       onClick={() => void startScan("folder")}
                       type="button"
                     >
@@ -638,10 +782,26 @@ function App() {
                     </button>
                   </div>
 
+                  {!scanAvailable && (
+                    <p className="inline-warning">
+                      {homeStatus === "checking"
+                        ? t("statusCheckingHint")
+                        : homeStatus === "offline"
+                          ? t("statusOfflineHint")
+                          : homeStatus === "degraded"
+                            ? t("statusDatabaseErrorHint")
+                            : t("databaseRequiredForScan")}
+                    </p>
+                  )}
+
                   {activeScanPath && scanState !== "idle" && (
-                    <div aria-live="polite" className="scan-live-status" role="status">
+                    <div className="scan-live-status">
                       <div>
-                        <strong>{scanState === "cancellation_requested" ? t("scanCancellationRequested") : t("scanInProgress")}</strong>
+                        <strong aria-live="polite" role="status">
+                          {scanState === "cancellation_requested"
+                            ? t("scanCancellationRequested")
+                            : t("scanInProgress")}
+                        </strong>
                         <code>{activeScanProgress?.currentPath ?? activeScanPath}</code>
                         {activeScanProgress && (
                           <span className="scan-live-metrics">
@@ -660,7 +820,7 @@ function App() {
                     </div>
                   )}
 
-                  <div aria-live="polite">
+                  <div>
                     {scanError && <p className="inline-error" role="alert">{scanError}</p>}
                     {!scanError && !scanResult && <p>{t("noScanYet")}</p>}
                     {!scanError && scanResult && renderScanResult(scanResult, language, t)}
@@ -670,7 +830,7 @@ function App() {
             </section>
           )}
 
-          <section className="section" aria-labelledby="modules-title">
+          <section className="section home-only" aria-labelledby="modules-title">
             <div className="section-heading">
               <div>
                 <span>{t("productLayers")}</span>
@@ -700,22 +860,26 @@ function App() {
             </div>
           </section>
 
-          <div className="lower-grid">
+          <div className="lower-grid home-only">
             <section
               aria-busy={databaseState === "running"}
               aria-labelledby="database-title"
-              aria-live="polite"
               className="panel database-panel"
             >
               <div className="panel__icon"><Icon name="database" size={22} /></div>
               <div className="panel__content">
                 <span>{t("threatDatabase")}</span>
                 <h2 id="database-title">{databaseStatusTitle(databaseStatus, t)}</h2>
-                <p>{t("databaseDescription")}</p>
+                <p className="database-description">{t("databaseDescription")}</p>
                 {databaseStatus && (
-                  <small className="trust-note">
-                    {t("databaseTrustNote", { fingerprint: databaseStatus.publicKeyFingerprint })}
-                  </small>
+                  <details className="diagnostic-details">
+                    <summary>{t("technicalDetails")}</summary>
+                    <small className="trust-note">
+                      {t("databaseTrustNote", {
+                        fingerprint: databaseStatus.publicKeyFingerprint,
+                      })}
+                    </small>
+                  </details>
                 )}
                 <div className="database-stats">
                   <div>
@@ -827,7 +991,10 @@ function scanResultTitle(result: ScanCommandResult | null, t: TranslateFn): stri
   if (result.state === "agent_rejected") return t("scanRejected");
   const detectionCount = result.report?.detections.length ?? 0;
   return detectionCount > 0
-    ? t("scanCompletedDetection", { count: detectionCount })
+    ? t(
+        detectionCount === 1 ? "scanCompletedDetectionOne" : "scanCompletedDetectionMany",
+        { count: detectionCount },
+      )
     : t("scanCompletedNoKnownMatch");
 }
 
@@ -924,10 +1091,24 @@ function formatBytes(bytes: number, language: Language): string {
   }).format(bytes);
 }
 
-function formatInvokeError(error: unknown): string {
+function scanProgressEquals(left: ScanProgress | null, right: ScanProgress | null): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+
+  return (
+    left.scanId === right.scanId &&
+    left.target === right.target &&
+    left.currentPath === right.currentPath &&
+    left.filesSeen === right.filesSeen &&
+    left.filesScanned === right.filesScanned &&
+    left.bytesScanned === right.bytesScanned
+  );
+}
+
+function formatInvokeError(error: unknown, fallback: string): string {
   if (typeof error === "string") return error;
   if (error instanceof Error) return error.message;
-  return "Unknown application error";
+  return fallback;
 }
 
 export default App;

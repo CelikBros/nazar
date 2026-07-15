@@ -11,7 +11,8 @@ calculated over a defined binary canonical representation of the fields.
 ## Package fields
 
 - `formatVersion`: package schema; the current value is `1`.
-- `releaseSequence`: a number that increases with every release and prevents rollback attacks.
+- `releaseSequence`: a monotonically increasing release identifier consumed by the
+  rollback policy; the number alone does not prove that a package is the latest release.
 - `version`: the user-visible version identifier.
 - `createdAtUnix`: UTC Unix timestamp.
 - `records`: signature records in strictly increasing SHA-256 order.
@@ -34,14 +35,23 @@ A verified package is first written to a private temporary file, synchronized to
 and published as `staged.etdb`. It is verified again from disk before activation. The
 current `active.etdb` is preserved as `previous.etdb`; interrupted move operations are
 recovered on the next open. An explicit rollback swaps the active and previous packages
-to return to the last-known-good release.
+to return to the previously active release.
 
 ## Current boundary
 
 The desktop interface can select and verify a signed package, activate it into the
 local store, and restart the Agent with the active database. This development preview
 uses a development trust root; production public-key management must be handled in
-the release process. The Windows directory ACL and an operating-system-protected
-persistent record of the last accepted release sequence are not implemented yet.
-Current rollback protection uses the signed active package and the minimum sequence
-supplied by the caller.
+the release process.
+
+The preview rejects a non-increasing candidate relative to the signed active package
+only while the user-owned store remains intact. It has no independently protected
+high-watermark. Deleting or replacing the active package or release-state files can
+therefore remove this comparison point. The preview does not protect against a process
+running as the same user, an administrator/root attacker, or a rollback of the complete
+store and state through a disk, backup, or virtual-machine snapshot.
+
+Production requires a privileged-service-owned persistent state that binds the highest
+accepted release sequence to the exact digests of the authorized active and fallback
+packages. A missing, corrupt, or inconsistent state must make database protection fail
+closed instead of silently loading an arbitrary older package or an empty database.

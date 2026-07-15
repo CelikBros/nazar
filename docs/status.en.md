@@ -2,7 +2,7 @@
 
 [Türkçe](status.tr.md)
 
-Last updated: July 12, 2026
+Last updated: July 15, 2026
 
 ## Completed foundation
 
@@ -13,7 +13,7 @@ Last updated: July 12, 2026
 - Streaming SHA-256 plus file-size, file-count, directory-depth, and reparse-point/symlink controls.
 - In-memory threat index using exact SHA-256 matching.
 - Signed package reader with canonical data representation, provenance, and Ed25519 `verify_strict` validation.
-- Rejection of older packages through a monotonic release sequence.
+- Rejection of non-increasing packages relative to the intact active-store release sequence.
 - Staging, second verification, activation, interrupted-operation recovery, and last-known-good rollback for verified packages.
 - Protected owner DACL, peer-process PID query, and user-SID matching for the Windows named pipe.
 - A separate `ergenekon-ipc-client` crate and expected Agent PID validation from the Tauri side.
@@ -23,6 +23,12 @@ Last updated: July 12, 2026
 - Rate-limited live scan counters for files seen, files scanned, and scanned bytes; no misleading percentage is shown for unknown directory totals.
 - Desktop selection, verification, local-store activation of a signed `.etdb` package, followed by Agent restart with the active database.
 - A harmless, signed development fixture that proves package activation and an exact-hash detection end to end.
+- A fixed-height desktop workspace with dedicated Home and Scan views, persistent Agent status, and scrolling limited to the content pane when required.
+- An honest user-facing readiness model that distinguishes status checks, missing database setup, on-demand scan readiness, degraded state, and an unavailable Agent; scan actions stay disabled until the running Agent reports the same nonzero database version and signature count as the activated local package.
+- A tightened desktop content security policy without inline-style permission and with object, frame, form, and base-URI restrictions.
+- Explicit, idempotent Agent sidecar shutdown when the Tauri application exits.
+- A Vite-independent standalone desktop build command using the embedded production frontend.
+- Windows, Linux, and macOS continuous-integration jobs for formatting, sidecar preparation, Rust tests, Clippy, and the frontend build.
 
 ## Verified behavior
 
@@ -31,11 +37,14 @@ repository `README.md` file. Because the default development database is empty, 
 result only proves that the hash was calculated and no known match existed; it does
 not claim that the file is safe. An automated end-to-end test also activates the
 harmless development fixture and verifies that scanning its paired text file produces
-the expected exact-hash detection.
+the expected exact-hash detection. The shared Rust foundation currently passes 36
+tests. A Windows standalone build has also been opened with the Vite port closed,
+and a normal window close was verified to terminate its Agent sidecar.
 
 ## Work in progress
 
-- An operating-system-protected persistent record of the last accepted release sequence.
+- A privileged-service-owned, digest-bound persistent release state; the current
+  user-owned preview store is not a complete anti-rollback boundary.
 - An installer-managed allowed-user SID policy for the future privileged service.
 - Incremental directory-result display in the UI.
 - Production threat-database signing public-key release management and removal of the development trust root.

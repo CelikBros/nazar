@@ -98,7 +98,7 @@ async fn pick_database_package_and_activate(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(AgentRuntime::default())
@@ -120,6 +120,15 @@ pub fn run() {
             cancel_active_scan,
             pick_database_package_and_activate
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            let runtime = app.state::<AgentRuntime>();
+            if let Err(error) = runtime.shutdown() {
+                eprintln!("{error}");
+            }
+        }
+    });
 }
