@@ -6,6 +6,10 @@ This roadmap defines implementation order and the completion gate for each phase
 A phase is not presented as a product capability until the security gates before it
 have passed.
 
+Planned capabilities remain visible in the application's Roadmap workspace, but
+they are not presented as working controls, active protection, or completed product
+capabilities before their security gates have passed.
+
 ## First usable vertical slice
 
 The first target is a file selected in the GUI being scanned by a separate Ergenekon

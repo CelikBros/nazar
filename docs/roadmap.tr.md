@@ -6,6 +6,10 @@ Bu yol haritası uygulama sırasını ve her aşamanın tamamlanma koşulunu tan
 Bir sonraki aşama, kendisinden önceki güvenlik kapıları geçilmeden ürün durumu olarak
 sunulmaz.
 
+Planlanan yetenekler uygulamanın Yol Haritası çalışma alanında görünür tutulur;
+ancak güvenlik kapıları geçilmeden çalışan kontrol, etkin koruma veya tamamlanmış
+ürün yeteneği olarak gösterilmez.
+
 ## İlk kullanılabilir dikey dilim
 
 İlk hedef, GUI tarafından seçilen bir dosyanın ayrı Ergenekon Agent süreci

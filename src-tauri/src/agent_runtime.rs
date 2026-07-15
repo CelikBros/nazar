@@ -59,10 +59,22 @@ pub struct DatabaseUpdateGuard {
 
 #[derive(Debug)]
 enum ScanJobState {
+    Queued,
+    Starting,
     Running,
+    CancellationPendingRegistration,
     CancellationRequested,
     Finished(ScanCommandResult),
     Failed(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CancellationDecision {
+    CompleteLocally,
+    DeferUntilRegistration,
+    SendToAgent,
+    AlreadyRequested,
+    Ignore,
 }
 
 impl Drop for AgentProcess {
@@ -157,6 +169,7 @@ pub struct ScanStatusDto {
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ScanStatusState {
+    Queued,
     Running,
     CancellationRequested,
     Completed,
@@ -280,7 +293,7 @@ impl AgentRuntime {
                 scan_id.clone(),
                 ScanJob {
                     selected_path: selected_path.clone(),
-                    state: ScanJobState::Running,
+                    state: ScanJobState::Queued,
                     progress: None,
                 },
             );
@@ -298,21 +311,37 @@ impl AgentRuntime {
         let progress_state = Arc::clone(&state);
         let worker_scan_id = scan_id.clone();
         let progress_scan_id = scan_id.clone();
+        let cancellation_scan_id = scan_id.clone();
         let worker_selected_path = selected_path.clone();
+        let cancellation_client = client.clone();
         let worker = thread::Builder::new()
             .name("ergenekon-desktop-scan".to_owned())
             .spawn(move || {
+                {
+                    let mut state = state.lock().expect("Agent runtime lock poisoned");
+                    let Some(job) = state.scans.get_mut(&worker_scan_id) else {
+                        return;
+                    };
+                    if !job.begin_dispatch() {
+                        return;
+                    }
+                }
                 let outcome = client
                     .scan_path_with_progress(
                         worker_scan_id.clone(),
                         worker_selected_path.clone(),
                         move |progress| {
-                            let mut state =
-                                progress_state.lock().expect("Agent runtime lock poisoned");
-                            if let Some(scan) = state.scans.get_mut(&progress_scan_id)
-                                && scan.is_active()
-                            {
-                                scan.progress = Some(progress);
+                            let forward_cancellation = {
+                                let mut state =
+                                    progress_state.lock().expect("Agent runtime lock poisoned");
+                                state
+                                    .scans
+                                    .get_mut(&progress_scan_id)
+                                    .is_some_and(|scan| scan.record_progress(progress))
+                            };
+                            if forward_cancellation {
+                                let _ =
+                                    cancellation_client.cancel_scan(cancellation_scan_id.clone());
                             }
                         },
                     )
@@ -348,6 +377,21 @@ impl AgentRuntime {
     }
 
     pub fn cancel_scan(&self, scan_id: &str) -> Result<bool, String> {
+        let decision = {
+            let mut state = self.state.lock().expect("Agent runtime lock poisoned");
+            let Some(scan) = state.scans.get_mut(scan_id) else {
+                return Err("scan is no longer available".to_owned());
+            };
+            scan.request_cancellation()
+        };
+        match decision {
+            CancellationDecision::CompleteLocally
+            | CancellationDecision::DeferUntilRegistration
+            | CancellationDecision::AlreadyRequested => return Ok(true),
+            CancellationDecision::Ignore => return Ok(false),
+            CancellationDecision::SendToAgent => {}
+        }
+
         let client = {
             let state = self.state.lock().expect("Agent runtime lock poisoned");
             let Some(scan) = state.scans.get(scan_id) else {
@@ -447,17 +491,73 @@ impl Drop for AgentRuntime {
 }
 
 impl ScanJob {
+    fn begin_dispatch(&mut self) -> bool {
+        if !matches!(&self.state, ScanJobState::Queued) {
+            return false;
+        }
+        self.state = ScanJobState::Starting;
+        true
+    }
+
+    fn record_progress(&mut self, progress: ScanProgressResponse) -> bool {
+        let forward_cancellation = match &self.state {
+            ScanJobState::Starting => {
+                self.state = ScanJobState::Running;
+                false
+            }
+            ScanJobState::CancellationPendingRegistration => {
+                self.state = ScanJobState::CancellationRequested;
+                true
+            }
+            ScanJobState::Running | ScanJobState::CancellationRequested => false,
+            ScanJobState::Queued | ScanJobState::Finished(_) | ScanJobState::Failed(_) => {
+                return false;
+            }
+        };
+        self.progress = Some(progress);
+        forward_cancellation
+    }
+
+    fn request_cancellation(&mut self) -> CancellationDecision {
+        if matches!(&self.state, ScanJobState::Queued) {
+            self.state = ScanJobState::Finished(ScanCommandResult {
+                state: ScanCommandState::CancelledByUser,
+                selected_path: Some(self.selected_path.clone()),
+                report: None,
+                error_code: Some(ErrorCode::ScanCancelled),
+            });
+            CancellationDecision::CompleteLocally
+        } else if matches!(&self.state, ScanJobState::Starting) {
+            self.state = ScanJobState::CancellationPendingRegistration;
+            CancellationDecision::DeferUntilRegistration
+        } else if matches!(&self.state, ScanJobState::Running) {
+            CancellationDecision::SendToAgent
+        } else if matches!(
+            &self.state,
+            ScanJobState::CancellationPendingRegistration | ScanJobState::CancellationRequested
+        ) {
+            CancellationDecision::AlreadyRequested
+        } else {
+            CancellationDecision::Ignore
+        }
+    }
+
     fn is_active(&self) -> bool {
         matches!(
             self.state,
-            ScanJobState::Running | ScanJobState::CancellationRequested
+            ScanJobState::Queued
+                | ScanJobState::Starting
+                | ScanJobState::Running
+                | ScanJobState::CancellationPendingRegistration
+                | ScanJobState::CancellationRequested
         )
     }
 
     fn status(&self, scan_id: &str) -> ScanStatusDto {
         let (state, result, error) = match &self.state {
+            ScanJobState::Queued | ScanJobState::Starting => (ScanStatusState::Queued, None, None),
             ScanJobState::Running => (ScanStatusState::Running, None, None),
-            ScanJobState::CancellationRequested => {
+            ScanJobState::CancellationPendingRegistration | ScanJobState::CancellationRequested => {
                 (ScanStatusState::CancellationRequested, None, None)
             }
             ScanJobState::Finished(result) => (
@@ -656,8 +756,8 @@ fn random_hex(byte_count: usize) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AgentProcess, AgentRuntime, AgentStateDto, AgentStatusDto, ScanJob, ScanJobState,
-        ScanStartState, ScanStatusState, cancelled_scan_start,
+        AgentProcess, AgentRuntime, AgentStateDto, AgentStatusDto, CancellationDecision, ScanJob,
+        ScanJobState, ScanStartState, ScanStatusState, cancelled_scan_start,
     };
 
     #[test]
@@ -694,6 +794,77 @@ mod tests {
         assert_eq!(
             job.status("ui-scan-1").state,
             ScanStatusState::CancelledByUser
+        );
+    }
+
+    #[test]
+    fn queued_scan_is_reported_and_can_be_cancelled_before_agent_start() {
+        let runtime = AgentRuntime::default();
+        runtime
+            .state
+            .lock()
+            .expect("runtime state should be available")
+            .scans
+            .insert(
+                "ui-scan-queued".to_owned(),
+                ScanJob {
+                    selected_path: "C:\\fixture.txt".to_owned(),
+                    state: ScanJobState::Queued,
+                    progress: None,
+                },
+            );
+
+        assert_eq!(
+            runtime
+                .scan_status("ui-scan-queued")
+                .expect("queued scan should be visible")
+                .state,
+            ScanStatusState::Queued
+        );
+        assert!(
+            runtime
+                .cancel_scan("ui-scan-queued")
+                .expect("queued scan cancellation should succeed")
+        );
+        assert_eq!(
+            runtime
+                .scan_status("ui-scan-queued")
+                .expect("cancelled queued scan should remain visible")
+                .state,
+            ScanStatusState::CancelledByUser
+        );
+    }
+
+    #[test]
+    fn cancellation_during_registration_is_forwarded_after_agent_acknowledgement() {
+        let mut job = ScanJob {
+            selected_path: "C:\\fixture.txt".to_owned(),
+            state: ScanJobState::Starting,
+            progress: None,
+        };
+
+        assert_eq!(
+            job.request_cancellation(),
+            CancellationDecision::DeferUntilRegistration
+        );
+        assert!(matches!(
+            job.state,
+            ScanJobState::CancellationPendingRegistration
+        ));
+
+        let should_forward = job.record_progress(ergenekon_protocol::ScanProgressResponse {
+            scan_id: "ui-scan-starting".to_owned(),
+            target: "C:\\fixture.txt".to_owned(),
+            current_path: None,
+            files_seen: 0,
+            files_scanned: 0,
+            bytes_scanned: 0,
+        });
+
+        assert!(should_forward);
+        assert_eq!(
+            job.status("ui-scan-starting").state,
+            ScanStatusState::CancellationRequested
         );
     }
 

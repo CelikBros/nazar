@@ -19,12 +19,13 @@ Son güncelleme: 15 Temmuz 2026
 - Ayrı `ergenekon-ipc-client` crate'i ve Tauri tarafında beklenen Agent PID doğrulaması.
 - Tauri sidecar hazırlama akışı; geliştirme ve paketleme öncesinde Agent binary'si hedef triple adına kopyalanır.
 - Masaüstü arayüzünde Agent durum okuma ile native dosya ve klasör seçimi.
-- Masaüstünün yönettiği arka plan tarama yaşam döngüsü, durum sorgulama ve kullanıcı tarafından istenen Agent iptal akışı.
+- Masaüstünün yönettiği kuyrukta, çalışıyor, tamamlandı, iptal edildi ve hata tarama durumları; durum sorgulama ile kullanıcı tarafından istenen Agent iptal akışı.
 - Görülen dosya, taranan dosya ve taranan bayt için hız sınırlandırılmış canlı sayaçlar; bilinmeyen dizin toplamı için yanıltıcı yüzde gösterilmez.
 - Masaüstü arayüzünden imzalı `.etdb` paketi seçme, doğrulama, yerel store'a aktive etme ve Agent'ı aktif veritabanıyla yeniden başlatma akışı.
 - Paket etkinleştirmeyi ve kesin hash tespitini uçtan uca doğrulayan zararsız, imzalı geliştirme örneği.
-- V3 masaüstü komuta merkezi: sabit Ana Sayfa ve Tarama çalışma alanları, yalnızca işlevsel gezinme hedefleri ve mevcut duruma göre tek bir birincil eylem.
-- Desteklenen en küçük `980x680` görünümde Ana Sayfa ve Tarama için sayfa düzeyinde kaydırma yoktur; uzun tarama sonuçları kendi panelinde kaydırılır.
+- V3 masaüstü komuta merkezi: sabit Ana Sayfa ve Tarama çalışma alanları, mevcut duruma göre tek bir birincil eylem ve çalışan işlemleri planlanan ürün modüllerinden ayıran işlevsel Yol Haritası çalışma alanı.
+- M0–M7 güvenlik kapıları ile tehdit veritabanı, algılama derinliği, gerçek zamanlı koruma, karantina, firewall, VPN, etkinlik kapsamı ve Ergenekon zekâsını görünür tutan; planlanan hiçbir modülü etkin koruma gibi sunmayan sürümlü ürün kataloğu.
+- Desteklenen en küçük `980x680` görünümde Ana Sayfa, Tarama ve Yol Haritası için sayfa düzeyinde kaydırma yoktur; uzun tarama sonuçları kendi panelinde kaydırılır.
 - Kullanıcı arayüzü mevcut yöntemi açıkça kesin SHA-256 bilinen-hash eşleştirmesi olarak tanımlar; eşleşme bulunmaması dosyanın güvenli olduğu iddiasına dönüştürülmez.
 - Tarama sorunları ve hataları için kararlı, yerelleştirilmiş özet etiketleri; etkilenen yollar sonuçlarda kalırken ham hata kodları ve alt katman mesajları yalnızca Teknik ayrıntılar altında gösterilir. Eksik, iptal edilmiş veya sınır nedeniyle kesilmiş taramalar yeşil başarı durumu olarak gösterilmez.
 - Durum denetimi, eksik veritabanı kurulumu, isteğe bağlı tarama hazırlığı, bozulmuş durum ve kullanılamayan Agent'ı ayıran dürüst kullanıcı hazırlık modeli; çalışan Agent etkin yerel paketle aynı sıfırdan büyük veritabanı sürümünü ve imza sayısını bildirmeden tarama eylemleri açılmaz.

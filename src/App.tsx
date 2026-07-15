@@ -1,14 +1,23 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { detectLanguage, translate, type Language, type TranslationKey } from "./i18n";
+import {
+  roadmapModules,
+  roadmapPhases,
+  roadmapShortcuts,
+  type RoadmapModuleId,
+  type RoadmapModuleState,
+  type RoadmapPhaseId,
+  type RoadmapPhaseState,
+} from "./productRoadmap";
 import "./App.css";
 
 type ModuleId = "scanner" | "realtime" | "firewall" | "vpn";
 type ModuleState = "in_development" | "planned";
-type PageId = "home" | "scan";
+type PageId = "home" | "scan" | "roadmap";
 type HomeStatus = "checking" | "database_required" | "ready" | "offline" | "degraded";
 type ReadinessState = "checking" | "ready" | "warning" | "error";
-type ScanUiState = "idle" | "selecting" | "running" | "cancellation_requested";
+type ScanUiState = "idle" | "selecting" | "queued" | "running" | "cancellation_requested";
 type DatabaseUiState = "idle" | "running";
 type ScanIssueCode =
   | "depth_limit_reached"
@@ -90,7 +99,7 @@ type ScanStartResult = {
 type ScanStatus = {
   scanId: string;
   selectedPath: string;
-  state: "running" | "cancellation_requested" | "completed" | "agent_rejected" | "cancelled_by_user" | "failed";
+  state: "queued" | "running" | "cancellation_requested" | "completed" | "agent_rejected" | "cancelled_by_user" | "failed";
   progress: ScanProgress | null;
   result: ScanCommandResult | null;
   error: string | null;
@@ -142,7 +151,7 @@ type IconName =
   | "vpn";
 
 const navigation: Array<{
-  id: PageId;
+  id: "home" | "scan";
   labelKey: TranslationKey;
   icon: IconName;
 }> = [
@@ -174,6 +183,22 @@ const moduleContent: Record<
     nameKey: "moduleVpnName",
     descriptionKey: "moduleVpnDescription",
   },
+};
+
+const roadmapPhaseStateKeys: Record<RoadmapPhaseState, TranslationKey> = {
+  completed: "roadmapPhaseCompleted",
+  in_progress: "roadmapPhaseInProgress",
+  next: "roadmapPhaseNext",
+  planned: "roadmapPhasePlanned",
+};
+
+const roadmapModuleStateKeys: Record<RoadmapModuleState, TranslationKey> = {
+  verified: "roadmapModuleVerified",
+  available_preview: "roadmapModuleAvailablePreview",
+  in_progress: "roadmapModuleInProgress",
+  next: "roadmapModuleNext",
+  planned: "roadmapModulePlanned",
+  scope: "roadmapModuleScope",
 };
 
 const homeStatusContent: Record<
@@ -292,6 +317,8 @@ function App() {
   const [agentStatus, setAgentStatus] = useState<AgentStatus | null>(null);
   const [databaseStatus, setDatabaseStatus] = useState<DatabaseStatus | null>(null);
   const [activePage, setActivePage] = useState<PageId>("home");
+  const [roadmapPhase, setRoadmapPhase] = useState<RoadmapPhaseId>("M4");
+  const [roadmapModule, setRoadmapModule] = useState<RoadmapModuleId | null>(null);
   const [scanState, setScanState] = useState<ScanUiState>("idle");
   const [activeScanId, setActiveScanId] = useState<string | null>(null);
   const [activeScanPath, setActiveScanPath] = useState<string | null>(null);
@@ -304,14 +331,22 @@ function App() {
   const [loadError, setLoadError] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const activeScanIdRef = useRef<string | null>(null);
   const dashboardRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const homeTitleRef = useRef<HTMLHeadingElement>(null);
   const scanTitleRef = useRef<HTMLHeadingElement>(null);
+  const roadmapTitleRef = useRef<HTMLHeadingElement>(null);
+  const roadmapPhaseTitleRef = useRef<HTMLHeadingElement>(null);
   const previousPageRef = useRef<PageId>(activePage);
+  const previousRoadmapPhaseRef = useRef<RoadmapPhaseId>(roadmapPhase);
   const t = (key: TranslationKey, variables?: Record<string, string | number>) =>
     translate(language, key, variables);
+  const updateActiveScanId = (scanId: string | null) => {
+    activeScanIdRef.current = scanId;
+    setActiveScanId(scanId);
+  };
 
   const refreshAgentStatus = () =>
     invoke<AgentStatus>("get_agent_status")
@@ -373,10 +408,10 @@ function App() {
       }
 
       setScanResult(null);
-      setActiveScanId(result.scanId);
+      updateActiveScanId(result.scanId);
       setActiveScanPath(result.selectedPath);
       setActiveScanProgress(null);
-      setScanState("running");
+      setScanState("queued");
       setActivePage("scan");
     } catch (error) {
       setScanError(formatInvokeError(error, t("unknownApplicationError")));
@@ -387,12 +422,17 @@ function App() {
 
   const cancelScan = async () => {
     if (!activeScanId) return;
+    const scanId = activeScanId;
 
     try {
-      const requested = await invoke<boolean>("cancel_active_scan", { scanId: activeScanId });
-      if (requested) setScanState("cancellation_requested");
+      const requested = await invoke<boolean>("cancel_active_scan", { scanId });
+      if (requested && activeScanIdRef.current === scanId) {
+        setScanState("cancellation_requested");
+      }
     } catch (error) {
-      setScanError(formatInvokeError(error, t("unknownApplicationError")));
+      if (activeScanIdRef.current === scanId) {
+        setScanError(formatInvokeError(error, t("unknownApplicationError")));
+      }
     }
   };
 
@@ -480,12 +520,16 @@ function App() {
         if (status.state === "cancellation_requested") {
           setScanState("cancellation_requested");
           continuePolling = true;
+        } else if (status.state === "queued") {
+          setScanState("queued");
+          continuePolling = true;
         } else if (status.state === "running") {
+          setScanState("running");
           continuePolling = true;
         } else {
           if (status.result) setScanResult(status.result);
           if (status.error) setScanError(status.error);
-          setActiveScanId(null);
+          updateActiveScanId(null);
           setActiveScanPath(null);
           setActiveScanProgress(null);
           setScanState("idle");
@@ -494,7 +538,7 @@ function App() {
       } catch (error) {
         if (disposed) return;
         setScanError(formatInvokeError(error, t("unknownApplicationError")));
-        setActiveScanId(null);
+        updateActiveScanId(null);
         setActiveScanPath(null);
         setActiveScanProgress(null);
         setScanState("idle");
@@ -521,9 +565,28 @@ function App() {
     if (previousPageRef.current === activePage) return;
     previousPageRef.current = activePage;
     dashboardRef.current?.scrollTo({ top: 0 });
-    const title = activePage === "home" ? homeTitleRef.current : scanTitleRef.current;
+    const title =
+      activePage === "home"
+        ? homeTitleRef.current
+        : activePage === "scan"
+          ? scanTitleRef.current
+          : roadmapTitleRef.current;
     title?.focus({ preventScroll: true });
   }, [activePage]);
+
+  useEffect(() => {
+    if (activePage !== "roadmap" || !roadmapModule) return;
+    const card = document.getElementById(`roadmap-module-${roadmapModule}`);
+    card?.focus({ preventScroll: true });
+    card?.scrollIntoView({ block: "nearest" });
+  }, [activePage, roadmapModule]);
+
+  useEffect(() => {
+    if (previousRoadmapPhaseRef.current === roadmapPhase) return;
+    previousRoadmapPhaseRef.current = roadmapPhase;
+    if (activePage !== "roadmap" || roadmapModule) return;
+    roadmapPhaseTitleRef.current?.focus({ preventScroll: true });
+  }, [activePage, roadmapModule, roadmapPhase]);
 
   if (loadError) {
     return (
@@ -568,7 +631,8 @@ function App() {
               : "degraded";
   const homeContent = homeStatusContent[homeStatus];
   const scanAvailable = homeStatus === "ready";
-  const scanIsActive = scanState === "running" || scanState === "cancellation_requested";
+  const scanIsActive =
+    scanState === "queued" || scanState === "running" || scanState === "cancellation_requested";
   const databaseNeedsSync =
     databaseReady && agentStatus?.state === "running" && !agentDatabaseReady;
   const agentReadiness: ReadinessState = !agentStatus
@@ -639,6 +703,29 @@ function App() {
     },
   ];
   const canManageDatabase = databaseStatus !== null;
+  const scanStatusKey: TranslationKey =
+    scanState === "cancellation_requested"
+      ? "scanCancellationRequested"
+      : scanState === "queued"
+        ? "scanQueued"
+        : scanState === "running"
+          ? "scanInProgress"
+          : homeContent.eyebrowKey;
+  const selectedRoadmapPhase =
+    roadmapPhases.find((phase) => phase.id === roadmapPhase) ?? roadmapPhases[0];
+  const selectedRoadmapModules = selectedRoadmapPhase.moduleIds
+    .map((moduleId) => roadmapModules.find((module) => module.id === moduleId))
+    .filter((module): module is (typeof roadmapModules)[number] => Boolean(module));
+
+  const openRoadmap = (
+    phaseId: RoadmapPhaseId = "M4",
+    moduleId: RoadmapModuleId | null = null,
+  ) => {
+    setRoadmapPhase(phaseId);
+    setRoadmapModule(moduleId);
+    setActivePage("roadmap");
+    setSidebarOpen(false);
+  };
 
   const runHomeAction = () => {
     if (scanIsActive) {
@@ -686,6 +773,37 @@ function App() {
               </button>
             );
           })}
+
+          <div className="navigation__group-label">{t("roadmapNavigationGroup")}</div>
+          <button
+            aria-current={activePage === "roadmap" ? "page" : undefined}
+            className={`navigation__item ${activePage === "roadmap" ? "navigation__item--active" : ""}`}
+            onClick={() => openRoadmap()}
+            type="button"
+          >
+            <Icon name="activity" />
+            <span>{t("navRoadmap")}</span>
+          </button>
+
+          <div className="roadmap-shortcuts" aria-label={t("roadmapNavigationGroup")}>
+            {roadmapShortcuts.map((item) => {
+              const isSelected =
+                activePage === "roadmap" && roadmapModule === item.moduleId;
+              return (
+                <button
+                  aria-pressed={isSelected}
+                  className={`roadmap-shortcut ${isSelected ? "roadmap-shortcut--active" : ""}`}
+                  key={item.moduleId}
+                  onClick={() => openRoadmap(item.phaseId, item.moduleId)}
+                  type="button"
+                >
+                  <Icon name={item.icon} size={15} />
+                  <span>{t(item.labelKey)}</span>
+                  <small>{item.milestone}</small>
+                </button>
+              );
+            })}
+          </div>
         </nav>
 
         <div className="sidebar__footer">
@@ -720,7 +838,15 @@ function App() {
             <Icon name="menu" />
           </button>
           <div className="topbar__copy">
-            <strong>{t(activePage === "scan" ? "scanWorkspace" : "overview")}</strong>
+            <strong>
+              {t(
+                activePage === "scan"
+                  ? "scanWorkspace"
+                  : activePage === "roadmap"
+                    ? "navRoadmap"
+                    : "overview",
+              )}
+            </strong>
           </div>
           <div
             aria-live="polite"
@@ -730,13 +856,7 @@ function App() {
             <span className="runtime-status__dot" />
             <span>{t("scanStatus")}</span>
             <strong>
-              {t(
-                scanState === "cancellation_requested"
-                  ? "scanCancellationRequested"
-                  : scanState === "running"
-                    ? "scanInProgress"
-                    : homeContent.eyebrowKey,
-              )}
+              {t(scanStatusKey)}
             </strong>
           </div>
           <div className="language-switch" aria-label="Language / Dil" role="group">
@@ -832,9 +952,14 @@ function App() {
                       <span>{t("scopeOfVersion")}</span>
                       <h2 id="modules-title">{t("protectionModules")}</h2>
                     </div>
-                    <span className="panel-title__meta">
-                      {t("moduleCount", { count: snapshot.modules.length })}
-                    </span>
+                    <button
+                      className="panel-link"
+                      onClick={() => openRoadmap("M4")}
+                      type="button"
+                    >
+                      {t("openRoadmap")}
+                      <Icon name="chevron" size={14} />
+                    </button>
                   </div>
 
                   <div className="module-grid">
@@ -971,7 +1096,7 @@ function App() {
                 </section>
               </div>
             </div>
-          ) : (
+          ) : activePage === "scan" ? (
             <div className="page page--scan">
               <div className="page-heading">
                 <span>{t("onDemandScan")}</span>
@@ -996,13 +1121,7 @@ function App() {
                     <div>
                       <span>{t("scanStatus")}</span>
                       <strong>
-                        {t(
-                          scanState === "cancellation_requested"
-                            ? "scanCancellationRequested"
-                            : scanState === "running"
-                              ? "scanInProgress"
-                              : homeContent.eyebrowKey,
-                        )}
+                        {t(scanStatusKey)}
                       </strong>
                     </div>
                   </div>
@@ -1095,7 +1214,9 @@ function App() {
                         <strong aria-atomic="true" aria-live="polite" role="status">
                           {scanState === "cancellation_requested"
                             ? t("scanCancellationRequested")
-                            : t("scanInProgress")}
+                            : scanState === "queued"
+                              ? t("scanQueued")
+                              : t("scanInProgress")}
                         </strong>
                         <div className="progress-line" aria-hidden="true"><span /></div>
                         <code>{activeScanProgress?.currentPath ?? activeScanPath}</code>
@@ -1131,6 +1252,113 @@ function App() {
                       </div>
                     )}
                     {!scanError && scanResult && renderScanResult(scanResult, language, t)}
+                  </div>
+                </section>
+              </div>
+            </div>
+          ) : (
+            <div className="page page--roadmap">
+              <div className="page-heading roadmap-heading">
+                <span>{t("roadmapEyebrow")}</span>
+                <h1 id="roadmap-title" ref={roadmapTitleRef} tabIndex={-1}>
+                  {t("roadmapTitle")}
+                </h1>
+                <p>{t("roadmapIntro")}</p>
+              </div>
+
+              <div className="roadmap-workbench">
+                <section
+                  aria-label={t("roadmapEyebrow")}
+                  className="console-panel roadmap-phase-panel"
+                >
+                  <div className="roadmap-phase-list">
+                    {roadmapPhases.map((phase) => {
+                      const isSelected = phase.id === selectedRoadmapPhase.id;
+                      return (
+                        <button
+                          aria-controls="roadmap-phase-detail"
+                          aria-pressed={isSelected}
+                          className={`roadmap-phase roadmap-phase--${phase.state} ${isSelected ? "roadmap-phase--selected" : ""}`}
+                          key={phase.id}
+                          onClick={() => {
+                            setRoadmapPhase(phase.id);
+                            setRoadmapModule(null);
+                          }}
+                          type="button"
+                        >
+                          <strong>{phase.id}</strong>
+                          <span>{t(phase.titleKey)}</span>
+                          <small>{t(roadmapPhaseStateKeys[phase.state])}</small>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="roadmap-source">{t("roadmapSource")}</p>
+                </section>
+
+                <section
+                  aria-labelledby={`roadmap-phase-${selectedRoadmapPhase.id}`}
+                  aria-live="polite"
+                  className="console-panel roadmap-detail"
+                  id="roadmap-phase-detail"
+                >
+                  <header className="roadmap-detail__header">
+                    <div className="roadmap-detail__meta">
+                      <span>{selectedRoadmapPhase.id}</span>
+                      <strong className={`roadmap-status roadmap-status--${selectedRoadmapPhase.state}`}>
+                        {t(roadmapPhaseStateKeys[selectedRoadmapPhase.state])}
+                      </strong>
+                    </div>
+                    <h2
+                      id={`roadmap-phase-${selectedRoadmapPhase.id}`}
+                      ref={roadmapPhaseTitleRef}
+                      tabIndex={-1}
+                    >
+                      {t(selectedRoadmapPhase.titleKey)}
+                    </h2>
+                    <p>{t(selectedRoadmapPhase.summaryKey)}</p>
+                  </header>
+
+                  <dl className="roadmap-detail__facts">
+                    <div>
+                      <dt>{t("roadmapDependencies")}</dt>
+                      <dd>{t(selectedRoadmapPhase.dependencyKey)}</dd>
+                    </div>
+                    <div className="roadmap-detail__gate">
+                      <dt>{t("roadmapCompletionGate")}</dt>
+                      <dd>{t(selectedRoadmapPhase.gateKey)}</dd>
+                    </div>
+                  </dl>
+
+                  <div className="roadmap-related">
+                    <h3>{t("roadmapRelatedModules")}</h3>
+                    <div className="roadmap-module-grid">
+                      {selectedRoadmapModules.map((module) => (
+                        <article
+                          className={`roadmap-module roadmap-module--${module.state} ${roadmapModule === module.id ? "roadmap-module--selected" : ""}`}
+                          id={`roadmap-module-${module.id}`}
+                          key={module.id}
+                          tabIndex={roadmapModule === module.id ? -1 : undefined}
+                        >
+                          <div className="roadmap-module__icon">
+                            <Icon name={module.icon} size={18} />
+                          </div>
+                          <div className="roadmap-module__copy">
+                            <div>
+                              <span>{module.phaseId ?? "—"}</span>
+                              <small>{t(roadmapModuleStateKeys[module.state])}</small>
+                            </div>
+                            <h4>{t(module.nameKey)}</h4>
+                            <p>{t(module.descriptionKey)}</p>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="roadmap-truth-note">
+                    <Icon name="shield" size={17} />
+                    <p>{t("roadmapTruthNote")}</p>
                   </div>
                 </section>
               </div>

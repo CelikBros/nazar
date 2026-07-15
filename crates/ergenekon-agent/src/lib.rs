@@ -153,7 +153,15 @@ impl AgentSession {
         };
 
         let scan_id = scan.scan_id.clone();
-        let mut last_progress_event = None;
+        progress(ScanProgressResponse {
+            scan_id: scan_id.clone(),
+            target: display_path(Path::new(&scan.path)),
+            current_path: None,
+            files_seen: 0,
+            files_scanned: 0,
+            bytes_scanned: 0,
+        });
+        let mut last_progress_event = Some(Instant::now());
         let mut final_progress = None;
         let result =
             self.scanner
@@ -781,6 +789,14 @@ mod tests {
             AgentResponse::ScanCompleted(_)
         ));
         let last = progress.last().expect("Agent should stream progress");
+        let registration = progress
+            .first()
+            .expect("Agent should acknowledge scan registration");
+        assert!(progress.len() >= 2);
+        assert!(registration.current_path.is_none());
+        assert_eq!(registration.files_seen, 0);
+        assert_eq!(registration.files_scanned, 0);
+        assert_eq!(registration.bytes_scanned, 0);
         assert_eq!(last.scan_id, "progress-scan");
         assert_eq!(last.files_scanned, 1);
         assert_eq!(last.bytes_scanned, 256 * 1024);

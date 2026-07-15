@@ -19,12 +19,13 @@ Last updated: July 15, 2026
 - A separate `ergenekon-ipc-client` crate and expected Agent PID validation from the Tauri side.
 - Tauri sidecar preparation; before development and packaging, the Agent binary is copied under the target-triple sidecar name.
 - Desktop Agent status plus native file and folder selection.
-- Desktop-managed background scan lifecycle with polling and a user-requested Agent cancellation flow.
+- Desktop-managed queued, running, completed, cancelled, and failed scan states, with polling and a user-requested Agent cancellation flow.
 - Rate-limited live scan counters for files seen, files scanned, and scanned bytes; no misleading percentage is shown for unknown directory totals.
 - Desktop selection, verification, local-store activation of a signed `.etdb` package, followed by Agent restart with the active database.
 - A harmless, signed development fixture that proves package activation and an exact-hash detection end to end.
-- A v3 desktop command center with fixed Home and Scan workspaces, only functional navigation targets exposed, and one primary action contextual to the current state.
-- No page-level scrolling on Home or Scan at the supported minimum `980x680` viewport; long scan results scroll within their own panel.
+- A v3 desktop command center with fixed Home and Scan workspaces, one primary action contextual to the current state, and a functional Roadmap workspace that separates working operations from planned product modules.
+- A versioned product catalog that keeps the M0–M7 security gates, threat database, detection depth, real-time protection, quarantine, firewall, VPN, activity scope, and Ergenekon intelligence visible without presenting any planned module as active protection.
+- No page-level scrolling on Home, Scan, or Roadmap at the supported minimum `980x680` viewport; long scan results scroll within their own panel.
 - The user interface describes the current method explicitly as exact SHA-256 known-hash matching; a no-match result is not converted into a claim that a file is safe.
 - Stable, localized summary labels for scan issues and errors; affected paths remain in the results, while raw error codes and lower-layer messages appear only under Technical details. Incomplete, cancelled, or limit-truncated scans are not presented as green success states.
 - An honest user-facing readiness model that distinguishes status checks, missing database setup, on-demand scan readiness, degraded state, and an unavailable Agent; scan actions stay disabled until the running Agent reports the same nonzero database version and signature count as the activated local package.
