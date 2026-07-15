@@ -7,8 +7,28 @@ type ModuleId = "scanner" | "realtime" | "firewall" | "vpn";
 type ModuleState = "in_development" | "planned";
 type PageId = "home" | "scan";
 type HomeStatus = "checking" | "database_required" | "ready" | "offline" | "degraded";
+type ReadinessState = "checking" | "ready" | "warning" | "error";
 type ScanUiState = "idle" | "selecting" | "running" | "cancellation_requested";
 type DatabaseUiState = "idle" | "running";
+type ScanIssueCode =
+  | "depth_limit_reached"
+  | "entry_unavailable"
+  | "file_changed"
+  | "file_too_large"
+  | "file_unavailable"
+  | "link_or_reparse_point_skipped"
+  | "metadata_unavailable"
+  | "unsupported_file_type";
+type AgentErrorCode =
+  | "agent_busy"
+  | "unauthorized"
+  | "unsupported_protocol"
+  | "invalid_request"
+  | "invalid_path"
+  | "frame_too_large"
+  | "scan_cancelled"
+  | "scan_failed"
+  | "scan_limit_exceeded";
 const RESULT_PREVIEW_LIMIT = 8;
 
 type DashboardSnapshot = {
@@ -49,7 +69,7 @@ type ScanReport = {
   }>;
   issues: Array<{
     path: string;
-    code: string;
+    code: ScanIssueCode;
   }>;
   reportTruncated: boolean;
 };
@@ -58,7 +78,7 @@ type ScanCommandResult = {
   state: "completed" | "agent_rejected" | "cancelled_by_user";
   selectedPath: string | null;
   report: ScanReport | null;
-  errorCode: string | null;
+  errorCode: AgentErrorCode | null;
 };
 
 type ScanStartResult = {
@@ -122,18 +142,12 @@ type IconName =
   | "vpn";
 
 const navigation: Array<{
-  id: PageId | "planned";
+  id: PageId;
   labelKey: TranslationKey;
   icon: IconName;
-  available: boolean;
 }> = [
-  { id: "home", labelKey: "navHome", icon: "home", available: true },
-  { id: "scan", labelKey: "navScan", icon: "scan", available: true },
-  { id: "planned", labelKey: "navProtection", icon: "shield", available: false },
-  { id: "planned", labelKey: "navFirewall", icon: "firewall", available: false },
-  { id: "planned", labelKey: "navVpn", icon: "vpn", available: false },
-  { id: "planned", labelKey: "navQuarantine", icon: "quarantine", available: false },
-  { id: "planned", labelKey: "navActivity", icon: "activity", available: false },
+  { id: "home", labelKey: "navHome", icon: "home" },
+  { id: "scan", labelKey: "navScan", icon: "scan" },
 ];
 
 const moduleContent: Record<
@@ -168,7 +182,6 @@ const homeStatusContent: Record<
     eyebrowKey: TranslationKey;
     titleKey: TranslationKey;
     descriptionKey: TranslationKey;
-    actionHintKey: TranslationKey;
     actionLabelKey: TranslationKey;
     icon: IconName;
   }
@@ -177,31 +190,27 @@ const homeStatusContent: Record<
     eyebrowKey: "statusChecking",
     titleKey: "statusCheckingTitle",
     descriptionKey: "statusCheckingDescription",
-    actionHintKey: "statusCheckingHint",
-    actionLabelKey: "refreshStatus",
+    actionLabelKey: "statusChecking",
     icon: "shield",
   },
   database_required: {
     eyebrowKey: "statusSetupRequired",
     titleKey: "statusDatabaseRequiredTitle",
     descriptionKey: "statusDatabaseRequiredDescription",
-    actionHintKey: "statusDatabaseRequiredHint",
-    actionLabelKey: "activateDatabase",
+    actionLabelKey: "selectDatabasePackage",
     icon: "database",
   },
   ready: {
     eyebrowKey: "statusScanReady",
     titleKey: "statusScanReadyTitle",
     descriptionKey: "statusScanReadyDescription",
-    actionHintKey: "statusScanReadyHint",
-    actionLabelKey: "selectFileAndScan",
+    actionLabelKey: "openScan",
     icon: "scan",
   },
   offline: {
     eyebrowKey: "statusAttention",
     titleKey: "statusOfflineTitle",
     descriptionKey: "statusOfflineDescription",
-    actionHintKey: "statusOfflineHint",
     actionLabelKey: "refreshStatus",
     icon: "shield",
   },
@@ -209,7 +218,6 @@ const homeStatusContent: Record<
     eyebrowKey: "statusAttention",
     titleKey: "statusDatabaseErrorTitle",
     descriptionKey: "statusDatabaseErrorDescription",
-    actionHintKey: "statusDatabaseErrorHint",
     actionLabelKey: "refreshStatus",
     icon: "database",
   },
@@ -295,7 +303,10 @@ function App() {
   const [databaseError, setDatabaseError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const dashboardRef = useRef<HTMLDivElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   const homeTitleRef = useRef<HTMLHeadingElement>(null);
   const scanTitleRef = useRef<HTMLHeadingElement>(null);
   const previousPageRef = useRef<PageId>(activePage);
@@ -332,6 +343,16 @@ function App() {
           lastError: formatInvokeError(error, t("unknownApplicationError")),
         }),
       );
+
+  const refreshAllStatuses = async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      await Promise.all([refreshAgentStatus(), refreshDatabaseStatus()]);
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
 
   const startScan = async (target: "file" | "folder") => {
     setScanState("selecting");
@@ -411,11 +432,34 @@ function App() {
   useEffect(() => {
     if (!sidebarOpen) return;
 
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSidebarOpen(false);
+    const sidebar = sidebarRef.current;
+    const focusable = sidebar
+      ? Array.from(sidebar.querySelectorAll<HTMLButtonElement>('button:not([disabled])'))
+      : [];
+    (focusable.find((element) => element.getAttribute("aria-current") === "page") ?? focusable[0])?.focus();
+
+    const handleSidebarKeyboard = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSidebarOpen(false);
+        return;
+      }
+      if (event.key !== "Tab" || focusable.length === 0) return;
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
+    window.addEventListener("keydown", handleSidebarKeyboard);
+    return () => {
+      window.removeEventListener("keydown", handleSidebarKeyboard);
+      menuButtonRef.current?.focus();
+    };
   }, [sidebarOpen]);
 
   useEffect(() => {
@@ -524,12 +568,85 @@ function App() {
               : "degraded";
   const homeContent = homeStatusContent[homeStatus];
   const scanAvailable = homeStatus === "ready";
+  const scanIsActive = scanState === "running" || scanState === "cancellation_requested";
+  const databaseNeedsSync =
+    databaseReady && agentStatus?.state === "running" && !agentDatabaseReady;
+  const agentReadiness: ReadinessState = !agentStatus
+    ? "checking"
+    : agentStatus.state === "running"
+      ? "ready"
+      : "error";
+  const databaseReadiness: ReadinessState = !databaseStatus
+    ? "checking"
+    : databaseStatus.state === "error"
+      ? "error"
+      : databaseReady
+        ? databaseNeedsSync
+          ? "warning"
+          : "ready"
+        : "warning";
+  const scanReadiness: ReadinessState = scanAvailable
+    ? "ready"
+    : homeStatus === "checking"
+      ? "checking"
+      : homeStatus === "offline" || homeStatus === "degraded"
+        ? "error"
+        : "warning";
+  const readinessItems: Array<{
+    icon: IconName;
+    labelKey: TranslationKey;
+    state: ReadinessState;
+    valueKey: TranslationKey;
+  }> = [
+    {
+      icon: "activity",
+      labelKey: "localScanService",
+      state: agentReadiness,
+      valueKey:
+        agentReadiness === "checking"
+          ? "componentChecking"
+          : agentReadiness === "ready"
+            ? "componentReady"
+            : "componentUnavailable",
+    },
+    {
+      icon: "database",
+      labelKey: "knownHashDatabase",
+      state: databaseReadiness,
+      valueKey:
+        databaseReadiness === "checking"
+          ? "componentChecking"
+          : databaseReadiness === "error"
+            ? "componentNeedsAttention"
+            : !databaseReady
+              ? "componentSetupRequired"
+              : databaseNeedsSync
+                ? "componentOutOfSync"
+                : "componentActive",
+    },
+    {
+      icon: "scan",
+      labelKey: "onDemandScan",
+      state: scanReadiness,
+      valueKey:
+        scanReadiness === "checking"
+          ? "componentChecking"
+          : scanReadiness === "ready"
+            ? "componentAvailable"
+            : scanReadiness === "error"
+              ? "componentUnavailable"
+              : "componentLocked",
+    },
+  ];
+  const canManageDatabase = databaseStatus !== null;
 
   const runHomeAction = () => {
-    if (homeStatus === "ready") {
-      void startScan("file");
+    if (scanIsActive) {
+      setActivePage("scan");
+    } else if (homeStatus === "ready") {
+      setActivePage("scan");
     } else if (homeStatus === "offline" || homeStatus === "degraded") {
-      void Promise.all([refreshAgentStatus(), refreshDatabaseStatus()]);
+      void refreshAllStatuses();
     } else if (homeStatus === "database_required") {
       void activateDatabasePackage();
     }
@@ -537,7 +654,11 @@ function App() {
 
   return (
     <div className="app-shell">
-      <aside className={`sidebar ${sidebarOpen ? "sidebar--open" : ""}`} id="primary-navigation">
+      <aside
+        className={`sidebar ${sidebarOpen ? "sidebar--open" : ""}`}
+        id="primary-navigation"
+        ref={sidebarRef}
+      >
         <div className="brand">
           <BrandMark />
           <div>
@@ -548,24 +669,20 @@ function App() {
 
         <nav aria-label={t("securityCenter")} className="navigation">
           {navigation.map((item) => {
-            const isActive = item.available && item.id === activePage;
+            const isActive = item.id === activePage;
             return (
               <button
                 aria-current={isActive ? "page" : undefined}
                 className={`navigation__item ${isActive ? "navigation__item--active" : ""}`}
-                disabled={!item.available}
                 key={item.labelKey}
                 onClick={() => {
-                  if (item.id === "home" || item.id === "scan") {
-                    setActivePage(item.id);
-                    setSidebarOpen(false);
-                  }
+                  setActivePage(item.id);
+                  setSidebarOpen(false);
                 }}
                 type="button"
               >
                 <Icon name={item.icon} />
                 <span>{t(item.labelKey)}</span>
-                {!item.available && <small>{t("comingSoon")}</small>}
               </button>
             );
           })}
@@ -576,7 +693,7 @@ function App() {
             <Icon name="lock" size={16} />
             <span>{t("unprivilegedInterface")}</span>
           </div>
-          <span>v{snapshot.appVersion} · {snapshot.platform}</span>
+          <span>v{snapshot.appVersion} · {formatPlatform(snapshot.platform)}</span>
         </div>
       </aside>
 
@@ -597,37 +714,39 @@ function App() {
             aria-label={t(sidebarOpen ? "closeMenu" : "openMenu")}
             className="icon-button menu-button"
             onClick={() => setSidebarOpen((open) => !open)}
+            ref={menuButtonRef}
             type="button"
           >
             <Icon name="menu" />
           </button>
           <div className="topbar__copy">
-            <span>{t("securityCenter")}</span>
             <strong>{t(activePage === "scan" ? "scanWorkspace" : "overview")}</strong>
           </div>
           <div
             aria-live="polite"
-            className={`runtime-status runtime-status--${agentStatus?.state ?? "checking"}`}
+            className={`runtime-status runtime-status--${scanIsActive ? "scanning" : homeStatus}`}
             role="status"
           >
             <span className="runtime-status__dot" />
-            <div>
-              <span>{t("agentStatus")}</span>
-              <strong>
-                {!agentStatus
-                  ? t("agentChecking")
-                  : agentStatus.state === "running"
-                    ? t("agentOnline")
-                    : t("agentOffline")}
-              </strong>
-            </div>
+            <span>{t("scanStatus")}</span>
+            <strong>
+              {t(
+                scanState === "cancellation_requested"
+                  ? "scanCancellationRequested"
+                  : scanState === "running"
+                    ? "scanInProgress"
+                    : homeContent.eyebrowKey,
+              )}
+            </strong>
           </div>
           <div className="language-switch" aria-label="Language / Dil" role="group">
             {(["tr", "en"] as const).map((option) => (
               <button
+                aria-label={option === "tr" ? "Türkçe" : "English"}
                 aria-pressed={language === option}
                 className={language === option ? "language-switch__active" : ""}
                 key={option}
+                lang={option}
                 onClick={() => setLanguage(option)}
                 type="button"
               >
@@ -638,149 +757,299 @@ function App() {
         </header>
 
         <div className={`dashboard dashboard--${activePage}`} ref={dashboardRef}>
-          <section
-            aria-labelledby="protection-title"
-            className={`hero hero--${homeStatus} home-only`}
-          >
-            <div className="hero__content">
-              <div className="hero__eyebrow">
-                <span className="status-dot" />
-                {t(homeContent.eyebrowKey)}
-              </div>
-              <h1 id="protection-title" ref={homeTitleRef} tabIndex={-1}>
-                {t(homeContent.titleKey)}
-              </h1>
-              <p>{t(homeContent.descriptionKey)}</p>
-              <div className="milestone-note">
-                <div className="milestone-note__icon">
-                  <Icon name={homeContent.icon} size={18} />
-                </div>
-                <div>
-                  <span>{t("recommendedAction")}</span>
-                  <strong>{t(homeContent.actionHintKey)}</strong>
-                </div>
-                <button
-                  className="primary-action"
-                  disabled={
-                    homeStatus === "checking" ||
-                    scanState !== "idle" ||
-                    databaseState === "running"
-                  }
-                  onClick={runHomeAction}
-                  type="button"
-                >
-                  {databaseState === "running"
-                    ? t("databaseActivating")
-                    : scanState === "selecting"
-                      ? t("scanStarting")
-                      : scanState === "running"
-                        ? t("scanning")
-                        : scanState === "cancellation_requested"
-                          ? t("scanCancellationRequested")
-                          : t(homeContent.actionLabelKey)}
-                </button>
-              </div>
-            </div>
-            <div className="hero-shield" aria-hidden="true">
-              <div className="hero-shield__ring hero-shield__ring--outer" />
-              <div className="hero-shield__ring hero-shield__ring--inner" />
-              <div className="hero-shield__core"><Icon name="shield" size={48} /></div>
-            </div>
-          </section>
-
-          {activePage === "scan" && (
-            <section className="section scan-workspace" aria-labelledby="scan-title">
-              <div className="section-heading">
-                <div>
-                  <span>{t("firstCapability")}</span>
-                  <h1 id="scan-title" ref={scanTitleRef} tabIndex={-1}>
-                    {t("scanWorkspaceTitle")}
-                  </h1>
-                </div>
-                <button
-                  className="secondary-action"
-                  disabled={scanState !== "idle"}
-                  onClick={() => void refreshAgentStatus()}
-                  type="button"
-                >
-                  {t("refreshAgent")}
-                </button>
-              </div>
-
-              <div className="scan-grid">
-                <section aria-labelledby="agent-status-title" className="panel scan-panel">
-                  <div className="panel__header">
-                    <div>
-                      <span>{t("agentStatus")}</span>
-                      <h2 id="agent-status-title">
-                        {!agentStatus
-                          ? t("agentChecking")
-                          : agentStatus.state === "running"
-                            ? t("agentOnline")
-                            : t("agentOffline")}
-                      </h2>
-                    </div>
-                    <span
-                      className={`agent-indicator agent-indicator--${agentStatus?.state ?? "unavailable"}`}
-                    />
+          {activePage === "home" ? (
+            <div className="page page--home">
+              <section
+                aria-labelledby="protection-title"
+                className={`command-card command-card--${homeStatus}`}
+              >
+                <div className="command-card__main">
+                  <div className="command-emblem" aria-hidden="true">
+                    <span className="command-emblem__frame" />
+                    <Icon name={homeContent.icon} size={34} />
                   </div>
-                  <p>{t("scanWorkspaceIntro")}</p>
-                  <div className="scan-stats">
-                    <div>
-                      <strong>{agentStatus?.agentVersion ?? "—"}</strong>
-                      <span>{t("agentVersion")}</span>
+                  <div className="command-copy">
+                    <div className="status-label">
+                      <span className="status-dot" />
+                      {t(homeContent.eyebrowKey)}
                     </div>
-                    <div>
-                      <strong>{agentStatus?.signatureCount.toLocaleString(language) ?? "0"}</strong>
-                      <span>{t("knownSignatures")}</span>
-                    </div>
-                    <div>
-                      <strong>{agentStatus?.databaseVersion ?? "—"}</strong>
-                      <span>{t("databaseVersion")}</span>
-                    </div>
+                    <h1 id="protection-title" ref={homeTitleRef} tabIndex={-1}>
+                      {t(homeContent.titleKey)}
+                    </h1>
+                    <p>{t(homeContent.descriptionKey)}</p>
                   </div>
-                  {agentStatus?.lastError && (
-                    <p className="inline-error" role="alert">{agentStatus.lastError}</p>
-                  )}
+                </div>
+
+                <div className="command-card__action">
+                  <button
+                    className="primary-action"
+                    disabled={
+                      homeStatus === "checking" ||
+                      scanState === "selecting" ||
+                      isRefreshing ||
+                      databaseState === "running"
+                    }
+                    onClick={runHomeAction}
+                    type="button"
+                  >
+                    {databaseState === "running"
+                      ? t("databaseActivating")
+                      : scanState === "selecting"
+                        ? t("scanStarting")
+                        : scanIsActive
+                          ? t("viewActiveScan")
+                          : isRefreshing
+                            ? t("statusChecking")
+                            : t(homeContent.actionLabelKey)}
+                    <Icon name="chevron" size={16} />
+                  </button>
+                  <span className="local-processing-note">
+                    <Icon name="lock" size={14} />
+                    {t("localProcessingNote")}
+                  </span>
+                </div>
+
+                <div className="readiness-rail" aria-label={t("protectionReadiness")}>
+                  {readinessItems.map((item) => (
+                    <div className={`readiness-item readiness-item--${item.state}`} key={item.labelKey}>
+                      <div className="readiness-item__icon">
+                        <Icon name={item.icon} size={18} />
+                      </div>
+                      <div>
+                        <span>{t(item.labelKey)}</span>
+                        <strong>{t(item.valueKey)}</strong>
+                      </div>
+                      <span className="readiness-item__marker" />
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <div className="home-grid">
+                <section className="console-panel module-panel" aria-labelledby="modules-title">
+                  <div className="panel-title">
+                    <div>
+                      <span>{t("scopeOfVersion")}</span>
+                      <h2 id="modules-title">{t("protectionModules")}</h2>
+                    </div>
+                    <span className="panel-title__meta">
+                      {t("moduleCount", { count: snapshot.modules.length })}
+                    </span>
+                  </div>
+
+                  <div className="module-grid">
+                    {snapshot.modules.map((module) => {
+                      const content = moduleContent[module.id];
+                      return (
+                        <article className="module-card" key={module.id}>
+                          <div className={`module-card__icon module-card__icon--${module.state}`}>
+                            <Icon name={content.icon} size={20} />
+                          </div>
+                          <div className="module-card__body">
+                            <h3>{t(content.nameKey)}</h3>
+                            <p>{t(content.descriptionKey)}</p>
+                          </div>
+                          <span className={`state-badge state-badge--${module.state}`}>
+                            {t(module.state === "in_development" ? "stateFoundation" : "statePlanned")}
+                          </span>
+                        </article>
+                      );
+                    })}
+                  </div>
+
+                  <div className="scope-note">
+                    <Icon name="shield" size={17} />
+                    <p>{t("scopeOfVersionDescription")}</p>
+                  </div>
                 </section>
 
-                <section
-                  aria-busy={scanState !== "idle"}
-                  aria-labelledby="scan-result-title"
-                  className="panel scan-panel"
-                >
-                  <div className="panel__header">
+                <section className="console-panel health-panel" aria-labelledby="health-title">
+                  <div className="panel-title">
                     <div>
-                      <span>{t("lastScan")}</span>
-                      <h2 aria-live="polite" id="scan-result-title">
-                        {scanResultTitle(scanResult, t)}
-                      </h2>
+                      <span>{t("liveStatus")}</span>
+                      <h2 id="health-title">{t("systemHealth")}</h2>
                     </div>
-                    <Icon name="scan" size={20} />
+                    <Icon name="activity" size={20} />
+                  </div>
+
+                  <div className="health-panel__body">
+                    <div className="health-list">
+                      <div className={`health-row health-row--${agentReadiness}`}>
+                        <div className="health-row__icon"><Icon name="activity" size={17} /></div>
+                        <div>
+                          <span>{t("localScanService")}</span>
+                          <strong>
+                            {!agentStatus
+                              ? t("componentChecking")
+                              : agentStatus.state === "running"
+                                ? t("componentReady")
+                                : t("componentUnavailable")}
+                          </strong>
+                        </div>
+                      </div>
+                      <div className={`health-row health-row--${databaseReadiness}`}>
+                        <div className="health-row__icon"><Icon name="database" size={17} /></div>
+                        <div>
+                          <span>{t("knownHashDatabase")}</span>
+                          <strong>
+                            {databaseNeedsSync
+                              ? t("componentOutOfSync")
+                              : databaseStatusTitle(databaseStatus, t)}
+                          </strong>
+                        </div>
+                        <small>
+                          {(databaseStatus?.signatureCount ?? 0).toLocaleString(language)} {t("knownHashes")}
+                        </small>
+                      </div>
+                      <div className="health-row health-row--neutral">
+                        <div className="health-row__icon"><Icon name="scan" size={17} /></div>
+                        <div>
+                          <span>{t("lastScan")}</span>
+                          <strong>{scanResultTitle(scanResult, t)}</strong>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="health-method">
+                      <span>{t("scanMethod")}</span>
+                      <strong>{t("exactHashMatching")}</strong>
+                    </div>
+
+                    {canManageDatabase && (
+                      <button
+                        className="text-action"
+                        disabled={databaseState === "running" || scanState !== "idle"}
+                        onClick={activateDatabasePackage}
+                        type="button"
+                      >
+                        <Icon name="database" size={16} />
+                        {databaseState === "running"
+                          ? t("databaseActivating")
+                          : databaseStatus?.state === "active"
+                            ? t("selectNewDatabasePackage")
+                            : t("selectDatabasePackage")}
+                      </button>
+                    )}
+
+                    <details className="diagnostic-details home-diagnostics">
+                      <summary>{t("technicalDetails")}</summary>
+                      <dl className="diagnostic-grid">
+                        <div><dt>{t("agentVersion")}</dt><dd>{agentStatus?.agentVersion ?? "—"}</dd></div>
+                        <div><dt>{t("appVersion")}</dt><dd>{snapshot.appVersion}</dd></div>
+                        <div><dt>{t("databaseVersion")}</dt><dd>{databaseStatus?.version ?? "—"}</dd></div>
+                        {databaseStatus && (
+                          <div className="diagnostic-grid__wide">
+                            <dt>{t("databaseTrust")}</dt>
+                            <dd>{databaseStatus.publicKeyFingerprint}</dd>
+                          </div>
+                        )}
+                        {agentStatus?.lastError && (
+                          <div className="diagnostic-grid__wide">
+                            <dt>{t("technicalError")}</dt>
+                            <dd>{agentStatus.lastError}</dd>
+                          </div>
+                        )}
+                        {databaseStatus?.lastError && (
+                          <div className="diagnostic-grid__wide">
+                            <dt>{t("technicalError")}</dt>
+                            <dd>{databaseStatus.lastError}</dd>
+                          </div>
+                        )}
+                      </dl>
+                    </details>
+
+                    <div className="health-feedback">
+                      {databaseActivation && renderDatabaseActivation(databaseActivation, language, t)}
+                      {databaseError && (
+                        <>
+                          <p className="inline-error" role="alert">{t("databaseOperationFailed")}</p>
+                          {renderTechnicalError(databaseError, t)}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </div>
+          ) : (
+            <div className="page page--scan">
+              <div className="page-heading">
+                <span>{t("onDemandScan")}</span>
+                <h1 id="scan-title" ref={scanTitleRef} tabIndex={-1}>
+                  {t("scanWorkspaceTitle")}
+                </h1>
+                <p>{t("scanWorkspaceIntro")}</p>
+              </div>
+
+              <div className="scan-workbench">
+                <section className="console-panel scan-controls" aria-labelledby="scan-controls-title">
+                  <div className="scan-controls__heading">
+                    <div className="scan-controls__icon"><Icon name="scan" size={22} /></div>
+                    <div>
+                      <span>{t("scanControlEyebrow")}</span>
+                      <h2 id="scan-controls-title">{t("scanControlTitle")}</h2>
+                    </div>
+                  </div>
+
+                  <div className={`scan-readiness scan-readiness--${scanReadiness}`}>
+                    <span className="scan-readiness__dot" />
+                    <div>
+                      <span>{t("scanStatus")}</span>
+                      <strong>
+                        {t(
+                          scanState === "cancellation_requested"
+                            ? "scanCancellationRequested"
+                            : scanState === "running"
+                              ? "scanInProgress"
+                              : homeContent.eyebrowKey,
+                        )}
+                      </strong>
+                    </div>
                   </div>
 
                   <div className="scan-actions">
                     <button
-                      className="wide-action"
-                      disabled={
-                        !scanAvailable || scanState !== "idle" || databaseState === "running"
-                      }
+                      className="primary-action"
+                      disabled={!scanAvailable || scanState !== "idle" || databaseState === "running"}
                       onClick={() => void startScan("file")}
                       type="button"
                     >
+                      <Icon name="scan" size={17} />
                       {t("selectFileAndScan")}
                     </button>
                     <button
                       className="secondary-action"
-                      disabled={
-                        !scanAvailable || scanState !== "idle" || databaseState === "running"
-                      }
+                      disabled={!scanAvailable || scanState !== "idle" || databaseState === "running"}
                       onClick={() => void startScan("folder")}
                       type="button"
                     >
                       {t("selectFolderAndScan")}
                     </button>
                   </div>
+
+                  {databaseStatus && !databaseReady && (
+                    <button
+                      className="prerequisite-action prerequisite-action--database"
+                      disabled={databaseState === "running" || scanState !== "idle"}
+                      onClick={activateDatabasePackage}
+                      type="button"
+                    >
+                      <Icon name="database" size={16} />
+                      {databaseState === "running"
+                        ? t("databaseActivating")
+                        : t("selectDatabasePackage")}
+                    </button>
+                  )}
+                  {(homeStatus === "offline" || homeStatus === "degraded") && (
+                    <button
+                      className="prerequisite-action"
+                      disabled={scanState !== "idle" || isRefreshing}
+                      onClick={() => void refreshAllStatuses()}
+                      type="button"
+                    >
+                      {t(isRefreshing ? "statusChecking" : "refreshStatus")}
+                    </button>
+                  )}
 
                   {!scanAvailable && (
                     <p className="inline-warning">
@@ -793,15 +1062,42 @@ function App() {
                             : t("databaseRequiredForScan")}
                     </p>
                   )}
+                  <details className="diagnostic-details scan-diagnostics">
+                    <summary>{t("technicalDetails")}</summary>
+                    <dl className="diagnostic-grid">
+                      <div><dt>{t("agentVersion")}</dt><dd>{agentStatus?.agentVersion ?? "—"}</dd></div>
+                      <div><dt>{t("knownHashes")}</dt><dd>{agentStatus?.signatureCount.toLocaleString(language) ?? "0"}</dd></div>
+                      <div><dt>{t("databaseVersion")}</dt><dd>{agentStatus?.databaseVersion ?? "—"}</dd></div>
+                      {agentStatus?.lastError && (
+                        <div className="diagnostic-grid__wide">
+                          <dt>{t("technicalError")}</dt>
+                          <dd>{agentStatus.lastError}</dd>
+                        </div>
+                      )}
+                    </dl>
+                  </details>
+                </section>
+
+                <section className="console-panel scan-results" aria-labelledby="scan-result-title">
+                  <div className="panel-title scan-results__header">
+                    <div>
+                      <span>{t("lastScan")}</span>
+                      <h2 aria-live="polite" id="scan-result-title">
+                        {scanResultTitle(scanResult, t)}
+                      </h2>
+                    </div>
+                    <Icon name="shield" size={21} />
+                  </div>
 
                   {activeScanPath && scanState !== "idle" && (
                     <div className="scan-live-status">
                       <div>
-                        <strong aria-live="polite" role="status">
+                        <strong aria-atomic="true" aria-live="polite" role="status">
                           {scanState === "cancellation_requested"
                             ? t("scanCancellationRequested")
                             : t("scanInProgress")}
                         </strong>
+                        <div className="progress-line" aria-hidden="true"><span /></div>
                         <code>{activeScanProgress?.currentPath ?? activeScanPath}</code>
                         {activeScanProgress && (
                           <span className="scan-live-metrics">
@@ -820,115 +1116,26 @@ function App() {
                     </div>
                   )}
 
-                  <div>
-                    {scanError && <p className="inline-error" role="alert">{scanError}</p>}
-                    {!scanError && !scanResult && <p>{t("noScanYet")}</p>}
+                  <div className="scan-results__body" aria-busy={scanState !== "idle"}>
+                    {scanError && (
+                      <>
+                        <p className="inline-error" role="alert">{t("scanOperationFailed")}</p>
+                        {renderTechnicalError(scanError, t)}
+                      </>
+                    )}
+                    {scanState === "idle" && !scanError && !scanResult && (
+                      <div className="empty-result">
+                        <div className="empty-result__icon"><Icon name="scan" size={27} /></div>
+                        <strong>{t("noScanYet")}</strong>
+                        <p>{t("noScanDescription")}</p>
+                      </div>
+                    )}
                     {!scanError && scanResult && renderScanResult(scanResult, language, t)}
                   </div>
                 </section>
               </div>
-            </section>
+            </div>
           )}
-
-          <section className="section home-only" aria-labelledby="modules-title">
-            <div className="section-heading">
-              <div>
-                <span>{t("productLayers")}</span>
-                <h2 id="modules-title">{t("protectionModules")}</h2>
-              </div>
-              <span className="section-heading__meta">{t("moduleCount", { count: snapshot.modules.length })}</span>
-            </div>
-
-            <div className="module-grid">
-              {snapshot.modules.map((module) => {
-                const content = moduleContent[module.id];
-                return (
-                  <article className="module-card" key={module.id}>
-                    <div className={`module-card__icon module-card__icon--${module.state}`}>
-                      <Icon name={content.icon} size={22} />
-                    </div>
-                    <div className="module-card__body">
-                      <h3>{t(content.nameKey)}</h3>
-                      <p>{t(content.descriptionKey)}</p>
-                    </div>
-                    <span className={`state-badge state-badge--${module.state}`}>
-                      {t(module.state === "in_development" ? "stateFoundation" : "statePlanned")}
-                    </span>
-                  </article>
-                );
-              })}
-            </div>
-          </section>
-
-          <div className="lower-grid home-only">
-            <section
-              aria-busy={databaseState === "running"}
-              aria-labelledby="database-title"
-              className="panel database-panel"
-            >
-              <div className="panel__icon"><Icon name="database" size={22} /></div>
-              <div className="panel__content">
-                <span>{t("threatDatabase")}</span>
-                <h2 id="database-title">{databaseStatusTitle(databaseStatus, t)}</h2>
-                <p className="database-description">{t("databaseDescription")}</p>
-                {databaseStatus && (
-                  <details className="diagnostic-details">
-                    <summary>{t("technicalDetails")}</summary>
-                    <small className="trust-note">
-                      {t("databaseTrustNote", {
-                        fingerprint: databaseStatus.publicKeyFingerprint,
-                      })}
-                    </small>
-                  </details>
-                )}
-                <div className="database-stats">
-                  <div>
-                    <strong>
-                      {(databaseStatus?.signatureCount ?? snapshot.threatDatabase.signatureCount).toLocaleString(language)}
-                    </strong>
-                    <span>{t("activeSignatures")}</span>
-                  </div>
-                  <div>
-                    <strong>{databaseStatus?.version ?? snapshot.threatDatabase.version ?? "—"}</strong>
-                    <span>{t("databaseVersion")}</span>
-                  </div>
-                </div>
-                <button
-                  className="wide-action wide-action--compact"
-                  disabled={databaseState === "running" || scanState !== "idle"}
-                  onClick={activateDatabasePackage}
-                  type="button"
-                >
-                  {databaseState === "running" ? t("databaseActivating") : t("activateDatabase")}
-                </button>
-                {databaseActivation && renderDatabaseActivation(databaseActivation, language, t)}
-                {databaseError && <p className="inline-error" role="alert">{databaseError}</p>}
-                {databaseStatus?.lastError && <p className="inline-error" role="alert">{databaseStatus.lastError}</p>}
-              </div>
-            </section>
-
-            <section className="panel activity-panel" aria-labelledby="activity-title">
-              <div className="panel__header">
-                <div>
-                  <span>{t("localLog")}</span>
-                  <h2 id="activity-title">{t("recentActivity")}</h2>
-                </div>
-                <Icon name="activity" size={20} />
-              </div>
-              <div className="activity-list">
-                {snapshot.activities.map((activity) => (
-                  <article className="activity-item" key={activity.id}>
-                    <span className="activity-item__marker" />
-                    <div>
-                      <strong>{t("activityFoundationTitle")}</strong>
-                      <p>{t("activityFoundationDescription")}</p>
-                    </div>
-                    <Icon name="chevron" size={16} />
-                  </article>
-                ))}
-              </div>
-            </section>
-          </div>
         </div>
       </main>
     </div>
@@ -950,11 +1157,16 @@ function renderDatabaseActivation(
   t: TranslateFn,
 ): ReactNode {
   if (result.state === "cancelled_by_user") {
-    return <p>{t("databaseActivationCancelled")}</p>;
+    return <p className="inline-note" role="status">{t("databaseActivationCancelled")}</p>;
   }
 
   if (result.state === "rejected") {
-    return <p className="inline-error" role="alert">{result.error ?? t("databaseActivationRejected")}</p>;
+    return (
+      <div className="activation-summary">
+        <p className="inline-error" role="alert">{t("databaseActivationRejected")}</p>
+        {result.error && renderTechnicalError(result.error, t)}
+      </div>
+    );
   }
 
   if (!result.summary) return null;
@@ -963,9 +1175,10 @@ function renderDatabaseActivation(
     <div className="activation-summary">
       <p className="inline-success" role="status">{t("databaseActivationSucceeded")}</p>
       {result.agentRestartError && (
-        <p className="inline-warning" role="alert">
-          {t("databaseAgentRestartFailed", { error: result.agentRestartError })}
-        </p>
+        <>
+          <p className="inline-warning" role="alert">{t("databaseAgentRestartFailed")}</p>
+          {renderTechnicalError(result.agentRestartError, t)}
+        </>
       )}
       <div className="scan-stats">
         <div>
@@ -990,12 +1203,14 @@ function scanResultTitle(result: ScanCommandResult | null, t: TranslateFn): stri
   if (result.state === "cancelled_by_user") return t("scanCancelled");
   if (result.state === "agent_rejected") return t("scanRejected");
   const detectionCount = result.report?.detections.length ?? 0;
+  const incomplete =
+    (result.report?.issues.length ?? 0) > 0 || result.report?.reportTruncated === true;
   return detectionCount > 0
     ? t(
         detectionCount === 1 ? "scanCompletedDetectionOne" : "scanCompletedDetectionMany",
         { count: detectionCount },
       )
-    : t("scanCompletedNoKnownMatch");
+    : t(incomplete ? "scanCompletedIncomplete" : "scanCompletedNoKnownMatch");
 }
 
 function renderScanResult(
@@ -1004,14 +1219,22 @@ function renderScanResult(
   t: TranslateFn,
 ): ReactNode {
   if (result.state === "cancelled_by_user") {
-    return <p>{result.selectedPath ? t("scanCancelledDescription") : t("scanPickerCancelledDescription")}</p>;
+    return (
+      <p className="inline-note" role="status">
+        {result.selectedPath ? t("scanCancelledDescription") : t("scanPickerCancelledDescription")}
+      </p>
+    );
   }
 
   if (result.state === "agent_rejected") {
     return (
-      <p className="inline-error">
-        {t("scanRejectedDescription")} {result.errorCode && `${t("errorCode")}: ${result.errorCode}`}
-      </p>
+      <div>
+        <p className="inline-error">
+          {t("scanRejectedDescription")}
+          {result.errorCode && ` ${agentErrorLabel(result.errorCode, t)}.`}
+        </p>
+        {result.errorCode && renderTechnicalError(result.errorCode, t)}
+      </div>
     );
   }
 
@@ -1057,6 +1280,8 @@ function renderScanResult(
             </p>
           )}
         </div>
+      ) : report.issues.length > 0 || report.reportTruncated ? (
+        <p className="inline-warning" role="status">{t("noKnownMatchIncompleteDescription")}</p>
       ) : (
         <p className="inline-success" role="status">{t("noKnownMatchDescription")}</p>
       )}
@@ -1065,7 +1290,7 @@ function renderScanResult(
           <strong>{t("issues")}</strong>
           {report.issues.slice(0, RESULT_PREVIEW_LIMIT).map((issue) => (
             <article key={`${issue.path}-${issue.code}`}>
-              <span>{issue.code}</span>
+              <span>{scanIssueLabel(issue.code, t)}</span>
               <code>{issue.path}</code>
             </article>
           ))}
@@ -1082,13 +1307,66 @@ function renderScanResult(
   );
 }
 
+const scanIssueTranslationKeys: Record<ScanIssueCode, TranslationKey> = {
+  depth_limit_reached: "issueDepthLimitReached",
+  entry_unavailable: "issueEntryUnavailable",
+  file_changed: "issueFileChanged",
+  file_too_large: "issueFileTooLarge",
+  file_unavailable: "issueFileUnavailable",
+  link_or_reparse_point_skipped: "issueLinkOrReparsePointSkipped",
+  metadata_unavailable: "issueMetadataUnavailable",
+  unsupported_file_type: "issueUnsupportedFileType",
+};
+
+const agentErrorTranslationKeys: Record<AgentErrorCode, TranslationKey> = {
+  agent_busy: "errorAgentBusy",
+  unauthorized: "errorUnauthorized",
+  unsupported_protocol: "errorUnsupportedProtocol",
+  invalid_request: "errorInvalidRequest",
+  invalid_path: "errorInvalidPath",
+  frame_too_large: "errorFrameTooLarge",
+  scan_cancelled: "errorScanCancelled",
+  scan_failed: "errorScanFailed",
+  scan_limit_exceeded: "errorScanLimitExceeded",
+};
+
+function scanIssueLabel(code: ScanIssueCode, t: TranslateFn): string {
+  return t(scanIssueTranslationKeys[code] ?? "issueUnknown");
+}
+
+function agentErrorLabel(code: AgentErrorCode, t: TranslateFn): string {
+  return t(agentErrorTranslationKeys[code] ?? "errorUnknown");
+}
+
+function renderTechnicalError(message: string, t: TranslateFn): ReactNode {
+  return (
+    <details className="technical-error">
+      <summary>{t("technicalDetails")}</summary>
+      <code>{message}</code>
+    </details>
+  );
+}
+
+function formatPlatform(platform: string): string {
+  const normalized = platform.toLowerCase();
+  if (normalized === "windows") return "Windows";
+  if (normalized === "linux") return "Linux";
+  if (normalized === "macos" || normalized === "darwin") return "macOS";
+  return platform;
+}
+
 function formatBytes(bytes: number, language: Language): string {
-  return new Intl.NumberFormat(language, {
-    maximumFractionDigits: 1,
-    style: "unit",
-    unit: "byte",
-    unitDisplay: "short",
-  }).format(bytes);
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  const safeBytes = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+  const unitIndex = Math.min(
+    safeBytes === 0 ? 0 : Math.floor(Math.log(safeBytes) / Math.log(1024)),
+    units.length - 1,
+  );
+  const value = safeBytes / 1024 ** unitIndex;
+  const formatted = new Intl.NumberFormat(language, {
+    maximumFractionDigits: unitIndex === 0 ? 0 : 1,
+  }).format(value);
+  return `${formatted} ${units[unitIndex]}`;
 }
 
 function scanProgressEquals(left: ScanProgress | null, right: ScanProgress | null): boolean {

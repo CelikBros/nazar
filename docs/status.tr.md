@@ -23,7 +23,10 @@ Son güncelleme: 15 Temmuz 2026
 - Görülen dosya, taranan dosya ve taranan bayt için hız sınırlandırılmış canlı sayaçlar; bilinmeyen dizin toplamı için yanıltıcı yüzde gösterilmez.
 - Masaüstü arayüzünden imzalı `.etdb` paketi seçme, doğrulama, yerel store'a aktive etme ve Agent'ı aktif veritabanıyla yeniden başlatma akışı.
 - Paket etkinleştirmeyi ve kesin hash tespitini uçtan uca doğrulayan zararsız, imzalı geliştirme örneği.
-- Sabit yükseklikte masaüstü çalışma alanı, ayrılmış Ana Sayfa ve Tarama görünümleri, sürekli Agent durumu ve yalnız gerektiğinde içerik paneliyle sınırlı kaydırma.
+- V3 masaüstü komuta merkezi: sabit Ana Sayfa ve Tarama çalışma alanları, yalnızca işlevsel gezinme hedefleri ve mevcut duruma göre tek bir birincil eylem.
+- Desteklenen en küçük `980x680` görünümde Ana Sayfa ve Tarama için sayfa düzeyinde kaydırma yoktur; uzun tarama sonuçları kendi panelinde kaydırılır.
+- Kullanıcı arayüzü mevcut yöntemi açıkça kesin SHA-256 bilinen-hash eşleştirmesi olarak tanımlar; eşleşme bulunmaması dosyanın güvenli olduğu iddiasına dönüştürülmez.
+- Tarama sorunları ve hataları için kararlı, yerelleştirilmiş özet etiketleri; etkilenen yollar sonuçlarda kalırken ham hata kodları ve alt katman mesajları yalnızca Teknik ayrıntılar altında gösterilir. Eksik, iptal edilmiş veya sınır nedeniyle kesilmiş taramalar yeşil başarı durumu olarak gösterilmez.
 - Durum denetimi, eksik veritabanı kurulumu, isteğe bağlı tarama hazırlığı, bozulmuş durum ve kullanılamayan Agent'ı ayıran dürüst kullanıcı hazırlık modeli; çalışan Agent etkin yerel paketle aynı sıfırdan büyük veritabanı sürümünü ve imza sayısını bildirmeden tarama eylemleri açılmaz.
 - Satır içi stil izni kaldırılmış; nesne, çerçeve, form ve base URI kısıtları eklenmiş sıkılaştırılmış masaüstü içerik güvenlik politikası.
 - Tauri uygulaması kapanırken açık ve idempotent Agent yan süreç sonlandırması.

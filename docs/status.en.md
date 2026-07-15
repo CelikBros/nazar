@@ -23,7 +23,10 @@ Last updated: July 15, 2026
 - Rate-limited live scan counters for files seen, files scanned, and scanned bytes; no misleading percentage is shown for unknown directory totals.
 - Desktop selection, verification, local-store activation of a signed `.etdb` package, followed by Agent restart with the active database.
 - A harmless, signed development fixture that proves package activation and an exact-hash detection end to end.
-- A fixed-height desktop workspace with dedicated Home and Scan views, persistent Agent status, and scrolling limited to the content pane when required.
+- A v3 desktop command center with fixed Home and Scan workspaces, only functional navigation targets exposed, and one primary action contextual to the current state.
+- No page-level scrolling on Home or Scan at the supported minimum `980x680` viewport; long scan results scroll within their own panel.
+- The user interface describes the current method explicitly as exact SHA-256 known-hash matching; a no-match result is not converted into a claim that a file is safe.
+- Stable, localized summary labels for scan issues and errors; affected paths remain in the results, while raw error codes and lower-layer messages appear only under Technical details. Incomplete, cancelled, or limit-truncated scans are not presented as green success states.
 - An honest user-facing readiness model that distinguishes status checks, missing database setup, on-demand scan readiness, degraded state, and an unavailable Agent; scan actions stay disabled until the running Agent reports the same nonzero database version and signature count as the activated local package.
 - A tightened desktop content security policy without inline-style permission and with object, frame, form, and base-URI restrictions.
 - Explicit, idempotent Agent sidecar shutdown when the Tauri application exits.
