@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Write};
 use thiserror::Error;
 
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_REQUEST_ID_BYTES: usize = 64;
 pub const SESSION_TOKEN_HEX_BYTES: usize = 64;
@@ -81,6 +81,8 @@ pub struct HealthResponse {
     pub protocol_version: u16,
     pub platform: String,
     pub database_version: Option<String>,
+    pub database_release_sequence: Option<u64>,
+    pub database_package_sha256: Option<String>,
     pub signature_count: u64,
 }
 

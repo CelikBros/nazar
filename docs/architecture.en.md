@@ -27,12 +27,13 @@ percentage because a directory's final size is not known before traversal comple
 
 ### Ergenekon Agent
 
-The future standalone system service for scanning, real-time protection,
-quarantine, firewall, and VPN operations. It will not be embedded in the Tauri
-process.
-In the first vertical slice it runs as a separate process with user privileges;
-it becomes a system service only when privileged features are introduced. The desktop
-application connects to it with a per-session random token and an expected process ID.
+The future standalone service boundary for scanning, real-time protection, quarantine,
+firewall, and VPN operations. It will not be embedded in the Tauri process. In the first
+vertical slice the Agent runs as a separate process with user privileges. M3 introduces
+a narrower privileged database-update authority before other platform protection
+features; the user Agent must not choose that authority's trust root or store path. The
+desktop currently connects to the preview Agent with a per-session random token and an
+expected process ID.
 
 ### Threat database
 
@@ -41,6 +42,8 @@ third-party data will not be delivered directly to clients. The desktop interfac
 activates only `.etdb` packages verified with a public key into the local store;
 the first preview uses a development trust root that must be replaced before a
 production release.
+The production metadata, protected state, activation, and rollback boundary is defined
+in the [threat database update trust design](threat-database-update-trust.en.md).
 
 ## Security invariants
 

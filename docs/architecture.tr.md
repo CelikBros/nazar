@@ -26,11 +26,12 @@ sayaçları yüzde olarak göstermez.
 
 ### Ergenekon Agent
 
-Tarama, gerçek zamanlı koruma, karantina, firewall ve VPN işlemlerini yürütecek
-gelecekteki ayrı sistem servisidir. Tauri sürecinin içine gömülmeyecektir.
-İlk dikey dilimde kullanıcı yetkileriyle ayrı bir süreç olarak çalışır; yalnızca
-ayrıcalıklı işlevler eklendiğinde sistem servisine dönüştürülür. Masaüstü
-uygulaması Agent'ı oturuma özel rastgele anahtar ve beklenen süreç kimliği ile bağlar.
+Tarama, gerçek zamanlı koruma, karantina, firewall ve VPN işlemlerinin gelecekteki ayrı
+servis sınırıdır. Tauri sürecinin içine gömülmez. İlk dikey dilimde Agent kullanıcı
+yetkileriyle ayrı bir süreç olarak çalışır. M3, diğer platform koruma özelliklerinden
+önce daha dar bir ayrıcalıklı veritabanı güncelleme otoritesi getirir; kullanıcı Agent'ı
+bu otoritenin trust root veya store yolunu seçemez. Masaüstü şu anda önizleme Agent'ına
+oturuma özel rastgele anahtar ve beklenen süreç kimliği ile bağlanır.
 
 ### Threat database
 
@@ -39,6 +40,9 @@ uygulaması Agent'ı oturuma özel rastgele anahtar ve beklenen süreç kimliği
 yalnızca public key ile doğrulanmış `.etdb` paketlerini yerel store'a aktive eder;
 ilk önizleme development trust root kullanır ve production release öncesi bu kök
 anahtar değiştirilecektir.
+Production metadata, korumalı durum, etkinleştirme ve rollback sınırı
+[tehdit veritabanı güncelleme güven tasarımında](threat-database-update-trust.tr.md)
+tanımlanır.
 
 ## Değişmez güvenlik kuralları
 

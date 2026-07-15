@@ -1,6 +1,7 @@
 use ed25519_dalek::{Signature, VerifyingKey};
 use ergenekon_core::{ThreatLookup, ThreatMatch};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -143,6 +144,14 @@ pub struct VerifiedDatabase {
     pub database: ExactHashDatabase,
     pub release_sequence: u64,
     pub created_at_unix: u64,
+    /// SHA-256 of the exact signed package bytes that were verified.
+    pub package_sha256: [u8; 32],
+}
+
+impl VerifiedDatabase {
+    pub fn package_sha256_hex(&self) -> String {
+        hex::encode(self.package_sha256)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -168,6 +177,7 @@ impl PackageVerifier {
         if bytes.len() > MAX_PACKAGE_BYTES {
             return Err(PackageError::PackageTooLarge);
         }
+        let package_sha256: [u8; 32] = Sha256::digest(bytes).into();
 
         let package: SignedDatabasePackage =
             serde_json::from_slice(bytes).map_err(|_| PackageError::InvalidPackageEncoding)?;
@@ -194,6 +204,7 @@ impl PackageVerifier {
             database,
             release_sequence,
             created_at_unix,
+            package_sha256,
         })
     }
 
@@ -211,6 +222,7 @@ pub struct DatabaseReleaseSummary {
     pub version: String,
     pub release_sequence: u64,
     pub signature_count: u64,
+    pub package_sha256: String,
 }
 
 #[derive(Debug, Clone)]
@@ -573,6 +585,7 @@ fn release_summary(verified: &VerifiedDatabase) -> DatabaseReleaseSummary {
         version: database.version.unwrap_or_default(),
         release_sequence: verified.release_sequence,
         signature_count: database.signature_count,
+        package_sha256: verified.package_sha256_hex(),
     }
 }
 
@@ -764,8 +777,8 @@ fn append_bounded(output: &mut Vec<u8>, value: &[u8]) -> Result<(), PackageError
 mod tests {
     use super::{
         DatabaseError, DatabasePayload, DatabaseSummary, ExactHashDatabase, ExactHashRecord,
-        PackageError, PackageVerifier, SignedDatabasePackage, SourceReference, ThreatDatabaseStore,
-        canonical_signing_bytes,
+        PackageError, PackageVerifier, SignedDatabasePackage, SourceReference, StoreError,
+        ThreatDatabaseStore, canonical_signing_bytes,
     };
     use ed25519_dalek::{Signer, SigningKey};
     use ergenekon_core::ThreatLookup;
@@ -864,6 +877,47 @@ mod tests {
 
         assert_eq!(verified.release_sequence, 7);
         assert_eq!(verified.database.summary().signature_count, 1);
+        assert_eq!(verified.package_sha256_hex().len(), 64);
+    }
+
+    #[test]
+    fn exact_package_bytes_have_a_stable_identity() {
+        let signing_key = SigningKey::from_bytes(&[7_u8; 32]);
+        let bytes = signed_json(payload(vec![record(HASH)]), &signing_key);
+        let package: SignedDatabasePackage =
+            serde_json::from_slice(&bytes).expect("package should decode");
+        let pretty_bytes = serde_json::to_vec_pretty(&package).expect("package should serialize");
+        let verifier = PackageVerifier::new(signing_key.verifying_key().to_bytes(), 0)
+            .expect("public key should be valid");
+
+        let compact = verifier
+            .verify_json(&bytes)
+            .expect("compact package should verify");
+        let pretty = verifier
+            .verify_json(&pretty_bytes)
+            .expect("pretty package should verify");
+
+        assert_ne!(compact.package_sha256, pretty.package_sha256);
+        assert_eq!(
+            compact.package_sha256_hex(),
+            hex::encode(compact.package_sha256)
+        );
+    }
+
+    #[test]
+    fn package_signed_by_an_untrusted_key_is_rejected() {
+        let trusted_key = SigningKey::from_bytes(&[7_u8; 32]);
+        let untrusted_key = SigningKey::from_bytes(&[9_u8; 32]);
+        let bytes = signed_json(payload(vec![record(HASH)]), &untrusted_key);
+        let verifier = PackageVerifier::new(trusted_key.verifying_key().to_bytes(), 0)
+            .expect("public key should be valid");
+
+        assert_eq!(
+            verifier
+                .verify_json(&bytes)
+                .expect_err("an untrusted signer must fail"),
+            PackageError::InvalidSignature
+        );
     }
 
     #[test]
@@ -975,6 +1029,49 @@ mod tests {
         store.activate(verifier).expect("package should activate");
 
         assert!(store.stage(&first, verifier).is_err());
+    }
+
+    #[test]
+    fn staged_package_tampering_cannot_replace_the_active_package() {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let store = ThreatDatabaseStore::open(directory.path().join("database"))
+            .expect("store should open");
+        let signing_key = SigningKey::from_bytes(&[7_u8; 32]);
+        let verifier = PackageVerifier::new(signing_key.verifying_key().to_bytes(), 0)
+            .expect("public key should be valid");
+
+        let first = signed_json(payload_at(1), &signing_key);
+        store
+            .stage(&first, verifier)
+            .expect("first package should stage");
+        store
+            .activate(verifier)
+            .expect("first package should activate");
+
+        let second = signed_json(payload_at(2), &signing_key);
+        store
+            .stage(&second, verifier)
+            .expect("second package should stage");
+        let mut tampered: SignedDatabasePackage =
+            serde_json::from_slice(&second).expect("package should decode");
+        tampered.payload.version = "tampered-2".to_owned();
+        std::fs::write(
+            store.staged_path(),
+            serde_json::to_vec(&tampered).expect("tampered package should serialize"),
+        )
+        .expect("staged package should be replaceable in the test fixture");
+
+        assert!(matches!(
+            store.activate(verifier),
+            Err(StoreError::Package(PackageError::InvalidSignature))
+        ));
+        assert_eq!(
+            store
+                .load_active(verifier)
+                .expect("original active package should remain")
+                .release_sequence,
+            1
+        );
     }
 
     #[test]

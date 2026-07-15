@@ -49,7 +49,11 @@ Completion gate: a synthetic test signature is detected, a clean test file stays
 - Sign packages with an Ed25519 key that remains outside client software.
 - Implement the `staging -> verification -> activation -> rollback` update flow.
 
-Completion gate: a modified, stale, or incorrectly signed package cannot be activated.
+Production completion gate: a modified or incorrectly signed package, a normal update
+below the protected high-watermark, or package bytes not authorized by their exact
+digest cannot be activated. An explicit rollback may select only the protected fallback
+identity and never lowers the high-watermark. The current user-owned preview does not
+pass this production gate; see the [update trust design](threat-database-update-trust.en.md).
 
 ## M4 — Desktop integration
 

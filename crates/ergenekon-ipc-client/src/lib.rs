@@ -308,6 +308,8 @@ mod tests {
                 protocol_version: PROTOCOL_VERSION,
                 platform: "test".to_owned(),
                 database_version: None,
+                database_release_sequence: None,
+                database_package_sha256: None,
                 signature_count: 0,
             }),
         }

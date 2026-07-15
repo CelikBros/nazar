@@ -60,6 +60,8 @@ type AgentStatus = {
   protocolVersion: number | null;
   platform: string | null;
   databaseVersion: string | null;
+  databaseReleaseSequence: number | null;
+  databasePackageSha256: string | null;
   signatureCount: number;
   processId: number | null;
   lastError: string | null;
@@ -118,6 +120,7 @@ type DatabaseStatus = {
   state: "active" | "not_installed" | "error";
   version: string | null;
   releaseSequence: number | null;
+  packageSha256: string | null;
   signatureCount: number;
   trustMode: "development";
   publicKeyFingerprint: string;
@@ -131,6 +134,7 @@ type DatabaseActivationResult = {
     version: string;
     releaseSequence: number;
     signatureCount: number;
+    packageSha256: string;
   } | null;
   error: string | null;
   agentRestartError: string | null;
@@ -358,6 +362,8 @@ function App() {
           protocolVersion: null,
           platform: null,
           databaseVersion: null,
+          databaseReleaseSequence: null,
+          databasePackageSha256: null,
           signatureCount: 0,
           processId: null,
           lastError: formatInvokeError(error, t("unknownApplicationError")),
@@ -372,6 +378,7 @@ function App() {
           state: "error",
           version: null,
           releaseSequence: null,
+          packageSha256: null,
           signatureCount: 0,
           trustMode: "development",
           publicKeyFingerprint: t("unknownValue"),
@@ -615,7 +622,11 @@ function App() {
     agentStatus?.state === "running" &&
     agentStatus.signatureCount > 0 &&
     typeof databaseStatus?.version === "string" &&
+    typeof databaseStatus.releaseSequence === "number" &&
+    typeof databaseStatus.packageSha256 === "string" &&
     agentStatus.databaseVersion === databaseStatus.version &&
+    agentStatus.databaseReleaseSequence === databaseStatus.releaseSequence &&
+    agentStatus.databasePackageSha256 === databaseStatus.packageSha256 &&
     agentStatus.signatureCount === databaseStatus.signatureCount;
   const homeStatus: HomeStatus =
     !agentStatus || !databaseStatus
@@ -1066,6 +1077,12 @@ function App() {
                           <div className="diagnostic-grid__wide">
                             <dt>{t("databaseTrust")}</dt>
                             <dd>{databaseStatus.publicKeyFingerprint}</dd>
+                          </div>
+                        )}
+                        {databaseStatus?.packageSha256 && (
+                          <div className="diagnostic-grid__wide">
+                            <dt>{t("databasePackageDigest")}</dt>
+                            <dd><code>{databaseStatus.packageSha256}</code></dd>
                           </div>
                         )}
                         {agentStatus?.lastError && (

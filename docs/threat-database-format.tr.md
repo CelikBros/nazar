@@ -44,6 +44,12 @@ ve Agent'ı aktif veritabanıyla yeniden başlatabilir. Bu geliştirme önizleme
 development trust root kullanır; production public key yönetimi release sürecinde
 ayrıca yapılmalıdır.
 
+Doğrulayıcı, kabul edilen `.etdb` dosyasının kesin baytları üzerinde SHA-256 hesaplar.
+Protokol sürümü 3 bu digest'i ve `releaseSequence` değerini Agent'dan bildirir; masaüstü
+yalnız Agent ile yerel store aynı kesin paket kimliğini raporlarsa taramayı açar. Bu,
+önizlemedeki bir kimlik belirsizliğini kapatır; fakat kullanıcıya ait durumu korumalı
+anti-rollback sınırına dönüştürmez.
+
 Önizleme, yalnızca kullanıcıya ait store bozulmadan kaldığı sürece imzalı etkin
 pakete göre artmayan bir adayı reddeder. Bağımsız olarak korunan bir yüksek-su-işareti
 yoktur. Bu nedenle etkin paketin veya yayın durumu dosyalarının silinmesi ya da
@@ -56,3 +62,5 @@ Production sürümü; son kabul edilen yayın sırasını izin verilen etkin ve 
 paketlerinin kesin digest'lerine bağlayan, ayrıcalıklı servise ait kalıcı durum
 gerektirir. Eksik, bozuk veya tutarsız durumda veritabanı koruması fail-closed
 davranmalıdır; rastgele eski bir paket ya da boş veritabanı sessizce yüklenmemelidir.
+Production hedefinin tamamı
+[güncelleme güven tasarımında](threat-database-update-trust.tr.md) tanımlanır.

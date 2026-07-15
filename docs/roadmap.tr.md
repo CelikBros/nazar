@@ -49,7 +49,11 @@ Tamamlanma kapısı: Sentetik bir test imzası bulunur, temiz test dosyası temi
 - Paketleri istemci dışında tutulan Ed25519 anahtarıyla imzala.
 - `staging -> verification -> activation -> rollback` güncelleme akışını uygula.
 
-Tamamlanma kapısı: Değiştirilmiş, eski veya yanlış anahtarla imzalanmış paket etkinleştirilemez.
+Production tamamlanma kapısı: Değiştirilmiş veya yanlış imzalanmış paket, korumalı
+high-watermark'ın altındaki normal güncelleme ya da kesin digest'iyle yetkilendirilmemiş
+paket baytları etkinleştirilemez. Açık rollback yalnız korumalı fallback kimliğini
+seçebilir ve high-watermark'ı asla düşürmez. Kullanıcıya ait mevcut önizleme bu production
+kapısını geçmez; [güncelleme güven tasarımına](threat-database-update-trust.tr.md) bakın.
 
 ## M4 — Masaüstü entegrasyonu
 

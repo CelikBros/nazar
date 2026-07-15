@@ -44,6 +44,12 @@ local store, and restart the Agent with the active database. This development pr
 uses a development trust root; production public-key management must be handled in
 the release process.
 
+The verifier calculates SHA-256 over the exact accepted `.etdb` bytes. Protocol version
+3 reports that digest and `releaseSequence` from the Agent; the desktop enables scanning
+only when the Agent and local store report the same exact package identity. This closes
+an identity ambiguity in the preview, but does not make its user-owned state a protected
+anti-rollback boundary.
+
 The preview rejects a non-increasing candidate relative to the signed active package
 only while the user-owned store remains intact. It has no independently protected
 high-watermark. Deleting or replacing the active package or release-state files can
@@ -55,3 +61,5 @@ Production requires a privileged-service-owned persistent state that binds the h
 accepted release sequence to the exact digests of the authorized active and fallback
 packages. A missing, corrupt, or inconsistent state must make database protection fail
 closed instead of silently loading an arbitrary older package or an empty database.
+The complete production target is defined in the
+[update trust design](threat-database-update-trust.en.md).

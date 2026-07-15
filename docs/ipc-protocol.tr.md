@@ -35,9 +35,12 @@ Bu model kullanıcı yetkili Agent içindir. Gelecekteki ayrıcalıklı sistem s
 kurulum sırasında izin verilen kullanıcı SID'lerini ayrı bir servis politikasıyla
 tanımlamadan bu kanalı yeniden kullanmaz.
 
-## Protokol sürümü 2
+## Protokol sürümü 3
 
-- `health`: Agent, protokol, platform ve etkin veritabanı durumunu verir.
+- `health`: Agent, protokol, platform ve etkin veritabanı durumunu verir. Doğrulanmış
+  etkin paket; sürüm, imza sayısı, `releaseSequence` ve kesin `.etdb` baytlarının
+  SHA-256 digest'iyle tanımlanır. Boş geliştirme veritabanı yayın sırası veya paket
+  digest'i bildirmez.
 - `scan_path`: Sınırlı dosya veya dizin taraması başlatır, aynı doğrulanmış bağlantıda
   sıfır veya daha fazla `scan_progress` yanıtı üretir; ardından tamamlanma raporu veya
   kapalı bir hata kodu döndürür.

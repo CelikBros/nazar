@@ -8,7 +8,9 @@ use ergenekon_protocol::{
     ScanPathRequest, ScanProgressResponse, ScanReportResponse, decode_request, read_frame,
     write_frame,
 };
-use ergenekon_threat_db::{ExactHashDatabase, PackageVerifier, StoreError, ThreatDatabaseStore};
+use ergenekon_threat_db::{
+    ExactHashDatabase, PackageVerifier, StoreError, ThreatDatabaseStore, VerifiedDatabase,
+};
 use interprocess::local_socket::{
     GenericNamespaced, Listener, ListenerOptions, Stream, prelude::*,
 };
@@ -58,6 +60,8 @@ pub enum AgentError {
 pub struct AgentSession {
     expected_token: String,
     database: Arc<ExactHashDatabase>,
+    database_release_sequence: Option<u64>,
+    database_package_sha256: Option<String>,
     scanner: Scanner<Arc<ExactHashDatabase>>,
     active_scans: Arc<Mutex<HashMap<String, CancellationToken>>>,
 }
@@ -71,6 +75,28 @@ impl AgentSession {
         expected_token: String,
         database: ExactHashDatabase,
     ) -> Result<Self, AgentError> {
+        Self::with_database_identity(expected_token, database, None, None)
+    }
+
+    fn with_verified_database(
+        expected_token: String,
+        verified: VerifiedDatabase,
+    ) -> Result<Self, AgentError> {
+        let package_sha256 = verified.package_sha256_hex();
+        Self::with_database_identity(
+            expected_token,
+            verified.database,
+            Some(verified.release_sequence),
+            Some(package_sha256),
+        )
+    }
+
+    fn with_database_identity(
+        expected_token: String,
+        database: ExactHashDatabase,
+        database_release_sequence: Option<u64>,
+        database_package_sha256: Option<String>,
+    ) -> Result<Self, AgentError> {
         if !is_valid_session_token(&expected_token) {
             return Err(AgentError::InvalidSessionToken);
         }
@@ -80,6 +106,8 @@ impl AgentSession {
         Ok(Self {
             expected_token,
             database,
+            database_release_sequence,
+            database_package_sha256,
             scanner,
             active_scans: Arc::new(Mutex::new(HashMap::new())),
         })
@@ -125,6 +153,8 @@ impl AgentSession {
                         database_version: (summary.signature_count > 0)
                             .then_some(summary.version)
                             .flatten(),
+                        database_release_sequence: self.database_release_sequence,
+                        database_package_sha256: self.database_package_sha256.clone(),
                         signature_count: summary.signature_count,
                     }),
                 }
@@ -262,8 +292,11 @@ pub fn serve_with_database_store(
     database_root: impl Into<PathBuf>,
     public_key_hex: &str,
 ) -> Result<(), AgentError> {
-    let database = load_active_database_or_empty(database_root.into(), public_key_hex)?;
-    let session = Arc::new(AgentSession::with_database(session_token, database)?);
+    let database = load_active_database(database_root.into(), public_key_hex)?;
+    let session = Arc::new(match database {
+        Some(verified) => AgentSession::with_verified_database(session_token, verified)?,
+        None => AgentSession::new(session_token)?,
+    });
     serve_session(endpoint, session)
 }
 
@@ -292,17 +325,17 @@ fn serve_session(endpoint: &str, session: Arc<AgentSession>) -> Result<(), Agent
     }
 }
 
-fn load_active_database_or_empty(
+fn load_active_database(
     database_root: PathBuf,
     public_key_hex: &str,
-) -> Result<ExactHashDatabase, AgentError> {
+) -> Result<Option<VerifiedDatabase>, AgentError> {
     let public_key = decode_public_key(public_key_hex)?;
     let verifier =
         PackageVerifier::new(public_key, 0).map_err(|_| AgentError::InvalidDatabasePublicKey)?;
     let store = ThreatDatabaseStore::open(database_root)?;
     match store.load_active(verifier) {
-        Ok(verified) => Ok(verified.database),
-        Err(StoreError::NoActivePackage) => Ok(ExactHashDatabase::empty_for_development()),
+        Ok(verified) => Ok(Some(verified)),
+        Err(StoreError::NoActivePackage) => Ok(None),
         Err(error) => Err(error.into()),
     }
 }
@@ -857,15 +890,28 @@ mod tests {
             .expect("package should stage");
         store.activate(verifier).expect("package should activate");
 
-        let database = super::load_active_database_or_empty(
+        let database = super::load_active_database(
             directory.path().join("database"),
             DEVELOPMENT_PUBLIC_KEY_HEX,
         )
-        .expect("active database should load");
+        .expect("active database should load")
+        .expect("active database should be present");
+        let expected_release_sequence = database.release_sequence;
+        let expected_package_sha256 = database.package_sha256_hex();
         let path = directory.path().join("sample-scan-file.txt");
         fs::write(&path, DEVELOPMENT_SAMPLE_FILE).expect("fixture should be written");
-        let session = AgentSession::with_database(TOKEN.to_owned(), database)
+        let session = AgentSession::with_verified_database(TOKEN.to_owned(), database)
             .expect("session should be created");
+
+        let health = session.handle(request(TOKEN, PROTOCOL_VERSION));
+        assert!(matches!(
+            health.response,
+            AgentResponse::Health(health)
+                if health.database_release_sequence == Some(expected_release_sequence)
+                    && health.database_package_sha256.as_deref()
+                        == Some(expected_package_sha256.as_str())
+        ));
+
         let response = session.handle(RequestEnvelope {
             protocol_version: PROTOCOL_VERSION,
             request_id: "development-fixture".to_owned(),

@@ -34,9 +34,12 @@ user identifiers are compared on Unix platforms.
 This model is for the user-privileged Agent. A future privileged system service will not
 reuse the channel until installation establishes a separate policy of allowed user SIDs.
 
-## Protocol version 2
+## Protocol version 3
 
-- `health`: returns Agent, protocol, platform, and active database status.
+- `health`: returns Agent, protocol, platform, and active database status. A verified
+  active package is identified by version, signature count, `releaseSequence`, and the
+  SHA-256 digest of the exact `.etdb` bytes. An empty development database reports no
+  release sequence or package digest.
 - `scan_path`: starts a bounded file or directory scan, emits zero or more
   `scan_progress` responses on the same authenticated connection, then returns a
   completion report or a closed error code.

@@ -12,9 +12,12 @@ Son güncelleme: 15 Temmuz 2026
 - Agent sağlık, dosya/dizin tarama ve etkin taramayı iptal komutları.
 - Akış halinde SHA-256, dosya boyutu, dosya sayısı, dizin derinliği ve reparse point/symlink kontrolleri.
 - Kesin SHA-256 eşleşmesi yapan bellek içi tehdit indeksi.
-- Kanonik veri gösterimi, kaynak kökeni ve Ed25519 `verify_strict` kontrollü imzalı paket okuyucusu.
+- Kanonik veri gösterimi, kaynak kökeni, Ed25519 `verify_strict` kontrolü ve kesin paket
+  baytları üzerinde SHA-256 kimliği sağlayan imzalı paket okuyucusu.
 - Bozulmamış etkin store yayın sırasına göre artmayan paketlerin reddedilmesi.
-- Doğrulanmış paket için staging, ikinci doğrulama, etkinleştirme, yarım işlem toparlama ve son-bilinen-iyi geri alma.
+- Doğrulanmış paket için staging, ikinci doğrulama, etkinleştirme, yarım işlem toparlama
+  ve store düzeyinde son-bilinen-iyi rollback primitive'i. Agent yeniden başlatma hatası
+  henüz uçtan uca otomatik rollback transaction'ı değildir.
 - Windows named pipe için korumalı sahip DACL'i, eş süreç PID sorgusu ve kullanıcı SID eşleştirmesi.
 - Ayrı `ergenekon-ipc-client` crate'i ve Tauri tarafında beklenen Agent PID doğrulaması.
 - Tauri sidecar hazırlama akışı; geliştirme ve paketleme öncesinde Agent binary'si hedef triple adına kopyalanır.
@@ -22,13 +25,15 @@ Son güncelleme: 15 Temmuz 2026
 - Masaüstünün yönettiği kuyrukta, çalışıyor, tamamlandı, iptal edildi ve hata tarama durumları; durum sorgulama ile kullanıcı tarafından istenen Agent iptal akışı.
 - Görülen dosya, taranan dosya ve taranan bayt için hız sınırlandırılmış canlı sayaçlar; bilinmeyen dizin toplamı için yanıltıcı yüzde gösterilmez.
 - Masaüstü arayüzünden imzalı `.etdb` paketi seçme, doğrulama, yerel store'a aktive etme ve Agent'ı aktif veritabanıyla yeniden başlatma akışı.
+- IPC protokolü v3 Agent sağlık yanıtı; sürüm ve imza sayısına ek olarak etkin paketin
+  `releaseSequence` değerini ve kesin paket SHA-256 kimliğini bildirir.
 - Paket etkinleştirmeyi ve kesin hash tespitini uçtan uca doğrulayan zararsız, imzalı geliştirme örneği.
 - V3 masaüstü komuta merkezi: sabit Ana Sayfa ve Tarama çalışma alanları, mevcut duruma göre tek bir birincil eylem ve çalışan işlemleri planlanan ürün modüllerinden ayıran işlevsel Yol Haritası çalışma alanı.
 - M0–M7 güvenlik kapıları ile tehdit veritabanı, algılama derinliği, gerçek zamanlı koruma, karantina, firewall, VPN, etkinlik kapsamı ve Ergenekon zekâsını görünür tutan; planlanan hiçbir modülü etkin koruma gibi sunmayan sürümlü ürün kataloğu.
 - Desteklenen en küçük `980x680` görünümde Ana Sayfa, Tarama ve Yol Haritası için sayfa düzeyinde kaydırma yoktur; uzun tarama sonuçları kendi panelinde kaydırılır.
 - Kullanıcı arayüzü mevcut yöntemi açıkça kesin SHA-256 bilinen-hash eşleştirmesi olarak tanımlar; eşleşme bulunmaması dosyanın güvenli olduğu iddiasına dönüştürülmez.
 - Tarama sorunları ve hataları için kararlı, yerelleştirilmiş özet etiketleri; etkilenen yollar sonuçlarda kalırken ham hata kodları ve alt katman mesajları yalnızca Teknik ayrıntılar altında gösterilir. Eksik, iptal edilmiş veya sınır nedeniyle kesilmiş taramalar yeşil başarı durumu olarak gösterilmez.
-- Durum denetimi, eksik veritabanı kurulumu, isteğe bağlı tarama hazırlığı, bozulmuş durum ve kullanılamayan Agent'ı ayıran dürüst kullanıcı hazırlık modeli; çalışan Agent etkin yerel paketle aynı sıfırdan büyük veritabanı sürümünü ve imza sayısını bildirmeden tarama eylemleri açılmaz.
+- Durum denetimi, eksik veritabanı kurulumu, isteğe bağlı tarama hazırlığı, bozulmuş durum ve kullanılamayan Agent'ı ayıran dürüst kullanıcı hazırlık modeli; çalışan Agent etkin yerel paketle aynı sıfırdan büyük veritabanı sürümünü, imza sayısını, `releaseSequence` değerini ve kesin paket SHA-256 kimliğini bildirmeden tarama eylemleri açılmaz.
 - Satır içi stil izni kaldırılmış; nesne, çerçeve, form ve base URI kısıtları eklenmiş sıkılaştırılmış masaüstü içerik güvenlik politikası.
 - Tauri uygulaması kapanırken açık ve idempotent Agent yan süreç sonlandırması.
 - Gömülü production arayüzünü kullanan, Vite'tan bağımsız standalone masaüstü derleme komutu.
@@ -41,14 +46,16 @@ Windows yerel Agent süreci gerçek IPC üzerinden sağlık yanıtı vermiş ve 
 olduğu için bu sonuç yalnızca hash hesaplandığını ve bilinen eşleşme olmadığını
 gösterir; dosyanın güvenli olduğu iddia edilmez. Otomatik uçtan uca test ayrıca
 zararsız geliştirme örneğini etkinleştirir ve eş metin dosyasının taranmasıyla
-beklenen kesin hash tespitinin üretildiğini doğrular. Ortak Rust temeli şu anda 36
+beklenen kesin hash tespitinin üretildiğini doğrular. Ortak Rust temeli şu anda 39
 testten geçmektedir. Windows standalone sürümü Vite portu kapalıyken açılmış ve
 pencerenin normal kapatılmasının Agent yan sürecini sonlandırdığı doğrulanmıştır.
 
 ## Devam eden iş
 
-- Ayrıcalıklı servisin sahip olduğu, paket özetiyle bağlı kalıcı yayın durumu; mevcut
-  kullanıcıya ait preview store tam bir anti-rollback güven sınırı değildir.
+- Uçtan uca taşınan paket digest kimliğini koruyan, ayrıcalıklı servise ait kalıcı yayın
+  durumu; kullanıcıya ait mevcut preview store tam bir anti-rollback güven sınırı
+  değildir. Production hedefi
+  [güncelleme güven tasarımında](threat-database-update-trust.tr.md) belgelenmiştir.
 - Gelecekteki ayrıcalıklı servis için kurulumla yönetilen izinli kullanıcı SID politikası.
 - Dizin sonuçlarının arayüzde kademeli gösterimi.
 - Production tehdit veritabanı imzalama public key'inin release yönetimi ve development trust root'un kaldırılması.
