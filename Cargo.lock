@@ -851,6 +851,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ergenekon-db-builder"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "ergenekon-threat-db",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "ergenekon-ipc-client"
 version = "0.1.0"
 dependencies = [

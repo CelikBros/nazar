@@ -14,6 +14,13 @@ target
 src-tauri/target
 src-tauri/binaries/*
 !src-tauri/binaries/.gitkeep
+
+# Local threat-data work areas; real feeds and samples never belong in this repository.
+# Yerel tehdit-verisi çalışma alanları; gerçek feed ve örnekler bu depoya girmez.
+threat-data/raw/
+threat-data/staged/
+threat-data/verified/
+threat-data/release/
 .agents/
 .codex/
 .env

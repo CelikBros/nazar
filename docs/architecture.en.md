@@ -44,6 +44,8 @@ the first preview uses a development trust root that must be replaced before a
 production release.
 The production metadata, protected state, activation, and rollback boundary is defined
 in the [threat database update trust design](threat-database-update-trust.en.md).
+The private-collector, deterministic-build, external-signing, and publication boundary
+is defined in the [threat-data production pipeline](threat-data-pipeline.en.md).
 
 ## Security invariants
 
@@ -60,8 +62,10 @@ in the [threat database update trust design](threat-database-update-trust.en.md)
 
 The desktop application, shared Rust core, and Agent live in this repository.
 Data collection jobs that require API keys, raw malware samples, and offline signing
-keys do not. Clients receive only provenance-tracked, compiled, and cryptographically
-verifiable Ergenekon data packages.
+keys do not. This repository may contain the networkless database-builder contracts and
+harmless synthetic fixtures, but never provider credentials, real feed snapshots,
+malware samples, or private signing operations. Clients receive only
+provenance-tracked, compiled, and cryptographically verifiable Ergenekon data packages.
 
 ## Platform direction
 

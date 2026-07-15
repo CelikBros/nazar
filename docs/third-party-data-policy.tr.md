@@ -6,6 +6,9 @@ Ergenekon, üçüncü taraf motorlarını ürün motoru olarak kullanmaz. Uygun 
 alınan hash, kural, metadata ve sınıflandırma bilgileri kendi doğrulama ve derleme
 hattımızın girdileridir.
 
+Toplayıcı, builder, harici imzalama ve yayınlama sınırının tamamı
+[tehdit verisi üretim hattında](threat-data-pipeline.tr.md) tanımlanır.
+
 ## Kabul koşulları
 
 Her kayıt aşağıdaki alanlar olmadan yayın veritabanına giremez:
@@ -26,10 +29,30 @@ Her kayıt aşağıdaki alanlar olmadan yayın veritabanına giremez:
 
 ## Kaynak kuralları
 
-- MalwareBazaar için API kimlik bilgileri istemciye konulmaz; ticari kullanım koşulları yayından önce doğrulanır.
-- ClamAV verileri yalnızca izin verilen imza türleri ve kullanım koşulları için içe aktarılır; ClamAV motoru çalıştırılmaz.
-- YARA kuralının açık olması yeniden dağıtım için yeterli sayılmaz; her kural kümesinin lisansı ayrı izlenir.
+- MalwareBazaar ve ThreatFox kimlik bilgileri istemciye konulmaz. Örnek kaynak kayıtları;
+  ticari sağlayıcı sözleşmesi dahili saklama, dönüştürme, özgün/türetilmiş veriyi yeniden
+  dağıtma, saklama süresi ve imzalı endpoint güncelleme paketlerinde teslimi açıkça
+  kapsayana kadar devre dışı ve beklemede kalır.
+- ClamAV `review_required`/`pending` durumunda kalır: seçilen materyal ve dağıtım modeli
+  için ticari kullanım, türetilmiş gösterge, özgün veriyi yeniden dağıtma ve türetilmiş
+  veriyi yeniden dağıtma hakları açıkça belgelenip onaylanmadan hiçbir ClamAV veritabanı
+  kaydı yayına giremez. ClamAV motoru çalıştırılmaz.
+- YARA kuralının açık olması yeniden dağıtım için yeterli sayılmaz; her depo lisansı,
+  kural-özelindeki override ve atıf yükümlülüğü ayrı izlenir.
 - Lisansı belirsiz veya geri çekilemeyen veri yayın paketine giremez.
+
+## Güncel edinme kararları
+
+| Kaynak | Mühendislik kapısı | Gerekli işlem |
+|---|---|---|
+| [ClamAV imzaları](https://docs.clamav.net/manual/Signatures.html) | `pending_legal` | Cisco/Talos'tan veritabanı çıkarma ile özgün/türetilmiş veriyi yeniden dağıtma haklarını yazılı alın; motor lisansını veritabanı lisansı saymayın. |
+| [MalwareBazaar](https://bazaar.abuse.ch/api/) ve [ThreatFox](https://threatfox.abuse.ch/api/) | `pending_contract` | Uygun ticari erişimi satın alın ve [sağlayıcı koşullarına](https://abuse.ch/terms-of-use/) açık OEM/endpoint yeniden-dağıtım maddesi ekletin. |
+| [ReversingLabs YARA kuralları](https://github.com/reversinglabs/reversinglabs-yara-rules) | `conditional_review` | Deponun MIT bildirimini koruyun; doğrulamada kullanılan her örnek/veri kaynağını ayrıca lisanslayın. |
+| [Neo23x0 signature-base](https://github.com/Neo23x0/signature-base) | `conditional_review` | DRL atıflarını ve kural bazındaki bütün lisans override'larını zorlayın. |
+| [Yara-Rules/rules](https://github.com/Yara-Rules/rules) | `oss_review` | GPLv2 dağıtım modeli onaylanana kadar proprietary birleşik kural paketine almayın. |
+
+Bunlar kamuya açık sağlayıcı metinlerine dayalı varsayılan-red mühendislik durumlarıdır;
+hukuki görüş veya imzalı sözleşme ve kayıtlı digest'inin yerine geçmez.
 
 ## Zararlı örnekler
 

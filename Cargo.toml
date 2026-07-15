@@ -6,6 +6,7 @@ members = [
     "crates/ergenekon-protocol",
     "crates/ergenekon-threat-db",
     "src-tauri",
+    "tools/ergenekon-db-builder",
 ]
 resolver = "3"
 

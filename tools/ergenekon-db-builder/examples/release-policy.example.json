@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "asOfUnix": 200,
+  "requiredValidationPolicyId": "exact-hash-policy",
+  "requiredValidationPolicyVersion": "v1",
+  "minimumConfidenceBasisPoints": 8000,
+  "requiredRights": [
+    "internal_storage",
+    "internal_analysis",
+    "create_derived_indicators",
+    "commercial_use",
+    "redistribute_original",
+    "redistribute_derived"
+  ],
+  "maximumInputRecords": 1000,
+  "minimumOutputRecords": 1,
+  "maximumOutputRecords": 1000,
+  "maximumExcludedRecords": 1000
+}

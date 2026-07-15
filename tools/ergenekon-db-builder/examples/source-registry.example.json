@@ -1,0 +1,129 @@
+{
+  "schemaVersion": 1,
+  "sources": [
+    {
+      "sourceId": "clamav",
+      "displayName": "ClamAV database material (review only)",
+      "state": "disabled",
+      "releasePriority": 100,
+      "allowedAdapters": [
+        {
+          "toolId": "ergenekon-clamav-hsb",
+          "version": "v1"
+        }
+      ],
+      "allowedDataClasses": [
+        "exact_sha256",
+        "file_pattern"
+      ]
+    },
+    {
+      "sourceId": "abuse-ch-malwarebazaar",
+      "displayName": "MalwareBazaar provider data (contract review only)",
+      "state": "disabled",
+      "releasePriority": 50,
+      "allowedAdapters": [
+        {
+          "toolId": "ergenekon-malwarebazaar-collector",
+          "version": "v1"
+        }
+      ],
+      "allowedDataClasses": [
+        "exact_sha256",
+        "metadata"
+      ]
+    },
+    {
+      "sourceId": "abuse-ch-threatfox",
+      "displayName": "ThreatFox provider data (contract review only)",
+      "state": "disabled",
+      "releasePriority": 60,
+      "allowedAdapters": [
+        {
+          "toolId": "ergenekon-threatfox-collector",
+          "version": "v1"
+        }
+      ],
+      "allowedDataClasses": [
+        "network_indicator",
+        "metadata"
+      ]
+    },
+    {
+      "sourceId": "synthetic-fixture",
+      "displayName": "Harmless synthetic fixture",
+      "state": "active",
+      "releasePriority": 1,
+      "allowedAdapters": [
+        {
+          "toolId": "synthetic-fixture-adapter",
+          "version": "v1"
+        }
+      ],
+      "allowedDataClasses": [
+        "exact_sha256"
+      ]
+    }
+  ],
+  "licenseDecisions": [
+    {
+      "decisionId": "clamav-review-v1",
+      "sourceId": "clamav",
+      "termsSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "state": "pending",
+      "rights": [],
+      "validFromUnix": 100,
+      "validUntilUnix": null,
+      "decidedAtUnix": 100,
+      "approverId": "legal-review-pending",
+      "evidenceReference": "review_required-no-commercial-derived-redistribution-rights-approved",
+      "supersedes": null
+    },
+    {
+      "decisionId": "malwarebazaar-review-v1",
+      "sourceId": "abuse-ch-malwarebazaar",
+      "termsSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "state": "pending",
+      "rights": [],
+      "validFromUnix": 100,
+      "validUntilUnix": null,
+      "decidedAtUnix": 100,
+      "approverId": "legal-review-pending",
+      "evidenceReference": "provider-contract-and-commercial-redistribution-review-required",
+      "supersedes": null
+    },
+    {
+      "decisionId": "threatfox-review-v1",
+      "sourceId": "abuse-ch-threatfox",
+      "termsSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "state": "pending",
+      "rights": [],
+      "validFromUnix": 100,
+      "validUntilUnix": null,
+      "decidedAtUnix": 100,
+      "approverId": "legal-review-pending",
+      "evidenceReference": "provider-contract-and-commercial-redistribution-review-required",
+      "supersedes": null
+    },
+    {
+      "decisionId": "synthetic-license-v1",
+      "sourceId": "synthetic-fixture",
+      "termsSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "state": "approved",
+      "rights": [
+        "internal_storage",
+        "internal_analysis",
+        "create_derived_indicators",
+        "redistribute_original",
+        "redistribute_derived",
+        "commercial_use"
+      ],
+      "validFromUnix": 100,
+      "validUntilUnix": null,
+      "decidedAtUnix": 100,
+      "approverId": "synthetic-reviewer",
+      "evidenceReference": "synthetic-example-only",
+      "supersedes": null
+    }
+  ]
+}

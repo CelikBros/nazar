@@ -6,6 +6,9 @@ Ergenekon does not use third-party engines as its product engine. Hashes, rules,
 metadata, and classifications from suitable sources are inputs to our own validation
 and compilation pipeline.
 
+The complete collector, builder, external-signing, and publication boundary is defined
+in the [threat-data production pipeline](threat-data-pipeline.en.md).
+
 ## Acceptance requirements
 
 No record enters the release database without these fields:
@@ -26,10 +29,30 @@ No record enters the release database without these fields:
 
 ## Source rules
 
-- MalwareBazaar API credentials never enter the client; commercial-use terms are verified before release.
-- ClamAV data is imported only for allowed signature types and terms; the ClamAV engine is not executed.
-- A public YARA rule is not automatically redistributable; the license of every ruleset is tracked separately.
+- MalwareBazaar and ThreatFox credentials never enter the client. Their example source
+  records remain disabled and pending until a commercial provider agreement explicitly
+  covers internal storage, transformation, original/derived redistribution, retention,
+  and delivery inside signed endpoint update packages.
+- ClamAV remains `review_required`/`pending`: no ClamAV database record enters a release
+  until explicit commercial-use, derived-indicator, original-data redistribution, and
+  derived-data redistribution rights for the selected material and distribution model
+  are documented and approved. The ClamAV engine is not executed.
+- A public YARA rule is not automatically redistributable; the license and attribution
+  obligations of every repository and rule override are tracked separately.
 - Data with unclear licensing or no reliable revocation path cannot enter a release package.
+
+## Current acquisition decisions
+
+| Source | Engineering gate | Required action |
+|---|---|---|
+| [ClamAV signatures](https://docs.clamav.net/manual/Signatures.html) | `pending_legal` | Obtain written Cisco/Talos database extraction plus original/derived redistribution rights; engine licensing is not treated as database licensing. |
+| [MalwareBazaar](https://bazaar.abuse.ch/api/) and [ThreatFox](https://threatfox.abuse.ch/api/) | `pending_contract` | Buy the appropriate commercial access and add an explicit OEM/endpoint redistribution clause under the [provider terms](https://abuse.ch/terms-of-use/). |
+| [ReversingLabs YARA rules](https://github.com/reversinglabs/reversinglabs-yara-rules) | `conditional_review` | Preserve the repository's MIT notice and separately license every sample/data source used for validation. |
+| [Neo23x0 signature-base](https://github.com/Neo23x0/signature-base) | `conditional_review` | Enforce DRL attribution and every per-rule license override. |
+| [Yara-Rules/rules](https://github.com/Yara-Rules/rules) | `oss_review` | Keep out of a proprietary combined rule package until the GPLv2 distribution model is approved. |
+
+These are fail-closed engineering states based on public provider text, not legal advice
+or a substitute for the signed agreement and its recorded digest.
 
 ## Malware samples
 

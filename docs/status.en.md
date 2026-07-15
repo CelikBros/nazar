@@ -14,6 +14,15 @@ Last updated: July 15, 2026
 - In-memory threat index using exact SHA-256 matching.
 - Signed package reader with canonical data representation, provenance, Ed25519
   `verify_strict` validation, and SHA-256 identity over the exact package bytes.
+- A networkless `ergenekon-db-builder` boundary with strict source/license and
+  normalized-indicator contracts, deterministic release preparation, and an external
+  signing interface that accepts no private key. This is build infrastructure, not a
+  production feed or signing service; see the
+  [threat-data production pipeline](threat-data-pipeline.en.md).
+- A bounded, networkless ClamAV `.hsb` SHA-256 importer that preserves exact artifact
+  provenance and produces review-required candidates only. Legacy hashes, wildcard
+  records, pattern signatures, bytecode, and CVD/CLD unpacking remain outside this
+  adapter, and the example ClamAV source stays disabled pending explicit rights.
 - Rejection of non-increasing packages relative to the intact active-store release sequence.
 - Staging, second verification, activation, interrupted-operation recovery, and a
   store-level last-known-good rollback primitive for verified packages. Agent restart
@@ -46,9 +55,11 @@ repository `README.md` file. Because the default development database is empty, 
 result only proves that the hash was calculated and no known match existed; it does
 not claim that the file is safe. An automated end-to-end test also activates the
 harmless development fixture and verifies that scanning its paired text file produces
-the expected exact-hash detection. The shared Rust foundation currently passes 39
-tests. A Windows standalone build has also been opened with the Vite port closed,
-and a normal window close was verified to terminate its Agent sidecar.
+the expected exact-hash detection. All 89 non-Tauri Rust tests and workspace Clippy
+checks pass. On this Windows host, the 12 Tauri unit tests are currently blocked before
+test execution by a local WebView2 test-loader entry-point error; the optimized
+standalone application still builds, opens with the Vite port closed, and terminates
+its Agent sidecar on a normal window close.
 
 ## Work in progress
 
@@ -58,7 +69,10 @@ and a normal window close was verified to terminate its Agent sidecar.
   [update trust design](threat-database-update-trust.en.md).
 - An installer-managed allowed-user SID policy for the future privileged service.
 - Incremental directory-result display in the UI.
+- Diagnosis or CI reproduction of the local Windows WebView2 Tauri-test loader failure.
 - Production threat-database signing public-key release management and removal of the development trust root.
+- Private collectors, managed raw/verified storage, approved real-source rights
+  decisions, an offline/HSM signer, and TUF-backed publication.
 
 ## Areas that do not provide protection yet
 

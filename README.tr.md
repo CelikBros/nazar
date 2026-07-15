@@ -27,6 +27,7 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
 - [Yerel IPC protokolü](docs/ipc-protocol.tr.md)
 - [Tehdit veritabanı paket formatı](docs/threat-database-format.tr.md)
 - [Tehdit veritabanı güncelleme güven tasarımı](docs/threat-database-update-trust.tr.md)
+- [Tehdit verisi üretim hattı](docs/threat-data-pipeline.tr.md)
 - [Güncel geliştirme durumu](docs/status.tr.md)
 - [Üçüncü taraf tehdit verisi politikası](docs/third-party-data-policy.tr.md)
 - [Geliştirme tarama örneği](examples/development/README.tr.md)

@@ -43,6 +43,8 @@ anahtar değiştirilecektir.
 Production metadata, korumalı durum, etkinleştirme ve rollback sınırı
 [tehdit veritabanı güncelleme güven tasarımında](threat-database-update-trust.tr.md)
 tanımlanır.
+Özel toplayıcı, deterministik build, harici imzalama ve yayınlama sınırı
+[tehdit verisi üretim hattında](threat-data-pipeline.tr.md) tanımlanır.
 
 ## Değişmez güvenlik kuralları
 
@@ -59,8 +61,11 @@ tanımlanır.
 
 Masaüstü uygulaması, ortak Rust çekirdeği ve Agent bu depoda tutulur. API anahtarı
 gerektiren veri toplama işleri, ham zararlı yazılım örnekleri ve çevrimdışı imzalama
-anahtarları bu depoya girmez. İstemcilere yalnızca kökeni izlenebilir, derlenmiş ve
-kriptografik olarak doğrulanabilir Ergenekon veri paketleri ulaşır.
+anahtarları bu depoya girmez. Bu depo ağ erişimsiz veritabanı builder sözleşmelerini ve
+zararsız sentetik fixture'ları içerebilir; sağlayıcı kimlik bilgilerini, gerçek feed
+snapshot'larını, zararlı örneklerini veya özel-anahtar imzalama işlemlerini içermez.
+İstemcilere yalnızca kökeni izlenebilir, derlenmiş ve kriptografik olarak doğrulanabilir
+Ergenekon veri paketleri ulaşır.
 
 ## Platform yönü
 

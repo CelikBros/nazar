@@ -14,6 +14,15 @@ Son güncelleme: 15 Temmuz 2026
 - Kesin SHA-256 eşleşmesi yapan bellek içi tehdit indeksi.
 - Kanonik veri gösterimi, kaynak kökeni, Ed25519 `verify_strict` kontrolü ve kesin paket
   baytları üzerinde SHA-256 kimliği sağlayan imzalı paket okuyucusu.
+- Katı kaynak/lisans ve normalize-gösterge sözleşmeleri, deterministik yayın hazırlığı ve
+  özel anahtar kabul etmeyen harici imzalama arayüzü bulunan ağ erişimsiz
+  `ergenekon-db-builder` sınırı. Bu bir build altyapısıdır; production feed veya imzalama
+  servisi değildir. Ayrıntılar için
+  [tehdit verisi üretim hattına](threat-data-pipeline.tr.md) bakın.
+- Kesin artifact kökenini koruyan ve yalnızca inceleme-gerekli adaylar üreten, sınırlı ve
+  ağ erişimsiz ClamAV `.hsb` SHA-256 içe aktarıcısı. Eski hash'ler, wildcard kayıtları,
+  desen imzaları, bytecode ve CVD/CLD açma bu adapter'ın dışındadır; örnek ClamAV kaynağı
+  açık haklar onaylanana kadar devre dışı kalır.
 - Bozulmamış etkin store yayın sırasına göre artmayan paketlerin reddedilmesi.
 - Doğrulanmış paket için staging, ikinci doğrulama, etkinleştirme, yarım işlem toparlama
   ve store düzeyinde son-bilinen-iyi rollback primitive'i. Agent yeniden başlatma hatası
@@ -46,9 +55,11 @@ Windows yerel Agent süreci gerçek IPC üzerinden sağlık yanıtı vermiş ve 
 olduğu için bu sonuç yalnızca hash hesaplandığını ve bilinen eşleşme olmadığını
 gösterir; dosyanın güvenli olduğu iddia edilmez. Otomatik uçtan uca test ayrıca
 zararsız geliştirme örneğini etkinleştirir ve eş metin dosyasının taranmasıyla
-beklenen kesin hash tespitinin üretildiğini doğrular. Ortak Rust temeli şu anda 39
-testten geçmektedir. Windows standalone sürümü Vite portu kapalıyken açılmış ve
-pencerenin normal kapatılmasının Agent yan sürecini sonlandırdığı doğrulanmıştır.
+beklenen kesin hash tespitinin üretildiğini doğrular. Tauri dışındaki 89 Rust testinin
+tamamı ve workspace Clippy denetimleri geçmektedir. Bu Windows makinesinde 12 Tauri
+birim testi, testler başlamadan yerel WebView2 test-loader entry-point hatasıyla
+engellenmektedir; optimize standalone uygulama yine de derlenmekte, Vite portu kapalı
+olarak açılmakta ve normal pencere kapanışında Agent yan sürecini sonlandırmaktadır.
 
 ## Devam eden iş
 
@@ -58,7 +69,10 @@ pencerenin normal kapatılmasının Agent yan sürecini sonlandırdığı doğru
   [güncelleme güven tasarımında](threat-database-update-trust.tr.md) belgelenmiştir.
 - Gelecekteki ayrıcalıklı servis için kurulumla yönetilen izinli kullanıcı SID politikası.
 - Dizin sonuçlarının arayüzde kademeli gösterimi.
+- Yerel Windows WebView2 Tauri-test loader hatasının tanılanması veya CI'da yeniden üretilmesi.
 - Production tehdit veritabanı imzalama public key'inin release yönetimi ve development trust root'un kaldırılması.
+- Özel toplayıcılar, yönetilen raw/verified saklama, onaylı gerçek-kaynak hak kararları,
+  çevrimdışı/HSM imzalayıcı ve TUF destekli yayınlama.
 
 ## Henüz koruma sağlamayan alanlar
 
