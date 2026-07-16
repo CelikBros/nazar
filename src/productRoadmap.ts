@@ -42,7 +42,10 @@ export type RoadmapIcon =
   | "quarantine"
   | "scan"
   | "shield"
+  | "sparkles"
   | "vpn";
+
+export type ProductAreaId = "security" | "network" | "intelligence" | "activity";
 
 export type RoadmapPhase = {
   id: RoadmapPhaseId;
@@ -61,6 +64,14 @@ export type RoadmapModule = {
   icon: RoadmapIcon;
   nameKey: TranslationKey;
   descriptionKey: TranslationKey;
+};
+
+type ProductAreaDefinition<Id extends ProductAreaId = ProductAreaId> = {
+  id: Id;
+  icon: RoadmapIcon;
+  nameKey: TranslationKey;
+  descriptionKey: TranslationKey;
+  moduleIds: readonly RoadmapModuleId[];
 };
 
 export const roadmapPhases = [
@@ -231,11 +242,53 @@ export const roadmapModules = [
     id: "intelligence",
     phaseId: "M7",
     state: "planned",
-    icon: "activity",
+    icon: "sparkles",
     nameKey: "roadmapIntelligenceName",
     descriptionKey: "roadmapIntelligenceDescription",
   },
 ] as const satisfies readonly RoadmapModule[];
+
+export const productAreas = [
+  {
+    id: "security",
+    icon: "shield",
+    nameKey: "productAreaSecurityName",
+    descriptionKey: "productAreaSecurityDescription",
+    moduleIds: [
+      "on_demand_scan",
+      "threat_database",
+      "detection_depth",
+      "realtime",
+      "quarantine",
+    ],
+  },
+  {
+    id: "network",
+    icon: "vpn",
+    nameKey: "productAreaNetworkName",
+    descriptionKey: "productAreaNetworkDescription",
+    moduleIds: ["firewall", "vpn"],
+  },
+  {
+    id: "intelligence",
+    icon: "sparkles",
+    nameKey: "roadmapIntelligenceName",
+    descriptionKey: "productAreaIntelligenceDescription",
+    moduleIds: ["intelligence"],
+  },
+  {
+    id: "activity",
+    icon: "activity",
+    nameKey: "productAreaActivityName",
+    descriptionKey: "productAreaActivityDescription",
+    moduleIds: ["activity"],
+  },
+] as const satisfies readonly [
+  ProductAreaDefinition<"security">,
+  ProductAreaDefinition<"network">,
+  ProductAreaDefinition<"intelligence">,
+  ProductAreaDefinition<"activity">,
+];
 
 export const roadmapShortcuts = [
   { moduleId: "threat_database", phaseId: "M3", labelKey: "roadmapThreatDatabaseName", icon: "database", milestone: "M3" },
@@ -256,9 +309,36 @@ export const roadmapShortcuts = [
 
 type DefinedRoadmapPhaseId = (typeof roadmapPhases)[number]["id"];
 type DefinedRoadmapModuleId = (typeof roadmapModules)[number]["id"];
+type DefinedProductAreaId = (typeof productAreas)[number]["id"];
 
 /** Build-time guards: deleting any promised phase or module breaks TypeScript compilation. */
 export const roadmapPhaseCatalogIsComplete:
   Exclude<RoadmapPhaseId, DefinedRoadmapPhaseId> extends never ? true : never = true;
 export const roadmapModuleCatalogIsComplete:
   Exclude<RoadmapModuleId, DefinedRoadmapModuleId> extends never ? true : never = true;
+export const productAreaIdCatalogIsComplete:
+  Exclude<ProductAreaId, DefinedProductAreaId> extends never
+    ? Exclude<DefinedProductAreaId, ProductAreaId> extends never
+      ? true
+      : never
+    : never = true;
+
+type UserFacingModuleId =
+  | "on_demand_scan"
+  | "threat_database"
+  | "activity"
+  | "detection_depth"
+  | "realtime"
+  | "quarantine"
+  | "firewall"
+  | "vpn"
+  | "intelligence";
+type ProductAreaModuleId = (typeof productAreas)[number]["moduleIds"][number];
+
+/** Build-time guard: every user-facing capability belongs to a visible product area. */
+export const productAreaCatalogIsComplete:
+  Exclude<UserFacingModuleId, ProductAreaModuleId> extends never
+    ? Exclude<ProductAreaModuleId, UserFacingModuleId> extends never
+      ? true
+      : never
+    : never = true;

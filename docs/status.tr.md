@@ -55,9 +55,19 @@ Son güncelleme: 16 Temmuz 2026
 - IPC protokolü v3 Agent sağlık yanıtı; sürüm ve imza sayısına ek olarak etkin paketin
   `releaseSequence` değerini ve kesin paket SHA-256 kimliğini bildirir.
 - Paket etkinleştirmeyi ve kesin hash tespitini uçtan uca doğrulayan zararsız, imzalı geliştirme örneği.
-- V3 masaüstü komuta merkezi: sabit Ana Sayfa ve Tarama çalışma alanları, mevcut duruma göre tek bir birincil eylem ve çalışan işlemleri planlanan ürün modüllerinden ayıran işlevsel Yol Haritası çalışma alanı.
+- Ana Sayfa ve Tarama çalışma alanları sabit; mevcut duruma göre tek ana eylem sunan,
+  Güvenlik, Ağ ve Gizlilik, Ergenekon Zekâsı, Etkinlik Merkezi ve Yol Haritası katalog
+  sayfalarına sahip yumuşak masaüstü komuta merkezi.
 - M0–M7 güvenlik kapıları ile tehdit veritabanı, algılama derinliği, gerçek zamanlı koruma, karantina, firewall, VPN, etkinlik kapsamı ve Ergenekon zekâsını görünür tutan; planlanan hiçbir modülü etkin koruma gibi sunmayan sürümlü ürün kataloğu.
-- Desteklenen en küçük `980x680` görünümde Ana Sayfa, Tarama ve Yol Haritası için sayfa düzeyinde kaydırma yoktur; uzun tarama sonuçları kendi panelinde kaydırılır.
+- Kullanıcıya dönük bütün yetenekleri dört görünür ürün alanından birine bağlayan derleme
+  zamanı tamlık koruması; vaat edilen bir yeteneğin arayüzden çıkarılması TypeScript
+  derlemesini başarısız yapar.
+- Desteklenen en küçük 980x680 görünümde Ana Sayfa, Tarama, ürün alanı katalogları ve
+  Yol Haritası için sayfa düzeyinde kaydırma yoktur; uzun sonuçlar kendi panelinde
+  kaydırılır.
+- Yerel düzeni, erişilebilirliği, özgünlük sınırını ve M7 AI planlarının etkin koruma
+  gibi gösterilemeyeceğini tanımlayan iki dilli
+  [masaüstü arayüz sözleşmesi](interface-design.tr.md).
 - Kullanıcı arayüzü mevcut yöntemi açıkça kesin SHA-256 bilinen-hash eşleştirmesi olarak tanımlar; eşleşme bulunmaması dosyanın güvenli olduğu iddiasına dönüştürülmez.
 - Tarama sorunları ve hataları için kararlı, yerelleştirilmiş özet etiketleri; etkilenen yollar sonuçlarda kalırken ham hata kodları ve alt katman mesajları yalnızca Teknik ayrıntılar altında gösterilir. Eksik, iptal edilmiş veya sınır nedeniyle kesilmiş taramalar yeşil başarı durumu olarak gösterilmez.
 - Durum denetimi, eksik veritabanı kurulumu, isteğe bağlı tarama hazırlığı, bozulmuş durum ve kullanılamayan Agent'ı ayıran dürüst kullanıcı hazırlık modeli; çalışan Agent etkin yerel paketle aynı sıfırdan büyük veritabanı sürümünü, imza sayısını, `releaseSequence` değerini ve kesin paket SHA-256 kimliğini bildirmeden tarama eylemleri açılmaz.

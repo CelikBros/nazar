@@ -138,5 +138,8 @@ jobs:
       - name: Run Rust lints / Rust lintlerini çalıştır
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Verify interface contract / Arayüz sözleşmesini doğrula
+        run: npm run test:interface-contract
+
       - name: Build frontend / Arayüzü derle
         run: npm run build

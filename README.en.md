@@ -10,6 +10,10 @@ This repository currently contains the first desktop foundation of the product.
 - Tauri 2 desktop shell
 - Unprivileged React and TypeScript user interface
 - Built-in Turkish and English interface infrastructure
+- Fixed desktop command center with Security, Network & Privacy, Ergenekon
+  Intelligence, and Activity Center product areas
+- A single typed catalog that prevents promised user capabilities from disappearing
+  from the interface
 - Language-neutral, typed status model provided by Rust
 - Separate Ergenekon Agent process and versioned local IPC protocol
 - First bounded file/directory scan core with SHA-256 matching
@@ -23,6 +27,7 @@ This repository currently contains the first desktop foundation of the product.
 
 - [Initial architecture](docs/architecture.en.md)
 - [Development roadmap](docs/roadmap.en.md)
+- [Desktop interface contract](docs/interface-design.en.md)
 - [Threat model](docs/threat-model.en.md)
 - [Local IPC protocol](docs/ipc-protocol.en.md)
 - [Threat database package format](docs/threat-database-format.en.md)

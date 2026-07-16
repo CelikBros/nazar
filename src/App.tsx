@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { detectLanguage, translate, type Language, type TranslationKey } from "./i18n";
 import {
+  productAreas,
   roadmapModules,
   roadmapPhases,
-  roadmapShortcuts,
+  type ProductAreaId,
   type RoadmapModuleId,
   type RoadmapModuleState,
   type RoadmapPhaseId,
@@ -14,7 +15,7 @@ import "./App.css";
 
 type ModuleId = "scanner" | "realtime" | "firewall" | "vpn";
 type ModuleState = "in_development" | "planned";
-type PageId = "home" | "scan" | "roadmap";
+type PageId = "home" | "scan" | ProductAreaId | "roadmap";
 type HomeStatus = "checking" | "database_required" | "ready" | "offline" | "degraded";
 type ReadinessState = "checking" | "ready" | "warning" | "error";
 type ScanUiState = "idle" | "selecting" | "queued" | "running" | "cancellation_requested";
@@ -152,42 +153,21 @@ type IconName =
   | "scan"
   | "settings"
   | "shield"
+  | "sparkles"
   | "vpn";
 
 const navigation: Array<{
-  id: "home" | "scan";
+  id: "home" | ProductAreaId;
   labelKey: TranslationKey;
   icon: IconName;
+  milestone?: string;
 }> = [
   { id: "home", labelKey: "navHome", icon: "home" },
-  { id: "scan", labelKey: "navScan", icon: "scan" },
+  { id: "security", labelKey: "navSecurity", icon: "shield" },
+  { id: "network", labelKey: "navNetwork", icon: "vpn" },
+  { id: "intelligence", labelKey: "navIntelligence", icon: "sparkles", milestone: "M7" },
+  { id: "activity", labelKey: "navActivity", icon: "activity" },
 ];
-
-const moduleContent: Record<
-  ModuleId,
-  { icon: IconName; nameKey: TranslationKey; descriptionKey: TranslationKey }
-> = {
-  scanner: {
-    icon: "scan",
-    nameKey: "moduleScannerName",
-    descriptionKey: "moduleScannerDescription",
-  },
-  realtime: {
-    icon: "shield",
-    nameKey: "moduleRealtimeName",
-    descriptionKey: "moduleRealtimeDescription",
-  },
-  firewall: {
-    icon: "firewall",
-    nameKey: "moduleFirewallName",
-    descriptionKey: "moduleFirewallDescription",
-  },
-  vpn: {
-    icon: "vpn",
-    nameKey: "moduleVpnName",
-    descriptionKey: "moduleVpnDescription",
-  },
-};
 
 const roadmapPhaseStateKeys: Record<RoadmapPhaseState, TranslationKey> = {
   completed: "roadmapPhaseCompleted",
@@ -290,6 +270,13 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
       </>
     ),
     shield: <path d="M12 3 4.5 6v5.5c0 4.6 3.2 8 7.5 9.5 4.3-1.5 7.5-4.9 7.5-9.5V6L12 3Zm-3 9h6" />,
+    sparkles: (
+      <>
+        <path d="m12 3 1.25 3.35L16.6 7.6l-3.35 1.25L12 12.2l-1.25-3.35L7.4 7.6l3.35-1.25L12 3Z" />
+        <path d="m18.2 13.2.8 2.05 2.05.8-2.05.8-.8 2.05-.8-2.05-2.05-.8 2.05-.8.8-2.05Z" />
+        <path d="m5.3 13.8.65 1.65 1.65.65-1.65.65-.65 1.65-.65-1.65-1.65-.65 1.65-.65.65-1.65Z" />
+      </>
+    ),
     vpn: (
       <>
         <circle cx="12" cy="12" r="9" />
@@ -341,6 +328,7 @@ function App() {
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const homeTitleRef = useRef<HTMLHeadingElement>(null);
   const scanTitleRef = useRef<HTMLHeadingElement>(null);
+  const areaTitleRef = useRef<HTMLHeadingElement>(null);
   const roadmapTitleRef = useRef<HTMLHeadingElement>(null);
   const roadmapPhaseTitleRef = useRef<HTMLHeadingElement>(null);
   const previousPageRef = useRef<PageId>(activePage);
@@ -577,7 +565,9 @@ function App() {
         ? homeTitleRef.current
         : activePage === "scan"
           ? scanTitleRef.current
-          : roadmapTitleRef.current;
+          : activePage === "roadmap"
+            ? roadmapTitleRef.current
+            : areaTitleRef.current;
     title?.focus({ preventScroll: true });
   }, [activePage]);
 
@@ -727,6 +717,13 @@ function App() {
   const selectedRoadmapModules = selectedRoadmapPhase.moduleIds
     .map((moduleId) => roadmapModules.find((module) => module.id === moduleId))
     .filter((module): module is (typeof roadmapModules)[number] => Boolean(module));
+  const selectedProductArea = productAreas.find((area) => area.id === activePage);
+  const selectedAreaModules = (selectedProductArea?.moduleIds ?? [])
+    .map((moduleId) => roadmapModules.find((module) => module.id === moduleId))
+    .filter((module): module is (typeof roadmapModules)[number] => Boolean(module));
+  const showAreaDatabaseFeedback =
+    selectedProductArea?.id === "security" &&
+    (databaseActivation !== null || databaseError !== null);
 
   const openRoadmap = (
     phaseId: RoadmapPhaseId = "M4",
@@ -737,6 +734,30 @@ function App() {
     setActivePage("roadmap");
     setSidebarOpen(false);
   };
+
+  const openProductArea = (areaId: ProductAreaId) => {
+    setActivePage(areaId);
+    setSidebarOpen(false);
+  };
+
+  const runAreaModuleAction = (moduleId: RoadmapModuleId, phaseId: RoadmapPhaseId | null) => {
+    if (moduleId === "on_demand_scan") {
+      setActivePage("scan");
+      return;
+    }
+    if (moduleId === "threat_database") {
+      void activateDatabasePackage();
+      return;
+    }
+    openRoadmap(phaseId ?? "M4", moduleId);
+  };
+
+  const activePageTitleKey: TranslationKey =
+    activePage === "scan"
+      ? "scanWorkspace"
+      : activePage === "roadmap"
+        ? "navRoadmap"
+        : selectedProductArea?.nameKey ?? "overview";
 
   const runHomeAction = () => {
     if (scanIsActive) {
@@ -766,7 +787,7 @@ function App() {
         </div>
 
         <nav aria-label={t("securityCenter")} className="navigation">
-          {navigation.map((item) => {
+          {navigation.filter((item) => item.id === "home").map((item) => {
             const isActive = item.id === activePage;
             return (
               <button
@@ -785,6 +806,24 @@ function App() {
             );
           })}
 
+          <div className="navigation__group-label">{t("productNavigationGroup")}</div>
+          {navigation.filter((item) => item.id !== "home").map((item) => {
+            const isActive = item.id === activePage;
+            return (
+              <button
+                aria-current={isActive ? "page" : undefined}
+                className={`navigation__item ${isActive ? "navigation__item--active" : ""}`}
+                key={item.labelKey}
+                onClick={() => openProductArea(item.id as ProductAreaId)}
+                type="button"
+              >
+                <Icon name={item.icon} />
+                <span>{t(item.labelKey)}</span>
+                {item.milestone && <small className="navigation__milestone">{item.milestone}</small>}
+              </button>
+            );
+          })}
+
           <div className="navigation__group-label">{t("roadmapNavigationGroup")}</div>
           <button
             aria-current={activePage === "roadmap" ? "page" : undefined}
@@ -795,26 +834,6 @@ function App() {
             <Icon name="activity" />
             <span>{t("navRoadmap")}</span>
           </button>
-
-          <div className="roadmap-shortcuts" aria-label={t("roadmapNavigationGroup")}>
-            {roadmapShortcuts.map((item) => {
-              const isSelected =
-                activePage === "roadmap" && roadmapModule === item.moduleId;
-              return (
-                <button
-                  aria-pressed={isSelected}
-                  className={`roadmap-shortcut ${isSelected ? "roadmap-shortcut--active" : ""}`}
-                  key={item.moduleId}
-                  onClick={() => openRoadmap(item.phaseId, item.moduleId)}
-                  type="button"
-                >
-                  <Icon name={item.icon} size={15} />
-                  <span>{t(item.labelKey)}</span>
-                  <small>{item.milestone}</small>
-                </button>
-              );
-            })}
-          </div>
         </nav>
 
         <div className="sidebar__footer">
@@ -849,15 +868,7 @@ function App() {
             <Icon name="menu" />
           </button>
           <div className="topbar__copy">
-            <strong>
-              {t(
-                activePage === "scan"
-                  ? "scanWorkspace"
-                  : activePage === "roadmap"
-                    ? "navRoadmap"
-                    : "overview",
-              )}
-            </strong>
+            <strong>{t(activePageTitleKey)}</strong>
           </div>
           <div
             aria-live="polite"
@@ -960,8 +971,8 @@ function App() {
                 <section className="console-panel module-panel" aria-labelledby="modules-title">
                   <div className="panel-title">
                     <div>
-                      <span>{t("scopeOfVersion")}</span>
-                      <h2 id="modules-title">{t("protectionModules")}</h2>
+                      <span>{t("productAreasEyebrow")}</span>
+                      <h2 id="modules-title">{t("productAreasTitle")}</h2>
                     </div>
                     <button
                       className="panel-link"
@@ -973,30 +984,29 @@ function App() {
                     </button>
                   </div>
 
-                  <div className="module-grid">
-                    {snapshot.modules.map((module) => {
-                      const content = moduleContent[module.id];
-                      return (
-                        <article className="module-card" key={module.id}>
-                          <div className={`module-card__icon module-card__icon--${module.state}`}>
-                            <Icon name={content.icon} size={20} />
-                          </div>
-                          <div className="module-card__body">
-                            <h3>{t(content.nameKey)}</h3>
-                            <p>{t(content.descriptionKey)}</p>
-                          </div>
-                          <span className={`state-badge state-badge--${module.state}`}>
-                            {t(module.state === "in_development" ? "stateFoundation" : "statePlanned")}
-                          </span>
-                        </article>
-                      );
-                    })}
+                  <div className="product-area-grid">
+                    {productAreas.map((area) => (
+                      <button
+                        className={`product-area-card product-area-card--${area.id}`}
+                        key={area.id}
+                        onClick={() => openProductArea(area.id)}
+                        type="button"
+                      >
+                        <div className="product-area-card__icon">
+                          <Icon name={area.icon} size={20} />
+                        </div>
+                        <div className="product-area-card__copy">
+                          <h3>{t(area.nameKey)}</h3>
+                          <p>{t(area.descriptionKey)}</p>
+                        </div>
+                        <div className="product-area-card__footer">
+                          <span>{t("productAreaModuleCount", { count: area.moduleIds.length })}</span>
+                          <Icon name="chevron" size={14} />
+                        </div>
+                      </button>
+                    ))}
                   </div>
 
-                  <div className="scope-note">
-                    <Icon name="shield" size={17} />
-                    <p>{t("scopeOfVersionDescription")}</p>
-                  </div>
                 </section>
 
                 <section className="console-panel health-panel" aria-labelledby="health-title">
@@ -1273,7 +1283,7 @@ function App() {
                 </section>
               </div>
             </div>
-          ) : (
+          ) : activePage === "roadmap" ? (
             <div className="page page--roadmap">
               <div className="page-heading roadmap-heading">
                 <span>{t("roadmapEyebrow")}</span>
@@ -1380,7 +1390,114 @@ function App() {
                 </section>
               </div>
             </div>
-          )}
+          ) : selectedProductArea ? (
+            <div className={`page page--area page--area-${selectedProductArea.id}`}>
+              <div className="page-heading area-heading">
+                <span>{t("productAreaEyebrow")}</span>
+                <h1 id={`area-title-${selectedProductArea.id}`} ref={areaTitleRef} tabIndex={-1}>
+                  {t(selectedProductArea.nameKey)}
+                </h1>
+                <p>{t(selectedProductArea.descriptionKey)}</p>
+              </div>
+
+              <section
+                aria-labelledby={`area-title-${selectedProductArea.id}`}
+                className={`console-panel area-workbench ${
+                  showAreaDatabaseFeedback ? "area-workbench--has-feedback" : ""
+                }`}
+              >
+                <header className="area-workbench__header">
+                  <div className={`area-emblem area-emblem--${selectedProductArea.id}`}>
+                    <Icon name={selectedProductArea.icon} size={24} />
+                  </div>
+                  <div>
+                    <span>{t("productAreasEyebrow")}</span>
+                    <strong>
+                      {t("productAreaModuleCount", { count: selectedAreaModules.length })}
+                    </strong>
+                  </div>
+                  <button className="panel-link" onClick={() => openRoadmap()} type="button">
+                    {t("openRoadmap")}
+                    <Icon name="chevron" size={14} />
+                  </button>
+                </header>
+
+                {selectedProductArea.id === "intelligence" && (
+                  <div className="intelligence-boundary">
+                    <div className="intelligence-boundary__icon">
+                      <Icon name="sparkles" size={21} />
+                    </div>
+                    <div>
+                      <strong>{t("intelligenceBoundaryTitle")}</strong>
+                      <p>{t("intelligenceBoundaryDescription")}</p>
+                    </div>
+                    <span>M7 · {t("roadmapModulePlanned")}</span>
+                  </div>
+                )}
+
+                {showAreaDatabaseFeedback && (
+                  <div className="health-feedback area-feedback">
+                    {databaseActivation &&
+                      renderDatabaseActivation(databaseActivation, language, t)}
+                    {databaseError && (
+                      <>
+                        <p className="inline-error" role="alert">
+                          {t("databaseOperationFailed")}
+                        </p>
+                        {renderTechnicalError(databaseError, t)}
+                      </>
+                    )}
+                  </div>
+                )}
+
+                <div
+                  className={`area-module-grid area-module-grid--${selectedProductArea.id}`}
+                >
+                  {selectedAreaModules.map((module) => (
+                    <article
+                      className={`area-module area-module--${module.state}`}
+                      data-state={module.state}
+                      key={module.id}
+                    >
+                      <div className="area-module__topline">
+                        <div className="area-module__icon">
+                          <Icon name={module.icon} size={22} />
+                        </div>
+                        <span className={`roadmap-status roadmap-status--${module.state}`}>
+                          {t(roadmapModuleStateKeys[module.state])}
+                        </span>
+                      </div>
+                      <div className="area-module__copy">
+                        <small>{module.phaseId ?? "—"}</small>
+                        <h2>{t(module.nameKey)}</h2>
+                        <p>{t(module.descriptionKey)}</p>
+                      </div>
+                      <button
+                        className="area-module__action"
+                        disabled={
+                          module.id === "threat_database" &&
+                          (databaseState === "running" || scanState !== "idle")
+                        }
+                        onClick={() => runAreaModuleAction(module.id, module.phaseId)}
+                        type="button"
+                      >
+                        {module.id === "on_demand_scan"
+                          ? t("openScan")
+                          : module.id === "threat_database"
+                            ? t(
+                                databaseState === "running"
+                                  ? "databaseActivating"
+                                  : "selectDatabasePackage",
+                              )
+                            : t("viewRoadmapDetail")}
+                        <Icon name="chevron" size={14} />
+                      </button>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            </div>
+          ) : null}
         </div>
       </main>
     </div>

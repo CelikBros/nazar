@@ -1,0 +1,74 @@
+# Ergenekon desktop interface contract
+
+[Türkçe](interface-design.tr.md)
+
+Status: implemented foundation, July 16, 2026
+
+## Objective
+
+Ergenekon should feel like a calm native security console, not a vertically stacked
+website. Competitive products may inform usability research, but their trade dress,
+illustrations, icons, wording, and screen composition are not copied. The interface
+uses Ergenekon's own dark ink surfaces, turquoise protection signal, and a restrained
+violet signal for the planned intelligence layer.
+
+The interface must communicate product truth before marketing:
+
+- a visible capability is not necessarily active protection;
+- working, in-development, next, planned, and unscoped states are distinct;
+- a known-hash miss is never described as proof that a file is safe;
+- Ergenekon Intelligence remains an M7 plan until its measurement gate passes.
+
+## Information architecture
+
+| Area | User-facing capabilities | Current presentation |
+| --- | --- | --- |
+| Home | Overall readiness, primary action, product-area overview, system health | Fixed overview |
+| Security | On-demand scan, threat database, detection depth, real-time protection, quarantine | One catalog page with a truthful state per capability |
+| Network & Privacy | Firewall and VPN | Planned capabilities, linked to their roadmap evidence |
+| Ergenekon Intelligence | Signature, static, behavior, reputation, and measured ML correlation | M7 planned; never shown as active AI protection |
+| Activity Center | Local events, scan history, and auditable decisions | Scope not yet complete |
+| Roadmap | M0 through M7 gates and technical foundations | Complete catalog and dependencies |
+
+src/productRoadmap.ts is the single user-facing catalog. A TypeScript build-time guard
+fails if any promised user capability is removed from the four product areas. The
+backend dashboard snapshot remains runtime evidence; it does not define the complete
+product promise.
+
+## AI boundary
+
+Ergenekon is designed to become AI-assisted, not AI-dependent. The planned decision
+stack combines deterministic signatures and rules, static features, behavior signals,
+optional reputation, and measured machine-learning output. A model must expose its
+evidence and confidence and must not autonomously delete a file. Early response policy
+should prefer review or reversible quarantine when evidence is uncertain.
+
+The interface therefore labels the intelligence area M7 · Planned. Pink or violet is
+only a roadmap signal; it must not imply that an AI protection engine is running.
+
+## Desktop layout contract
+
+- The application shell owns the viewport and the document body does not scroll at the
+  supported desktop size.
+- The default Tauri window is 1180x760; the supported minimum is 980x680.
+- A dense-height layout reduces spacing and card dimensions before enabling document
+  scrolling. The height fallback begins only below the supported desktop envelope.
+- Long scan results, technical diagnostics, roadmap modules, and large capability
+  collections may scroll inside their bounded panel.
+- Sidebar navigation remains fixed and exposes every product area without a long list
+  of disabled pseudo-controls.
+- Narrow browser previews use an off-canvas sidebar and a one-column fallback.
+
+## Accessibility and security
+
+Keyboard focus movement, visible focus styles, ARIA current/pressed/live semantics,
+reduced-motion behavior, forced-color markers, local-only assets, and the strict Tauri
+content security policy remain required. Planned cards navigate to evidence or roadmap
+details instead of presenting a nonfunctional toggle.
+
+## Verification
+
+The current gate includes the strict TypeScript/Vite production build and a standalone
+Tauri smoke test at the default window size. A future frontend test milestone should
+add mocked-IPC unit tests, role-based keyboard tests, and screenshot/overflow checks at
+1180x760 and 980x680.

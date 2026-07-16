@@ -1,0 +1,74 @@
+# Ergenekon masaüstü arayüz sözleşmesi
+
+[English](interface-design.en.md)
+
+Durum: temel uygulandı, 16 Temmuz 2026
+
+## Amaç
+
+Ergenekon, dikey olarak uzayan bir web sayfası değil; sakin bir yerel güvenlik konsolu
+gibi hissettirmelidir. Rakip ürünler kullanılabilirlik araştırmasına katkı sağlayabilir;
+ancak onların görsel kimliği, çizimleri, ikonları, metinleri ve ekran kompozisyonları
+kopyalanmaz. Arayüz; Ergenekon'a özgü koyu mürekkep yüzeyleri, turkuaz koruma sinyali ve
+planlanan zekâ katmanı için ölçülü bir mor sinyal kullanır.
+
+Arayüz, pazarlamadan önce ürün gerçeğini anlatmalıdır:
+
+- görünür bir yetenek mutlaka etkin koruma anlamına gelmez;
+- çalışan, geliştirilen, sıradaki, planlanan ve kapsamı tanımsız durumlar ayrıdır;
+- bilinen hash eşleşmesinin bulunmaması dosyanın güvenli olduğunun kanıtı gibi sunulmaz;
+- Ergenekon Zekâsı, ölçüm kapısını geçene kadar M7 planı olarak kalır.
+
+## Bilgi mimarisi
+
+| Alan | Kullanıcıya dönük yetenekler | Mevcut sunum |
+| --- | --- | --- |
+| Ana Merkez | Genel hazırlık, ana eylem, ürün alanları ve sistem sağlığı | Sabit genel bakış |
+| Güvenlik | İsteğe bağlı tarama, tehdit veritabanı, algılama derinliği, gerçek zamanlı koruma ve karantina | Her yeteneğin gerçek durumunu gösteren tek katalog sayfası |
+| Ağ ve Gizlilik | Güvenlik duvarı ve VPN | Yol haritası kanıtına bağlı planlı yetenekler |
+| Ergenekon Zekâsı | İmza, statik analiz, davranış, itibar ve ölçülmüş ML korelasyonu | M7 planlandı; etkin AI koruması gibi gösterilmez |
+| Etkinlik Merkezi | Yerel olaylar, tarama geçmişi ve denetlenebilir kararlar | Kapsam henüz tamamlanmadı |
+| Yol Haritası | M0–M7 kapıları ve teknik temeller | Tam katalog ve bağımlılıklar |
+
+src/productRoadmap.ts, kullanıcıya dönük tek katalog kaynağıdır. Vaat edilen herhangi
+bir kullanıcı yeteneği dört ürün alanından çıkarılırsa TypeScript derleme zamanı
+koruması başarısız olur. Backend dashboard özeti çalışma zamanı kanıtıdır; ürünün
+tamamına ilişkin vaadi tanımlamaz.
+
+## AI sınırı
+
+Ergenekon, AI'ya bağımlı değil AI destekli olacak şekilde tasarlanır. Planlanan karar
+zinciri; deterministik imza ve kuralları, statik özellikleri, davranış sinyallerini,
+isteğe bağlı itibarı ve ölçülmüş makine öğrenmesi çıktısını birleştirir. Model, kanıtını
+ve güven düzeyini açıklamalı; tek başına dosya silmemelidir. İlk müdahale politikası,
+kanıt belirsiz olduğunda inceleme veya geri alınabilir karantinayı tercih etmelidir.
+
+Bu nedenle arayüz zekâ alanını M7 · Planlandı olarak işaretler. Pembe veya mor yalnızca
+yol haritası sinyalidir; çalışan bir AI koruma motoru izlenimi veremez.
+
+## Masaüstü yerleşim sözleşmesi
+
+- Uygulama kabuğu görünüm alanını sahiplenir; desteklenen masaüstü boyutunda belge
+  gövdesi kaymaz.
+- Varsayılan Tauri penceresi 1180x760, desteklenen minimum boyut 980x680 değeridir.
+- Yoğun yükseklik düzeni, belge kaydırmasını açmadan önce boşlukları ve kart ölçülerini
+  küçültür. Yükseklik geri dönüşü ancak desteklenen masaüstü sınırının altında başlar.
+- Uzun tarama sonuçları, teknik tanılar, yol haritası modülleri ve büyük yetenek
+  koleksiyonları yalnızca sınırlandırılmış kendi panellerinde kayabilir.
+- Yan menü sabit kalır ve çalışmayan uzun kontrol listesi yerine bütün ürün alanlarını
+  gösterir.
+- Dar tarayıcı önizlemeleri açılır-kapanır yan menü ve tek sütun düzenine geçer.
+
+## Erişilebilirlik ve güvenlik
+
+Klavye odak hareketi, görünür odak stilleri, ARIA current/pressed/live anlamları,
+azaltılmış hareket, zorunlu renk işaretleri, yalnız yerel varlıklar ve sıkı Tauri içerik
+güvenlik politikası korunmalıdır. Planlı kartlar, çalışmayan bir anahtar göstermek yerine
+kanıta veya yol haritası ayrıntısına gider.
+
+## Doğrulama
+
+Mevcut kapı; sıkı TypeScript/Vite üretim derlemesini ve varsayılan pencere boyutunda
+bağımsız Tauri smoke testini kapsar. Gelecek frontend test aşaması; mock IPC birim
+testlerini, role dayalı klavye testlerini ve 1180x760 ile 980x680 boyutlarında ekran
+görüntüsü/taşma kontrollerini eklemelidir.

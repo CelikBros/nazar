@@ -10,6 +10,9 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
 - Tauri 2 masaüstü kabuğu
 - React ve TypeScript ile ayrıcalıksız kullanıcı arayüzü
 - Türkçe ve İngilizce yerleşik arayüz altyapısı
+- Güvenlik, Ağ ve Gizlilik, Ergenekon Zekâsı ve Etkinlik Merkezi ürün alanlarına sahip
+  sabit masaüstü komuta merkezi
+- Vaat edilen kullanıcı yeteneklerinin arayüzden kaybolmasını engelleyen tek tipli katalog
 - Rust tarafından sağlanan, dile bağımlı olmayan tipli durum modeli
 - Ayrı Ergenekon Agent süreci ve sürümlü yerel IPC protokolü
 - Sınırlı dosya/dizin okuma ve SHA-256 eşleştirmeli ilk tarama çekirdeği
@@ -23,6 +26,7 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
 
 - [Başlangıç mimarisi](docs/architecture.tr.md)
 - [Geliştirme yol haritası](docs/roadmap.tr.md)
+- [Masaüstü arayüz sözleşmesi](docs/interface-design.tr.md)
 - [Tehdit modeli](docs/threat-model.tr.md)
 - [Yerel IPC protokolü](docs/ipc-protocol.tr.md)
 - [Tehdit veritabanı paket formatı](docs/threat-database-format.tr.md)
