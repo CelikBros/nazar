@@ -44,6 +44,9 @@ const RESULT_PREVIEW_LIMIT = 8;
 type DashboardSnapshot = {
   productName: string;
   appVersion: string;
+  buildId: string;
+  releaseChannel: "development" | "preview" | "stable";
+  buildProfile: "debug" | "release";
   platform: string;
   protectionState: "setup_required";
   threatDatabase: {
@@ -671,7 +674,7 @@ function App() {
         agentReadiness === "checking"
           ? "componentChecking"
           : agentReadiness === "ready"
-            ? "componentReady"
+            ? "componentRunning"
             : "componentUnavailable",
     },
     {
@@ -837,11 +840,23 @@ function App() {
         </nav>
 
         <div className="sidebar__footer">
+          <div className="preview-notice" role="note">
+            <Icon name="shield" size={16} />
+            <div>
+              <strong>{t("developmentPreview")}</strong>
+              <span>{t("noActiveProtection")}</span>
+            </div>
+          </div>
           <div className="secure-runtime">
             <Icon name="lock" size={16} />
             <span>{t("unprivilegedInterface")}</span>
           </div>
-          <span>v{snapshot.appVersion} · {formatPlatform(snapshot.platform)}</span>
+          <span aria-label={t("buildMetadata")} className="build-metadata">
+            v{snapshot.appVersion} · {t("buildLabel")} {snapshot.buildId} ·{" "}
+            {formatReleaseChannel(snapshot.releaseChannel, t)} ·{" "}
+            {formatBuildProfile(snapshot.buildProfile, t)} ·{" "}
+            {formatPlatform(snapshot.platform)}
+          </span>
         </div>
       </aside>
 
@@ -949,6 +964,10 @@ function App() {
                     <Icon name="lock" size={14} />
                     {t("localProcessingNote")}
                   </span>
+                  <span className="preview-inline">
+                    <Icon name="shield" size={14} />
+                    {t("noActiveProtection")}
+                  </span>
                 </div>
 
                 <div className="readiness-rail" aria-label={t("protectionReadiness")}>
@@ -1028,7 +1047,7 @@ function App() {
                             {!agentStatus
                               ? t("componentChecking")
                               : agentStatus.state === "running"
-                                ? t("componentReady")
+                                ? t("componentRunning")
                                 : t("componentUnavailable")}
                           </strong>
                         </div>
@@ -1082,6 +1101,15 @@ function App() {
                       <dl className="diagnostic-grid">
                         <div><dt>{t("agentVersion")}</dt><dd>{agentStatus?.agentVersion ?? "—"}</dd></div>
                         <div><dt>{t("appVersion")}</dt><dd>{snapshot.appVersion}</dd></div>
+                        <div><dt>{t("buildId")}</dt><dd><code>{snapshot.buildId}</code></dd></div>
+                        <div>
+                          <dt>{t("releaseChannel")}</dt>
+                          <dd>{formatReleaseChannel(snapshot.releaseChannel, t)}</dd>
+                        </div>
+                        <div>
+                          <dt>{t("buildProfile")}</dt>
+                          <dd>{formatBuildProfile(snapshot.buildProfile, t)}</dd>
+                        </div>
                         <div><dt>{t("databaseVersion")}</dt><dd>{databaseStatus?.version ?? "—"}</dd></div>
                         {databaseStatus && (
                           <div className="diagnostic-grid__wide">
@@ -1715,6 +1743,22 @@ function formatPlatform(platform: string): string {
   if (normalized === "linux") return "Linux";
   if (normalized === "macos" || normalized === "darwin") return "macOS";
   return platform;
+}
+
+function formatReleaseChannel(
+  channel: DashboardSnapshot["releaseChannel"],
+  t: TranslateFn,
+): string {
+  if (channel === "stable") return t("channelStable");
+  if (channel === "preview") return t("channelPreview");
+  return t("channelDevelopment");
+}
+
+function formatBuildProfile(
+  profile: DashboardSnapshot["buildProfile"],
+  t: TranslateFn,
+): string {
+  return t(profile === "release" ? "profileRelease" : "profileDebug");
 }
 
 function formatBytes(bytes: number, language: Language): string {

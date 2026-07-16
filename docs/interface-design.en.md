@@ -14,10 +14,17 @@ violet signal for the planned intelligence layer.
 
 The interface must communicate product truth before marketing:
 
+- every page permanently identifies the application as a development preview with no
+  active endpoint protection;
 - a visible capability is not necessarily active protection;
 - working, in-development, next, planned, and unscoped states are distinct;
 - a known-hash miss is never described as proof that a file is safe;
 - Ergenekon Intelligence remains an M7 plan until its measurement gate passes.
+
+The running local Agent is described as running, not as proof that the product is
+protecting the device. A signed database may unlock the limited, user-initiated exact
+SHA-256 scan preview; real-time protection, automatic response, firewall, VPN,
+quarantine, and AI protection remain unavailable.
 
 ## Information architecture
 
@@ -58,6 +65,14 @@ only a roadmap signal; it must not imply that an AI protection engine is running
 - Sidebar navigation remains fixed and exposes every product area without a long list
   of disabled pseudo-controls.
 - Narrow browser previews use an off-canvas sidebar and a one-column fallback.
+
+## Version and build identity
+
+Every build exposes the semantic application version, a deterministic build identifier,
+the release channel, build profile, and platform. The build identifier is an explicit
+release override, the Git commit identity, or the honest local fallback when source
+control metadata is unavailable. Cargo, npm, and Tauri version values must match in CI.
+Timestamps are not used as identity because they reduce reproducibility.
 
 ## Accessibility and security
 

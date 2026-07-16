@@ -7,6 +7,10 @@ const read = (path) => readFileSync(join(repositoryRoot, path), "utf8");
 const roadmap = read("src/productRoadmap.ts");
 const app = read("src/App.tsx");
 const css = read("src/App.css");
+const i18n = read("src/i18n.ts");
+const packageVersion = JSON.parse(read("package.json")).version;
+const tauriVersion = JSON.parse(read("src-tauri/tauri.conf.json")).version;
+const cargoVersion = read("Cargo.toml").match(/version\s*=\s*"([^"]+)"/)?.[1];
 
 const expectedUserCapabilities = [
   "activity",
@@ -24,6 +28,14 @@ const expectedProductAreas = ["activity", "intelligence", "network", "security"]
 function assertContract(condition, english, turkish) {
   if (!condition) throw new Error(english + " / " + turkish);
 }
+
+assertContract(
+  Boolean(cargoVersion) &&
+    packageVersion === cargoVersion &&
+    tauriVersion === cargoVersion,
+  "Cargo, npm, and Tauri versions do not match.",
+  "Cargo, npm ve Tauri sürümleri birbiriyle eşleşmiyor.",
+);
 
 const productAreaBlock = roadmap.match(
   /export const productAreas = \[([\s\S]*?)\] as const satisfies/,
@@ -72,6 +84,17 @@ assertContract(
   "Arayüz artık tipli kataloğun tamamını göstermiyor.",
 );
 assertContract(
+  app.includes("snapshot.buildId") &&
+    app.includes("snapshot.releaseChannel") &&
+    app.includes("snapshot.buildProfile") &&
+    app.includes('t("noActiveProtection")') &&
+    app.includes('t("componentRunning")') &&
+    i18n.includes('developmentPreview: "Geliştirme önizlemesi"') &&
+    i18n.includes('noActiveProtection: "Etkin koruma yok"'),
+  "Build identity or the no-active-protection disclosure disappeared.",
+  "Build kimliği veya etkin koruma yok açıklaması kayboldu.",
+);
+assertContract(
   app.includes('selectedProductArea.id === "intelligence"') &&
     app.includes('t("roadmapModulePlanned")'),
   "The M7 intelligence boundary is no longer visibly marked as planned.",
@@ -88,19 +111,25 @@ assertContract(
 assertContract(
   css.includes(".page--area") &&
     css.includes(".area-module-grid") &&
-    css.includes(".intelligence-boundary"),
+    css.includes(".intelligence-boundary") &&
+    css.includes(".preview-notice") &&
+    css.includes(".build-metadata"),
   "Product-area layout styles are incomplete.",
   "Ürün alanı yerleşim stilleri eksik.",
 );
 assertContract(
   read("docs/interface-design.en.md").includes("AI-assisted") &&
-    read("docs/interface-design.tr.md").includes("AI destekli"),
+    read("docs/interface-design.en.md").includes("build identifier") &&
+    read("docs/interface-design.tr.md").includes("AI destekli") &&
+    read("docs/interface-design.tr.md").includes("build kimliğini"),
   "The bilingual interface contract is incomplete.",
   "İki dilli arayüz sözleşmesi eksik.",
 );
 
 console.log(
-  `Interface contract verified: ${expectedUserCapabilities.length} capabilities, ` +
+  `Interface contract verified for v${packageVersion}: ` +
+    `${expectedUserCapabilities.length} capabilities, ` +
     `${expectedProductAreas.length} areas, fixed desktop shell. ` +
-    "/ Arayüz sözleşmesi doğrulandı: 9 yetenek, 4 alan, sabit masaüstü kabuğu.",
+    `/ v${packageVersion} arayüz sözleşmesi doğrulandı: ` +
+    "9 yetenek, 4 alan, sabit masaüstü kabuğu.",
 );

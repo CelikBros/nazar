@@ -7,6 +7,9 @@ const scriptDir = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(scriptDir, "..");
 const mode = process.argv[2] === "release" ? "release" : "dev";
 const targetDirName = mode === "release" ? "release" : "debug";
+const cargoTargetRoot = process.env.CARGO_TARGET_DIR
+  ? resolve(rootDir, process.env.CARGO_TARGET_DIR)
+  : join(rootDir, "target");
 const cargoArgs = ["build", "-p", "ergenekon-agent"];
 
 if (mode === "release") {
@@ -56,7 +59,7 @@ if (!hostLine) {
 
 const hostTriple = hostLine.slice("host: ".length).trim();
 const executableName = process.platform === "win32" ? "ergenekon-agent.exe" : "ergenekon-agent";
-const sourcePath = join(rootDir, "target", targetDirName, executableName);
+const sourcePath = join(cargoTargetRoot, targetDirName, executableName);
 
 if (!existsSync(sourcePath)) {
   throw new Error(`Agent binary was not produced at ${sourcePath}`);

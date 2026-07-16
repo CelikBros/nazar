@@ -14,10 +14,17 @@ planlanan zekâ katmanı için ölçülü bir mor sinyal kullanır.
 
 Arayüz, pazarlamadan önce ürün gerçeğini anlatmalıdır:
 
+- her sayfa uygulamanın etkin uç nokta koruması sağlamayan bir geliştirme önizlemesi
+  olduğunu kalıcı biçimde belirtir;
 - görünür bir yetenek mutlaka etkin koruma anlamına gelmez;
 - çalışan, geliştirilen, sıradaki, planlanan ve kapsamı tanımsız durumlar ayrıdır;
 - bilinen hash eşleşmesinin bulunmaması dosyanın güvenli olduğunun kanıtı gibi sunulmaz;
 - Ergenekon Zekâsı, ölçüm kapısını geçene kadar M7 planı olarak kalır.
+
+Yerel Agent'ın çalışması, cihazın ürün tarafından korunduğunun kanıtı gibi değil yalnızca
+çalışan bir süreç olarak gösterilir. İmzalı bir veritabanı; sınırlı, kullanıcı başlatmalı
+tam SHA-256 tarama önizlemesini açabilir. Gerçek zamanlı koruma, otomatik müdahale,
+güvenlik duvarı, VPN, karantina ve AI koruması henüz kullanılamaz.
 
 ## Bilgi mimarisi
 
@@ -58,6 +65,14 @@ yol haritası sinyalidir; çalışan bir AI koruma motoru izlenimi veremez.
 - Yan menü sabit kalır ve çalışmayan uzun kontrol listesi yerine bütün ürün alanlarını
   gösterir.
 - Dar tarayıcı önizlemeleri açılır-kapanır yan menü ve tek sütun düzenine geçer.
+
+## Sürüm ve build kimliği
+
+Her build; semantik uygulama sürümünü, deterministik build kimliğini, sürüm kanalını,
+build profilini ve platformu gösterir. Build kimliği; açık bir yayın override değeri,
+Git commit kimliği veya kaynak kontrol bilgisi yoksa dürüst local geri dönüşüdür.
+Cargo, npm ve Tauri sürüm değerleri CI içinde aynı olmak zorundadır. Tekrarlanabilirliği
+azalttığı için tarih-saat, build kimliği olarak kullanılmaz.
 
 ## Erişilebilirlik ve güvenlik
 

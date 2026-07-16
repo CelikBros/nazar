@@ -5,6 +5,9 @@ use serde::Serialize;
 pub struct DashboardSnapshot {
     product_name: &'static str,
     app_version: &'static str,
+    build_id: &'static str,
+    release_channel: &'static str,
+    build_profile: &'static str,
     platform: &'static str,
     protection_state: ProtectionState,
     threat_database: ThreatDatabaseSummary,
@@ -79,6 +82,13 @@ impl DashboardSnapshot {
         Self {
             product_name: "Ergenekon",
             app_version: env!("CARGO_PKG_VERSION"),
+            build_id: env!("ERGENEKON_BUILD_ID"),
+            release_channel: env!("ERGENEKON_RELEASE_CHANNEL"),
+            build_profile: if cfg!(debug_assertions) {
+                "debug"
+            } else {
+                "release"
+            },
             platform: std::env::consts::OS,
             protection_state: ProtectionState::SetupRequired,
             threat_database: ThreatDatabaseSummary {
@@ -136,5 +146,19 @@ mod tests {
                 .iter()
                 .all(|module| module.state == ModuleState::Planned)
         );
+    }
+
+    #[test]
+    fn initial_snapshot_exposes_traceable_build_metadata() {
+        let snapshot = DashboardSnapshot::initial();
+
+        assert!(!snapshot.app_version.is_empty());
+        assert!(!snapshot.build_id.is_empty());
+        assert!(matches!(
+            snapshot.release_channel,
+            "development" | "preview" | "stable"
+        ));
+        assert!(matches!(snapshot.build_profile, "debug" | "release"));
+        assert!(!snapshot.platform.is_empty());
     }
 }

@@ -66,6 +66,11 @@ Last updated: July 16, 2026
 - A bilingual [desktop interface contract](interface-design.en.md) that defines the
   native layout, accessibility requirements, originality boundary, and the rule that
   M7 AI plans must never appear as active protection.
+- A persistent development-preview disclosure that states active endpoint protection is
+  unavailable, while distinguishing a running Agent from actual product protection.
+- Runtime build provenance showing the semantic version, deterministic Git/local build
+  identifier, release channel, build profile, and platform; CI also prevents Cargo,
+  npm, and Tauri version drift.
 - The user interface describes the current method explicitly as exact SHA-256 known-hash matching; a no-match result is not converted into a claim that a file is safe.
 - Stable, localized summary labels for scan issues and errors; affected paths remain in the results, while raw error codes and lower-layer messages appear only under Technical details. Incomplete, cancelled, or limit-truncated scans are not presented as green success states.
 - An honest user-facing readiness model that distinguishes status checks, missing database setup, on-demand scan readiness, degraded state, and an unavailable Agent; scan actions stay disabled until the running Agent reports the same nonzero database version, signature count, `releaseSequence`, and exact package SHA-256 identity as the activated local package.

@@ -13,6 +13,8 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
 - Güvenlik, Ağ ve Gizlilik, Ergenekon Zekâsı ve Etkinlik Merkezi ürün alanlarına sahip
   sabit masaüstü komuta merkezi
 - Vaat edilen kullanıcı yeteneklerinin arayüzden kaybolmasını engelleyen tek tipli katalog
+- Kalıcı geliştirme önizlemesi/etkin koruma yok açıklaması ile izlenebilir sürüm, build,
+  kanal, profil ve platform bilgisi
 - Rust tarafından sağlanan, dile bağımlı olmayan tipli durum modeli
 - Ayrı Ergenekon Agent süreci ve sürümlü yerel IPC protokolü
 - Sınırlı dosya/dizin okuma ve SHA-256 eşleştirmeli ilk tarama çekirdeği

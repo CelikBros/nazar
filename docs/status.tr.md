@@ -68,6 +68,11 @@ Son güncelleme: 16 Temmuz 2026
 - Yerel düzeni, erişilebilirliği, özgünlük sınırını ve M7 AI planlarının etkin koruma
   gibi gösterilemeyeceğini tanımlayan iki dilli
   [masaüstü arayüz sözleşmesi](interface-design.tr.md).
+- Etkin uç nokta korumasının bulunmadığını belirten ve çalışan Agent sürecini gerçek
+  ürün korumasından ayıran kalıcı geliştirme önizlemesi açıklaması.
+- Semantik sürümü, deterministik Git/local build kimliğini, sürüm kanalını, build
+  profilini ve platformu gösteren çalışma zamanı köken bilgisi; CI ayrıca Cargo, npm ve
+  Tauri sürümlerinin ayrışmasını engeller.
 - Kullanıcı arayüzü mevcut yöntemi açıkça kesin SHA-256 bilinen-hash eşleştirmesi olarak tanımlar; eşleşme bulunmaması dosyanın güvenli olduğu iddiasına dönüştürülmez.
 - Tarama sorunları ve hataları için kararlı, yerelleştirilmiş özet etiketleri; etkilenen yollar sonuçlarda kalırken ham hata kodları ve alt katman mesajları yalnızca Teknik ayrıntılar altında gösterilir. Eksik, iptal edilmiş veya sınır nedeniyle kesilmiş taramalar yeşil başarı durumu olarak gösterilmez.
 - Durum denetimi, eksik veritabanı kurulumu, isteğe bağlı tarama hazırlığı, bozulmuş durum ve kullanılamayan Agent'ı ayıran dürüst kullanıcı hazırlık modeli; çalışan Agent etkin yerel paketle aynı sıfırdan büyük veritabanı sürümünü, imza sayısını, `releaseSequence` değerini ve kesin paket SHA-256 kimliğini bildirmeden tarama eylemleri açılmaz.

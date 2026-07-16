@@ -14,6 +14,8 @@ This repository currently contains the first desktop foundation of the product.
   Intelligence, and Activity Center product areas
 - A single typed catalog that prevents promised user capabilities from disappearing
   from the interface
+- Persistent development-preview/no-active-protection disclosure and traceable
+  version, build, channel, profile, and platform metadata
 - Language-neutral, typed status model provided by Rust
 - Separate Ergenekon Agent process and versioned local IPC protocol
 - First bounded file/directory scan core with SHA-256 matching
