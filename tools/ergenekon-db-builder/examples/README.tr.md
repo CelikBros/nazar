@@ -23,3 +23,7 @@ Komut ağ erişimi veya imzalama yapmaz. Yeni dosya oluşturur ve var olan çık
 yazmayı reddeder; örneği yeniden çalıştırmadan önce sentetik çıktıyı kaldırın ya da
 yeniden adlandırın. Harici-imzalama adımları ayrı bir test public key'i ve imzalayıcı
 gerektirir; bunlar bilinçli olarak örneklere eklenmemiştir.
+
+Ayrı [zararsız edinim fixture'ı](acquisition/README.tr.md); çevrimdışı-root collector
+registry'sini, kaynak-policy bağını, collector zarfını ve kesin artifact doğrulamasını
+çalıştırır. Yalnızca imzalar ve public key'ler içerir; özel anahtar içermez.

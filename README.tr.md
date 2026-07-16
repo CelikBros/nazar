@@ -28,6 +28,7 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
 - [Tehdit veritabanı paket formatı](docs/threat-database-format.tr.md)
 - [Tehdit veritabanı güncelleme güven tasarımı](docs/threat-database-update-trust.tr.md)
 - [Tehdit verisi üretim hattı](docs/threat-data-pipeline.tr.md)
+- [Tehdit verisi edinme güven sözleşmesi](docs/acquisition-trust.tr.md)
 - [Güncel geliştirme durumu](docs/status.tr.md)
 - [Üçüncü taraf tehdit verisi politikası](docs/third-party-data-policy.tr.md)
 - [Geliştirme tarama örneği](examples/development/README.tr.md)

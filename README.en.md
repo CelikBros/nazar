@@ -28,6 +28,7 @@ This repository currently contains the first desktop foundation of the product.
 - [Threat database package format](docs/threat-database-format.en.md)
 - [Threat database update trust design](docs/threat-database-update-trust.en.md)
 - [Threat-data production pipeline](docs/threat-data-pipeline.en.md)
+- [Threat-data acquisition trust contract](docs/acquisition-trust.en.md)
 - [Current development status](docs/status.en.md)
 - [Third-party threat data policy](docs/third-party-data-policy.en.md)
 - [Development scan fixture](examples/development/README.en.md)

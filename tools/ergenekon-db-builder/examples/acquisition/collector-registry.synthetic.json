@@ -1,0 +1,56 @@
+{
+  "payload": {
+    "schemaVersion": 1,
+    "registrySequence": 1,
+    "createdAtUnix": 1700000000,
+    "expiresAtUnix": 1700001000,
+    "previousRegistrySha256": null,
+    "sourceRegistryCanonicalSha256": "693e986a8bdf0677c1daa17a4534c92a0844f08e7b4306b15b0995a1a69caa18",
+    "collectors": [
+      {
+        "collectorId": "synthetic-collector",
+        "state": "active"
+      }
+    ],
+    "streams": [
+      {
+        "streamId": "synthetic-stream",
+        "collectorId": "synthetic-collector",
+        "state": "active",
+        "sourceId": "synthetic-fixture",
+        "licenseDecisionId": "synthetic-acquisition-license-v1",
+        "adapter": {
+          "toolId": "synthetic-fixture-adapter",
+          "version": "v1"
+        },
+        "adapterConfigSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "dataClass": "exact_sha256",
+        "allowedStoreIds": [
+          "synthetic-store"
+        ]
+      }
+    ],
+    "keys": [
+      {
+        "keyId": "ed25519-sha256.e37abcd79efd08db94518a903952ffe9f8af7e8b4684b63591631cef8e8871c8",
+        "collectorId": "synthetic-collector",
+        "publicKeyHex": "31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc",
+        "state": "active",
+        "validFromUnix": 1699999000,
+        "validUntilUnix": 1700001000,
+        "rejectSignaturesFromUnix": null,
+        "allowedStreamIds": [
+          "synthetic-stream"
+        ]
+      }
+    ]
+  },
+  "signature": {
+    "schemaVersion": 1,
+    "algorithm": "ed25519",
+    "keyId": "ed25519-sha256.10ba682c8ad13513971e8b56881aab8bd702bb807796eca81932c735a94d6e6d",
+    "signingInputSha256": "b9bba971dfb6310b4b0e5ff43b8537800a37e3feec8bd0f93988c58b111ebdff",
+    "signingInputByteLength": 612,
+    "signatureHex": "8579617d47e679c432356057c03e2ad51c712531da3cbb219984f0b8efe1a1dfa65fc2f6c79bdac555484d2431b9754c11a8bdcc119fb3c6b0fdbd76b612380a"
+  }
+}

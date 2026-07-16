@@ -403,10 +403,28 @@ fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
 
 #[cfg(windows)]
 fn publish_without_overwrite(temporary: &Path, output: &Path) -> Result<(), BuilderIoError> {
-    // MoveFileEx without replacement semantics is what std::fs::rename uses on Windows.
-    fs::rename(temporary, output).map_err(|source| BuilderIoError::Io {
-        operation: IoOperation::PublishOutput,
-        path: output.to_path_buf(),
+    // CreateHardLinkW, used by std on Windows, atomically creates a new directory
+    // entry and fails if `output` already exists. Both paths are deliberately in
+    // the same directory. A filesystem without hard-link support fails closed;
+    // falling back to rename would reintroduce replacement races.
+    // Atomic hard-link hedef varsa başarısız olur; rename fallback'i overwrite
+    // yarışını yeniden açacağından desteklenmeyen dosya sisteminde fail-closed olur.
+    match fs::hard_link(temporary, output) {
+        Ok(()) => {}
+        Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {
+            return Err(BuilderIoError::OutputAlreadyExists(output.to_path_buf()));
+        }
+        Err(source) => {
+            return Err(BuilderIoError::Io {
+                operation: IoOperation::PublishOutput,
+                path: output.to_path_buf(),
+                source,
+            });
+        }
+    }
+    fs::remove_file(temporary).map_err(|source| BuilderIoError::Io {
+        operation: IoOperation::RemoveTemporary,
+        path: temporary.to_path_buf(),
         source,
     })
 }
@@ -442,8 +460,11 @@ fn sync_directory(path: &Path) -> Result<(), BuilderIoError> {
 fn sync_directory(_path: &Path) -> Result<(), BuilderIoError> {
     // Rust's standard Windows file API does not provide a portable, reliable parent-
     // directory fsync. The private temporary file itself is sync_all'ed before the
-    // same-directory atomic rename. Power-loss durability is therefore a documented
-    // platform boundary rather than a protection claim made by this offline tool.
+    // same-directory atomic hard-link publication. Power-loss durability is therefore
+    // a documented platform boundary rather than a protection claim made by this
+    // offline tool.
+    // Parent-directory fsync eksikliği belgelenmiş Windows sınırıdır; offline araç bu
+    // konuda güç-kesintisi dayanıklılığı iddiasında bulunmaz.
     Ok(())
 }
 
@@ -621,5 +642,106 @@ mod tests {
             Err(BuilderIoError::OutputAlreadyExists(_))
         ));
         std::fs::remove_file(&path).expect("test output should be removable");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_publish_never_replaces_an_existing_target() {
+        let nonce = TEMPORARY_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let directory = std::env::temp_dir();
+        let temporary = directory.join(format!(
+            "ergenekon-builder-publish-existing-{}-{nonce}.tmp",
+            std::process::id()
+        ));
+        let output = directory.join(format!(
+            "ergenekon-builder-publish-existing-{}-{nonce}.out",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&temporary);
+        let _ = fs::remove_file(&output);
+        fs::write(&temporary, b"candidate").expect("temporary file should be created");
+        fs::write(&output, b"original").expect("existing output should be created");
+
+        assert!(matches!(
+            publish_without_overwrite(&temporary, &output),
+            Err(BuilderIoError::OutputAlreadyExists(path)) if path == output
+        ));
+        assert_eq!(
+            fs::read(&output).expect("existing output should remain readable"),
+            b"original"
+        );
+        assert_eq!(
+            fs::read(&temporary).expect("failed publication should retain the temporary"),
+            b"candidate"
+        );
+
+        fs::remove_file(&temporary).expect("temporary should be removable");
+        fs::remove_file(&output).expect("output should be removable");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn concurrent_windows_publish_has_exactly_one_winner() {
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+
+        let nonce = TEMPORARY_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let directory = std::env::temp_dir();
+        let first_temporary = directory.join(format!(
+            "ergenekon-builder-publish-race-a-{}-{nonce}.tmp",
+            std::process::id()
+        ));
+        let second_temporary = directory.join(format!(
+            "ergenekon-builder-publish-race-b-{}-{nonce}.tmp",
+            std::process::id()
+        ));
+        let output = directory.join(format!(
+            "ergenekon-builder-publish-race-{}-{nonce}.out",
+            std::process::id()
+        ));
+        for path in [&first_temporary, &second_temporary, &output] {
+            let _ = fs::remove_file(path);
+        }
+        fs::write(&first_temporary, b"first").expect("first temporary should be created");
+        fs::write(&second_temporary, b"second").expect("second temporary should be created");
+
+        let barrier = Arc::new(Barrier::new(3));
+        let first = {
+            let barrier = Arc::clone(&barrier);
+            let temporary = first_temporary.clone();
+            let output = output.clone();
+            thread::spawn(move || {
+                barrier.wait();
+                publish_without_overwrite(&temporary, &output)
+            })
+        };
+        let second = {
+            let barrier = Arc::clone(&barrier);
+            let temporary = second_temporary.clone();
+            let output = output.clone();
+            thread::spawn(move || {
+                barrier.wait();
+                publish_without_overwrite(&temporary, &output)
+            })
+        };
+        barrier.wait();
+        let results = [
+            first.join().expect("first publisher should not panic"),
+            second.join().expect("second publisher should not panic"),
+        ];
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| matches!(result, Err(BuilderIoError::OutputAlreadyExists(_))))
+                .count(),
+            1
+        );
+        let published = fs::read(&output).expect("winning output should be readable");
+        assert!(published == b"first" || published == b"second");
+
+        for path in [&first_temporary, &second_temporary, &output] {
+            let _ = fs::remove_file(path);
+        }
     }
 }

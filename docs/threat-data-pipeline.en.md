@@ -66,7 +66,9 @@ times. A collector does not decide that a record is eligible for release.
 The current command-line importer rejects acquisition times more than five minutes in
 the future and rechecks the source's current license head, but its operator-supplied
 timestamp is not an authenticated collector envelope. Production acquisition therefore
-still requires a trusted-clock, authenticated, append-only collector record.
+still requires a trusted-clock, authenticated, append-only collector record. The
+networkless contract for that boundary is defined in the
+[acquisition trust contract](acquisition-trust.en.md).
 
 ### 2. Source and rights registry
 

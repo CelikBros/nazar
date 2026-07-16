@@ -4,6 +4,7 @@
 //! This crate deliberately contains no network client and no private-key signing API.
 //! Bu crate bilinçli olarak ağ istemcisi veya özel anahtar imzalama API'si içermez.
 
+pub mod acquisition;
 pub mod clamav;
 pub mod compiler;
 pub mod indicator;
@@ -11,6 +12,18 @@ pub mod io;
 pub mod package;
 pub mod registry;
 
+pub use acquisition::{
+    ACQUISITION_SCHEMA_VERSION, AcquisitionArtifact, AcquisitionCheckpoint,
+    AcquisitionEnvelopePayload, AcquisitionError, AcquisitionObjectReference, AcquisitionSignature,
+    AcquisitionSignatureAlgorithm, AuthorizedAcquisition, CollectorDefinition,
+    CollectorKeyDefinition, CollectorKeyRegistryCheckpoint, CollectorKeyRegistryPayload,
+    CollectorKeyState, CollectorState, CollectorStreamDefinition, CollectorStreamState,
+    SignedAcquisitionEnvelope, SignedCollectorKeyRegistry, VerifiedAcquisition, VerifiedArtifact,
+    VerifiedCollectorKeyRegistry, acquisition_canonical_bytes, collector_registry_canonical_bytes,
+    source_registry_canonical_bytes, source_registry_canonical_sha256, verify_acquisition,
+    verify_acquisition_metadata, verify_authorized_artifact, verify_collector_key_registry,
+    verify_single_artifact,
+};
 pub use compiler::{
     AuditObservation, BuildSpec, CompileError, EligibilityEntry, EligibilityReport,
     ExclusionReason, ReleaseManifest, ReleasePolicy, UnsignedReleaseBundle, compile_release,

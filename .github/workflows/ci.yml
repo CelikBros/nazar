@@ -13,6 +13,52 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  postgres-contract:
+    name: PostgreSQL acquisition contract / PostgreSQL edinme sözleşmesi
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17.10-alpine3.23@sha256:8189a1f6e40904781fc9e2612687877791d21679866db58b1de996b31fc312e4
+        env:
+          POSTGRES_DB: ergenekon_contract
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: ergenekon_contract
+
+    steps:
+      - name: Check out source / Kaynağı al
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install PostgreSQL client / PostgreSQL istemcisini kur
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes postgresql-client
+
+      - name: Apply acquisition ledger migration / Edinme ledger migration'ını uygula
+        run: >-
+          psql -X -v ON_ERROR_STOP=1
+          --file tools/ergenekon-db-builder/postgres/migrations/0001_acquisition_ledger.sql
+
+      - name: Verify acquisition ledger invariants / Edinme ledger değişmezlerini doğrula
+        run: >-
+          psql -X -v ON_ERROR_STOP=1
+          --file tools/ergenekon-db-builder/postgres/tests/0001_acquisition_ledger_test.sql
+
   verify:
     name: Verify ${{ matrix.name }} / ${{ matrix.name }} doğrulaması
     runs-on: ${{ matrix.os }}
@@ -30,7 +76,9 @@ jobs:
 
     steps:
       - name: Check out source / Kaynağı al
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
 
       - name: Install Linux system dependencies / Linux sistem bağımlılıklarını kur
         if: runner.os == 'Linux'
@@ -49,12 +97,13 @@ jobs:
             wget
 
       - name: Install Rust toolchain / Rust araç zincirini kur
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable action, toolchain pinned below
         with:
+          toolchain: 1.97.0
           components: clippy, rustfmt
 
       - name: Install Node.js / Node.js kur
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm

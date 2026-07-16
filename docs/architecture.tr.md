@@ -45,6 +45,9 @@ Production metadata, korumalı durum, etkinleştirme ve rollback sınırı
 tanımlanır.
 Özel toplayıcı, deterministik build, harici imzalama ve yayınlama sınırı
 [tehdit verisi üretim hattında](threat-data-pipeline.tr.md) tanımlanır.
+Çevrimdışı-root toplayıcı registry'si, imzalı edinme zarfı, replay zinciri ve yalnızca
+metadata tutan depolama sınırı
+[tehdit verisi edinme güven sözleşmesinde](acquisition-trust.tr.md) tanımlanır.
 
 ## Değişmez güvenlik kuralları
 

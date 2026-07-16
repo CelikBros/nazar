@@ -68,6 +68,8 @@ Mevcut komut satırı içe aktarıcısı, beş dakikadan fazla gelecekte olan ed
 reddeder ve kaynağın güncel lisans kararını yeniden denetler; ancak operatörün verdiği
 zaman damgası kimliği doğrulanmış bir toplayıcı zarfı değildir. Üretim edinmesi hâlâ
 güvenilir saatli, kimliği doğrulanmış ve yalnızca eklemeli bir toplayıcı kaydı gerektirir.
+Bu sınırın ağsız sözleşmesi
+[edinme güven sözleşmesinde](acquisition-trust.tr.md) tanımlanır.
 
 ### 2. Kaynak ve hak registry'si
 

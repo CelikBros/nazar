@@ -23,3 +23,7 @@ The command performs no network access and no signing. It creates a new file and
 refuses to overwrite an existing output; remove or rename the synthetic output before
 running the example again. The external-signing steps require a separate test public
 key and signer and are intentionally not supplied by these examples.
+
+The separate [harmless acquisition fixture](acquisition/README.en.md) exercises the
+offline-root collector registry, source-policy binding, collector envelope, and exact
+artifact verification. It contains signatures and public keys only; no private key.

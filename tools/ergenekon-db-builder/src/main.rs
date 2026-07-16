@@ -1,3 +1,9 @@
+use ergenekon_db_builder::acquisition::{
+    ACQUISITION_SCHEMA_VERSION, AcquisitionCheckpoint, AcquisitionError,
+    CollectorKeyRegistryCheckpoint, SignedAcquisitionEnvelope, SignedCollectorKeyRegistry,
+    VerifiedAcquisition, verify_acquisition_metadata, verify_authorized_artifact,
+    verify_collector_key_registry,
+};
 use ergenekon_db_builder::clamav::{
     CLAMAV_HSB_IMPORTER_ID, CLAMAV_HSB_IMPORTER_VERSION, ClamAvHsbImportContext,
     ClamAvHsbImportError, MAX_CLAMAV_HSB_CANDIDATES, import_hsb,
@@ -54,6 +60,13 @@ fn run(arguments: Vec<String>) -> Result<(), CliError> {
         "prepare-signing" => prepare_signing_command(&flags),
         "assemble" => assemble_command(&flags),
         "verify" => verify_command(&flags),
+        "verify-acquisition" => {
+            verify_acquisition_command(&flags, AcquisitionVerificationClock::SystemClock)
+        }
+        "verify-acquisition-audit" => verify_acquisition_command(
+            &flags,
+            AcquisitionVerificationClock::OperatorSuppliedHistoricalAudit,
+        ),
         "validate-registry" => validate_registry_command(&flags),
         "import-clamav-hsb" => import_clamav_hsb_command(&flags),
         unknown => Err(CliError::Usage(format!(
@@ -143,6 +156,96 @@ fn verify_command(flags: &BTreeMap<String, String>) -> Result<(), CliError> {
     println!(
         "{}",
         serde_json::to_string_pretty(&summary).map_err(CliError::Json)?
+    );
+    Ok(())
+}
+
+fn verify_acquisition_command(
+    flags: &BTreeMap<String, String>,
+    verification_clock: AcquisitionVerificationClock,
+) -> Result<(), CliError> {
+    let common_flags = [
+        "collector-registry",
+        "collector-registry-checkpoint",
+        "collector-root-public-key",
+        "source-registry",
+        "acquisition-envelope",
+        "acquisition-checkpoint",
+        "artifact",
+        "out",
+    ];
+    match verification_clock {
+        AcquisitionVerificationClock::SystemClock => require_exact_flags(flags, &common_flags)?,
+        AcquisitionVerificationClock::OperatorSuppliedHistoricalAudit => {
+            let mut audit_flags = common_flags.to_vec();
+            audit_flags.push("audit-at-unix");
+            require_exact_flags(flags, &audit_flags)?;
+        }
+    }
+    preflight_output_set(flags, &["out"])?;
+
+    let signed_collector_registry: SignedCollectorKeyRegistry =
+        read_bounded_json_file(flag(flags, "collector-registry")?, MAX_SMALL_JSON_BYTES)?;
+    let collector_registry_checkpoint: Option<CollectorKeyRegistryCheckpoint> =
+        read_bounded_json_file(
+            flag(flags, "collector-registry-checkpoint")?,
+            MAX_SMALL_JSON_BYTES,
+        )?;
+    let source_registry: SourceRegistry =
+        read_bounded_json_file(flag(flags, "source-registry")?, MAX_SMALL_JSON_BYTES)?;
+    let signed_acquisition: SignedAcquisitionEnvelope =
+        read_bounded_json_file(flag(flags, "acquisition-envelope")?, MAX_SMALL_JSON_BYTES)?;
+    let acquisition_checkpoint: Option<AcquisitionCheckpoint> =
+        read_bounded_json_file(flag(flags, "acquisition-checkpoint")?, MAX_SMALL_JSON_BYTES)?;
+    let verified_at_unix = match verification_clock {
+        AcquisitionVerificationClock::SystemClock => current_unix_time()?,
+        AcquisitionVerificationClock::OperatorSuppliedHistoricalAudit => {
+            flag(flags, "audit-at-unix")?
+                .parse::<u64>()
+                .ok()
+                .filter(|value| *value > 0)
+                .ok_or(CliError::InvalidUnixTimestamp)?
+        }
+    };
+    let root_public_key = read_public_key(flag(flags, "collector-root-public-key")?)?;
+
+    let verified_collector_registry = verify_collector_key_registry(
+        &signed_collector_registry,
+        root_public_key,
+        collector_registry_checkpoint.as_ref(),
+        verified_at_unix,
+    )?;
+    // Authorize every signed reference before the local artifact path is opened.
+    // Yerel artifact yolu açılmadan önce bütün imzalı referansları yetkilendir.
+    let authorized = verify_acquisition_metadata(
+        &signed_acquisition,
+        &verified_collector_registry,
+        &source_registry,
+        acquisition_checkpoint.as_ref(),
+        verified_at_unix,
+    )?;
+    let artifact = open_safe_regular_input(flag(flags, "artifact")?)?;
+    let acquisition = verify_authorized_artifact(authorized, artifact)?;
+    let canonical_envelope_sha256 = acquisition.canonical_envelope_sha256().to_owned();
+    let persistence_directive =
+        AcquisitionPersistenceDirective::for_result(verification_clock, acquisition.was_replay());
+    let receipt = AcquisitionVerificationReceipt {
+        schema_version: ACQUISITION_SCHEMA_VERSION,
+        verification_clock,
+        persistence_directive,
+        collector_registry_was_replay: verified_collector_registry.was_replay(),
+        collector_registry_checkpoint: verified_collector_registry.next_checkpoint().clone(),
+        acquisition,
+    };
+    write_new_json_bounded(flag(flags, "out")?, &receipt, MAX_SMALL_JSON_BYTES)?;
+    let clock_notice = match verification_clock {
+        AcquisitionVerificationClock::SystemClock => "system clock / sistem saati",
+        AcquisitionVerificationClock::OperatorSuppliedHistoricalAudit => {
+            "historical audit only / yalnız tarihsel denetim"
+        }
+    };
+    println!(
+        "acquisition preflight verified ({clock_notice}); transactional acceptance is still required / edinim ön doğrulaması tamamlandı ({clock_notice}); transaction ile kabul hâlâ gerekli: {canonical_envelope_sha256}"
     );
     Ok(())
 }
@@ -349,6 +452,53 @@ struct ClamAvImportReport {
     skipped: BTreeMap<String, u64>,
 }
 
+/// Networkless verification receipt. It is evidence for the private ingestion
+/// transaction, not a database commit or a maliciousness decision.
+/// Ağsız doğrulama makbuzudur; veritabanı commit'i veya zararlılık kararı değildir.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AcquisitionVerificationReceipt {
+    schema_version: u16,
+    verification_clock: AcquisitionVerificationClock,
+    /// Historical audit output is never persistence-eligible. `append_candidate`
+    /// still requires the private atomic transaction. A replay must retrieve the
+    /// original acceptance; this fresh receipt cannot replace the committed receipt.
+    /// Tarihsel audit çıktısı asla kalıcılık girdisi olamaz. `append_candidate` yine özel
+    /// atomik transaction gerektirir. Replay ilk kabulü getirmelidir; bu yeni makbuz
+    /// transaction'a bağlanmış ilk makbuzun yerini alamaz.
+    persistence_directive: AcquisitionPersistenceDirective,
+    collector_registry_was_replay: bool,
+    collector_registry_checkpoint: CollectorKeyRegistryCheckpoint,
+    acquisition: VerifiedAcquisition,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum AcquisitionVerificationClock {
+    SystemClock,
+    OperatorSuppliedHistoricalAudit,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum AcquisitionPersistenceDirective {
+    AppendCandidate,
+    LookupExistingAcceptance,
+    HistoricalAuditOnly,
+}
+
+impl AcquisitionPersistenceDirective {
+    const fn for_result(clock: AcquisitionVerificationClock, was_replay: bool) -> Self {
+        match (clock, was_replay) {
+            (AcquisitionVerificationClock::OperatorSuppliedHistoricalAudit, _) => {
+                Self::HistoricalAuditOnly
+            }
+            (AcquisitionVerificationClock::SystemClock, true) => Self::LookupExistingAcceptance,
+            (AcquisitionVerificationClock::SystemClock, false) => Self::AppendCandidate,
+        }
+    }
+}
+
 fn parse_flags(arguments: &[String]) -> Result<BTreeMap<String, String>, CliError> {
     if !arguments.len().is_multiple_of(2) {
         return Err(CliError::Usage(
@@ -461,13 +611,23 @@ Commands / Komutlar:
   prepare-signing --bundle <json> --public-key <hex-file> --request-out <json> --signing-input-out <bin>
   assemble --bundle <json> --signature <json> --public-key <hex-file> --package-out <etdb> --receipt-out <json>
   verify --package <etdb> --public-key <hex-file>
+  verify-acquisition --collector-registry <signed.json> --collector-registry-checkpoint <json-or-null> --collector-root-public-key <hex-file> --source-registry <json> --acquisition-envelope <signed.json> --acquisition-checkpoint <json-or-null> --artifact <file> --out <receipt.json>
+  verify-acquisition-audit --collector-registry <signed.json> --collector-registry-checkpoint <json-or-null> --collector-root-public-key <hex-file> --source-registry <json> --acquisition-envelope <signed.json> --acquisition-checkpoint <json-or-null> --artifact <file> --audit-at-unix <seconds> --out <receipt.json>
   validate-registry --registry <json>
   import-clamav-hsb --input <file.hsb> --registry <json> --source-id <id> --license-decision-id <id> --acquired-at-unix <seconds> --candidates-out <jsonl> --report-out <json>
 
 Outputs are never overwritten. This tool has no network client and no private-key API.
+An acquisition receipt is a networkless preflight result; only the private atomic
+ingestion transaction may accept it and advance a protected checkpoint.
+The normal command uses the system clock. The explicit historical-audit command is
+non-authoritative and must never be submitted for live transactional acceptance.
 For multi-file commands, request, receipt, or report is the final completion marker;
 an earlier orphan file must not be consumed.
 Çıktıların üzerine yazılmaz. Bu araçta ağ istemcisi veya özel anahtar API'si yoktur.
+Edinim makbuzu ağsız bir ön doğrulama sonucudur; onu yalnız özel atomik ingestion
+transaction'ı kabul edebilir ve korumalı checkpoint'i ilerletebilir.
+Normal komut sistem saatini kullanır. Açık tarihsel-denetim komutu yetkili değildir ve
+canlı transaction kabulüne asla gönderilmemelidir.
 Çok dosyalı komutlarda request, receipt veya report son tamamlanma işaretidir;
 daha önce oluşmuş tek başına dosya kullanılmamalıdır."
 }
@@ -484,6 +644,8 @@ enum CliError {
     Package(#[from] PackageAssemblyError),
     #[error(transparent)]
     Registry(#[from] ergenekon_db_builder::RegistryError),
+    #[error(transparent)]
+    Acquisition(#[from] AcquisitionError),
     #[error(transparent)]
     ClamAv(#[from] ClamAvHsbImportError),
     #[error(
@@ -604,6 +766,33 @@ mod tests {
     }
 
     #[test]
+    fn replay_receipt_requires_existing_acceptance_lookup() {
+        assert_eq!(
+            AcquisitionPersistenceDirective::for_result(
+                AcquisitionVerificationClock::SystemClock,
+                false
+            ),
+            AcquisitionPersistenceDirective::AppendCandidate
+        );
+        assert_eq!(
+            AcquisitionPersistenceDirective::for_result(
+                AcquisitionVerificationClock::SystemClock,
+                true
+            ),
+            AcquisitionPersistenceDirective::LookupExistingAcceptance
+        );
+        for was_replay in [false, true] {
+            assert_eq!(
+                AcquisitionPersistenceDirective::for_result(
+                    AcquisitionVerificationClock::OperatorSuppliedHistoricalAudit,
+                    was_replay
+                ),
+                AcquisitionPersistenceDirective::HistoricalAuditOnly
+            );
+        }
+    }
+
+    #[test]
     fn multi_output_paths_cannot_alias() {
         let root = std::env::temp_dir();
         let name = format!("ergenekon-output-{}.json", std::process::id());
@@ -617,5 +806,60 @@ mod tests {
             preflight_output_set(&flags, &["first", "second"]),
             Err(CliError::OutputPathsAlias)
         ));
+    }
+
+    #[test]
+    fn synthetic_acquisition_fixture_verifies_through_the_cli() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("examples")
+            .join("acquisition");
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("test clock should follow the Unix epoch")
+            .as_nanos();
+        let output = std::env::temp_dir().join(format!(
+            "ergenekon-acquisition-receipt-{}-{nonce}.json",
+            std::process::id()
+        ));
+        let fixture_path = |name: &str| fixture.join(name).to_string_lossy().into_owned();
+        let arguments = vec![
+            "verify-acquisition-audit".into(),
+            "--collector-registry".into(),
+            fixture_path("collector-registry.synthetic.json"),
+            "--collector-registry-checkpoint".into(),
+            fixture_path("collector-registry-checkpoint.none.json"),
+            "--collector-root-public-key".into(),
+            fixture_path("root-public-key.hex"),
+            "--source-registry".into(),
+            fixture_path("source-registry.synthetic.json"),
+            "--acquisition-envelope".into(),
+            fixture_path("acquisition-envelope.synthetic.json"),
+            "--acquisition-checkpoint".into(),
+            fixture_path("acquisition-checkpoint.none.json"),
+            "--artifact".into(),
+            fixture_path("artifact.synthetic.txt"),
+            "--audit-at-unix".into(),
+            "1700000100".into(),
+            "--out".into(),
+            output.to_string_lossy().into_owned(),
+        ];
+
+        run(arguments).expect("the checked-in harmless acquisition fixture should verify");
+        let receipt: serde_json::Value = serde_json::from_slice(
+            &fs::read(&output).expect("verification receipt should be published"),
+        )
+        .expect("verification receipt should be JSON");
+        assert_eq!(
+            receipt["acquisition"]["canonicalEnvelopeSha256"],
+            "9637928b9bfbce111dea82db4c336809311b479e140387188ee3d1cbd89bfc5e"
+        );
+        assert_eq!(receipt["acquisition"]["artifact"]["byteLength"], 40);
+        assert_eq!(receipt["acquisition"]["wasReplay"], false);
+        assert_eq!(receipt["persistenceDirective"], "historical_audit_only");
+        assert_eq!(
+            receipt["verificationClock"],
+            "operator_supplied_historical_audit"
+        );
+        fs::remove_file(&output).expect("test receipt cleanup should succeed");
     }
 }

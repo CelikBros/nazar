@@ -46,6 +46,9 @@ The production metadata, protected state, activation, and rollback boundary is d
 in the [threat database update trust design](threat-database-update-trust.en.md).
 The private-collector, deterministic-build, external-signing, and publication boundary
 is defined in the [threat-data production pipeline](threat-data-pipeline.en.md).
+The offline-root collector registry, signed acquisition envelope, replay chain, and
+metadata-only storage boundary are defined in the
+[threat-data acquisition trust contract](acquisition-trust.en.md).
 
 ## Security invariants
 

@@ -2,7 +2,7 @@
 
 [English](status.en.md)
 
-Son güncelleme: 15 Temmuz 2026
+Son güncelleme: 16 Temmuz 2026
 
 ## Tamamlanan temel
 
@@ -23,6 +23,24 @@ Son güncelleme: 15 Temmuz 2026
   ağ erişimsiz ClamAV `.hsb` SHA-256 içe aktarıcısı. Eski hash'ler, wildcard kayıtları,
   desen imzaları, bytecode ve CVD/CLD açma bu adapter'ın dışındadır; örnek ClamAV kaynağı
   açık haklar onaylanana kadar devre dışı kalır.
+- Kaynak, lisans, adapter, stream, nesne, uzunluk ve digest bağlarını kesin olarak
+  denetleyen; ağsız, çevrimdışı-root imzalı collector registry'si ve edinme-zarfı
+  doğrulama sözleşmesi. Collector kimlik doğrulaması veriyi zararlı veya yayın-onaylı
+  yapmaz; ayrıntılar için
+  [edinme güven sözleşmesine](acquisition-trust.tr.md) bakın.
+- Sabit binary kaynak/lisans-policy imza codec'i, depodaki golden vector, sınırlı
+  O(n log n) lisans-zinciri doğrulaması, katı `hmac-sha256` upstream-kayıt surrogate'leri
+  ve canlı aday, mevcut-kabul lookup ile operatör-zamanlı tarihsel audit'i ayıran
+  fail-closed kalıcılık talimatları.
+- Replay, fork, sıra atlama, bozuk önceki özet, doğrulanmamış nesne, çelişkili
+  idempotency anahtarı, yol biçimli nesne tutamağı ve runtime değişikliğini reddeden;
+  yalnızca metadata tutan PostgreSQL edinme-defteri migration'ı ve entegrasyon testi.
+- Defter head'i yeniden özetlenmeden önce üç nesne-replica taahhüdü immutable
+  snapshot'lardan tekrar kurulur; PostgreSQL 18 entegrasyon testleri owner düzeyinde
+  trigger-bypass kurcalamasını da kapsar. Sabitlenmiş CI servisi bu sözleşmeyi her
+  değişiklikte çalıştıracak biçimde yapılandırılmıştır.
+- Builder çıktısı Windows'ta atomik ve no-replace yayımlanır; iki saldırgan eşzamanlı
+  publisher yarış testi de bunu doğrular.
 - Bozulmamış etkin store yayın sırasına göre artmayan paketlerin reddedilmesi.
 - Doğrulanmış paket için staging, ikinci doğrulama, etkinleştirme, yarım işlem toparlama
   ve store düzeyinde son-bilinen-iyi rollback primitive'i. Agent yeniden başlatma hatası
@@ -55,11 +73,13 @@ Windows yerel Agent süreci gerçek IPC üzerinden sağlık yanıtı vermiş ve 
 olduğu için bu sonuç yalnızca hash hesaplandığını ve bilinen eşleşme olmadığını
 gösterir; dosyanın güvenli olduğu iddia edilmez. Otomatik uçtan uca test ayrıca
 zararsız geliştirme örneğini etkinleştirir ve eş metin dosyasının taranmasıyla
-beklenen kesin hash tespitinin üretildiğini doğrular. Tauri dışındaki 89 Rust testinin
-tamamı ve workspace Clippy denetimleri geçmektedir. Bu Windows makinesinde 12 Tauri
-birim testi, testler başlamadan yerel WebView2 test-loader entry-point hatasıyla
-engellenmektedir; optimize standalone uygulama yine de derlenmekte, Vite portu kapalı
-olarak açılmakta ve normal pencere kapanışında Agent yan sürecini sonlandırmaktadır.
+beklenen kesin hash tespitinin üretildiğini doğrular. Tauri dışındaki 112 Rust testinin
+tamamı ve workspace Clippy denetimleri geçmektedir. PostgreSQL 18.4
+migration/entegrasyon paketi, zararsız edinim CLI fixture'ı, production arayüz build'i
+ve `npm audit` (bildirilen sıfır güvenlik açığı) da geçmektedir. Optimize standalone
+uygulama gömülü asset'lerden Vite listener olmadan açılır, Agent'ı başlatır ve normal
+pencere kapanışında Agent'ı kaldırır. Bu Windows makinesinde 12 Tauri birim testi,
+testler başlamadan yerel WebView2 test-loader entry-point hatasıyla engellenmektedir.
 
 ## Devam eden iş
 
@@ -72,7 +92,9 @@ olarak açılmakta ve normal pencere kapanışında Agent yan sürecini sonland�
 - Yerel Windows WebView2 Tauri-test loader hatasının tanılanması veya CI'da yeniden üretilmesi.
 - Production tehdit veritabanı imzalama public key'inin release yönetimi ve development trust root'un kaldırılması.
 - Özel toplayıcılar, yönetilen raw/verified saklama, onaylı gerçek-kaynak hak kararları,
-  çevrimdışı/HSM imzalayıcı ve TUF destekli yayınlama.
+  production runtime rolleri ve RLS, çevrimdışı/HSM imzalayıcı, dışarıda imzalanmış
+  ledger checkpoint'leri ve TUF destekli yayınlama. Depodaki doğrulayıcı ile SQL bu
+  izole kurulumun sözleşmeleridir; çalışan bir feed servisi değildir.
 
 ## Henüz koruma sağlamayan alanlar
 

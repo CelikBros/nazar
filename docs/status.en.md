@@ -2,7 +2,7 @@
 
 [Türkçe](status.tr.md)
 
-Last updated: July 15, 2026
+Last updated: July 16, 2026
 
 ## Completed foundation
 
@@ -23,6 +23,24 @@ Last updated: July 15, 2026
   provenance and produces review-required candidates only. Legacy hashes, wildcard
   records, pattern signatures, bytecode, and CVD/CLD unpacking remain outside this
   adapter, and the example ClamAV source stays disabled pending explicit rights.
+- A networkless, offline-root-signed collector registry and acquisition-envelope
+  verification contract with exact source, license, adapter, stream, object, length,
+  and digest binding. Collector authentication does not mark data as malicious or
+  release-approved; see the
+  [acquisition trust contract](acquisition-trust.en.md).
+- A fixed binary source/license-policy signature codec with a checked-in golden vector,
+  bounded O(n log n) license-chain validation, strict `hmac-sha256` upstream-record
+  surrogates, and fail-closed persistence directives that distinguish live candidates,
+  existing-acceptance lookup, and operator-time historical audits.
+- A metadata-only PostgreSQL acquisition-ledger migration and integration test that
+  reject replay, fork, sequence gaps, broken previous hashes, unverified objects,
+  conflicting idempotency keys, path-shaped object handles, and runtime mutation.
+- Head verification rebuilds all three object-replica commitments from immutable
+  snapshots before rehashing the ledger head; PostgreSQL 18 integration tests include
+  owner-level trigger-bypass tampering. The pinned CI service is configured to run this
+  contract on every change.
+- Builder output publication is atomic and no-replace on Windows, including an
+  adversarial two-publisher race test.
 - Rejection of non-increasing packages relative to the intact active-store release sequence.
 - Staging, second verification, activation, interrupted-operation recovery, and a
   store-level last-known-good rollback primitive for verified packages. Agent restart
@@ -55,11 +73,13 @@ repository `README.md` file. Because the default development database is empty, 
 result only proves that the hash was calculated and no known match existed; it does
 not claim that the file is safe. An automated end-to-end test also activates the
 harmless development fixture and verifies that scanning its paired text file produces
-the expected exact-hash detection. All 89 non-Tauri Rust tests and workspace Clippy
-checks pass. On this Windows host, the 12 Tauri unit tests are currently blocked before
-test execution by a local WebView2 test-loader entry-point error; the optimized
-standalone application still builds, opens with the Vite port closed, and terminates
-its Agent sidecar on a normal window close.
+the expected exact-hash detection. All 112 non-Tauri Rust tests and workspace Clippy
+checks pass. The PostgreSQL 18.4 migration/integration suite, the harmless acquisition
+CLI fixture, the frontend production build, and `npm audit` (zero reported
+vulnerabilities) also pass. The optimized standalone application opens from embedded
+assets with no Vite listener, starts its Agent, and removes the Agent after a normal
+window close. On this Windows host, the 12 Tauri unit tests are currently blocked before
+test execution by a local WebView2 test-loader entry-point error.
 
 ## Work in progress
 
@@ -72,7 +92,9 @@ its Agent sidecar on a normal window close.
 - Diagnosis or CI reproduction of the local Windows WebView2 Tauri-test loader failure.
 - Production threat-database signing public-key release management and removal of the development trust root.
 - Private collectors, managed raw/verified storage, approved real-source rights
-  decisions, an offline/HSM signer, and TUF-backed publication.
+  decisions, production runtime roles and RLS, an offline/HSM signer, externally signed
+  ledger checkpoints, and TUF-backed publication. The checked-in verifier and SQL are
+  contracts for that isolated deployment, not a live feed service.
 
 ## Areas that do not provide protection yet
 

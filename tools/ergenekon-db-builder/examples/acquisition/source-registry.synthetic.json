@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "sources": [
+    {
+      "sourceId": "synthetic-fixture",
+      "displayName": "Harmless acquisition fixture",
+      "state": "active",
+      "releasePriority": 1,
+      "allowedAdapters": [
+        {
+          "toolId": "synthetic-fixture-adapter",
+          "version": "v1"
+        }
+      ],
+      "allowedDataClasses": [
+        "exact_sha256"
+      ]
+    }
+  ],
+  "licenseDecisions": [
+    {
+      "decisionId": "synthetic-acquisition-license-v1",
+      "sourceId": "synthetic-fixture",
+      "termsSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "state": "approved",
+      "rights": [
+        "internal_storage",
+        "internal_analysis",
+        "create_derived_indicators"
+      ],
+      "validFromUnix": 1699999000,
+      "validUntilUnix": 1700001000,
+      "decidedAtUnix": 1699999000,
+      "approverId": "synthetic-reviewer",
+      "evidenceReference": "harmless-fixture-only",
+      "supersedes": null
+    }
+  ]
+}

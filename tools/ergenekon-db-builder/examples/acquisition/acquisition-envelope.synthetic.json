@@ -1,0 +1,42 @@
+{
+  "payload": {
+    "schemaVersion": 1,
+    "collectorId": "synthetic-collector",
+    "collectorKeyId": "ed25519-sha256.e37abcd79efd08db94518a903952ffe9f8af7e8b4684b63591631cef8e8871c8",
+    "streamId": "synthetic-stream",
+    "streamSequence": 1,
+    "previousEnvelopeSha256": null,
+    "sourceId": "synthetic-fixture",
+    "licenseDecisionId": "synthetic-acquisition-license-v1",
+    "adapter": {
+      "toolId": "synthetic-fixture-adapter",
+      "version": "v1"
+    },
+    "adapterConfigSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "dataClass": "exact_sha256",
+    "batchId": "synthetic-batch-1",
+    "batchItemIndex": 0,
+    "batchItemCount": 1,
+    "collectionStartedAtUnix": 1700000010,
+    "collectionCompletedAtUnix": 1700000011,
+    "attestedAtUnix": 1700000012,
+    "artifact": {
+      "upstreamRecordId": "hmac-sha256.dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "sha256": "2b9dd39e1545a792b07747fc43d8b2580c0bb748612dea193b60cd2b43c9bee7",
+      "byteLength": 40,
+      "object": {
+        "storeId": "synthetic-store",
+        "objectId": "sha256.2b9dd39e1545a792b07747fc43d8b2580c0bb748612dea193b60cd2b43c9bee7",
+        "versionId": "fixture-version-1"
+      }
+    }
+  },
+  "signature": {
+    "schemaVersion": 1,
+    "algorithm": "ed25519",
+    "keyId": "ed25519-sha256.e37abcd79efd08db94518a903952ffe9f8af7e8b4684b63591631cef8e8871c8",
+    "signingInputSha256": "9637928b9bfbce111dea82db4c336809311b479e140387188ee3d1cbd89bfc5e",
+    "signingInputByteLength": 656,
+    "signatureHex": "ad6071caef7036954c66d2e38dfc8fb060494cf7e81ff1c416f2d8a59777e8ec4b0ffa7575f05dcf07cac2cd35ecc38378036864951ee5016fc77f71f67a3d0a"
+  }
+}

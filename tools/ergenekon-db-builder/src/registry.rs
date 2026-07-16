@@ -169,12 +169,17 @@ impl SourceRegistry {
             }
         }
 
+        let decisions_by_id: BTreeMap<&str, usize> = self
+            .license_decisions
+            .iter()
+            .enumerate()
+            .map(|(index, decision)| (decision.decision_id.as_str(), index))
+            .collect();
         for decision in &self.license_decisions {
             if let Some(previous) = decision.supersedes.as_deref() {
-                let previous = self
-                    .license_decisions
-                    .iter()
-                    .find(|candidate| candidate.decision_id == previous)
+                let previous = decisions_by_id
+                    .get(previous)
+                    .map(|index| &self.license_decisions[*index])
                     .ok_or_else(|| {
                         RegistryError::UnknownSupersededDecision(decision.decision_id.clone())
                     })?;
@@ -187,8 +192,8 @@ impl SourceRegistry {
                 }
             }
         }
-        detect_supersession_cycles(&self.license_decisions)?;
-        validate_linear_license_chains(&self.license_decisions)?;
+        detect_supersession_cycles(&self.license_decisions, &decisions_by_id)?;
+        validate_linear_license_chains(&self.license_decisions, &decisions_by_id)?;
         Ok(())
     }
 
@@ -249,49 +254,66 @@ fn has_duplicates<T: Ord + Copy>(items: &[T]) -> bool {
     items.iter().copied().any(|item| !seen.insert(item))
 }
 
-fn detect_supersession_cycles(decisions: &[LicenseDecision]) -> Result<(), RegistryError> {
-    let by_id: BTreeMap<&str, &LicenseDecision> = decisions
-        .iter()
-        .map(|decision| (decision.decision_id.as_str(), decision))
-        .collect();
-    for decision in decisions {
-        let mut seen = BTreeSet::new();
-        let mut cursor = Some(decision);
-        while let Some(current) = cursor {
-            if !seen.insert(current.decision_id.as_str()) {
-                return Err(RegistryError::SupersessionCycle(
-                    decision.decision_id.clone(),
-                ));
+fn detect_supersession_cycles(
+    decisions: &[LicenseDecision],
+    decisions_by_id: &BTreeMap<&str, usize>,
+) -> Result<(), RegistryError> {
+    const UNVISITED: u8 = 0;
+    const VISITING: u8 = 1;
+    const COMPLETE: u8 = 2;
+
+    let mut states = vec![UNVISITED; decisions.len()];
+    let mut path = Vec::new();
+    for start in 0..decisions.len() {
+        if states[start] == COMPLETE {
+            continue;
+        }
+        path.clear();
+        let mut cursor = Some(start);
+        while let Some(index) = cursor {
+            match states[index] {
+                COMPLETE => break,
+                VISITING => {
+                    return Err(RegistryError::SupersessionCycle(
+                        decisions[start].decision_id.clone(),
+                    ));
+                }
+                _ => {
+                    states[index] = VISITING;
+                    path.push(index);
+                    cursor = decisions[index]
+                        .supersedes
+                        .as_deref()
+                        .and_then(|previous| decisions_by_id.get(previous).copied());
+                }
             }
-            cursor = current
-                .supersedes
-                .as_deref()
-                .and_then(|previous| by_id.get(previous).copied());
+        }
+        for index in path.iter().copied() {
+            states[index] = COMPLETE;
         }
     }
     Ok(())
 }
 
-fn validate_linear_license_chains(decisions: &[LicenseDecision]) -> Result<(), RegistryError> {
-    let by_id: BTreeMap<&str, &LicenseDecision> = decisions
-        .iter()
-        .map(|decision| (decision.decision_id.as_str(), decision))
-        .collect();
-    let mut successors: BTreeMap<&str, &LicenseDecision> = BTreeMap::new();
-    let mut by_source: BTreeMap<&str, Vec<&LicenseDecision>> = BTreeMap::new();
-    for decision in decisions {
+fn validate_linear_license_chains(
+    decisions: &[LicenseDecision],
+    decisions_by_id: &BTreeMap<&str, usize>,
+) -> Result<(), RegistryError> {
+    let mut successors: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut by_source: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (index, decision) in decisions.iter().enumerate() {
         by_source
             .entry(decision.source_id.as_str())
             .or_default()
-            .push(decision);
+            .push(index);
         if let Some(previous_id) = decision.supersedes.as_deref() {
-            let previous = by_id
+            let previous = decisions_by_id
                 .get(previous_id)
                 .copied()
                 .ok_or_else(|| RegistryError::InvalidLicenseChain(decision.source_id.clone()))?;
-            if successors.insert(previous_id, decision).is_some()
-                || decision.decided_at_unix <= previous.decided_at_unix
-                || decision.valid_from_unix < previous.valid_from_unix
+            if successors.insert(previous_id, index).is_some()
+                || decision.decided_at_unix <= decisions[previous].decided_at_unix
+                || decision.valid_from_unix < decisions[previous].valid_from_unix
             {
                 return Err(RegistryError::InvalidLicenseChain(
                     decision.source_id.clone(),
@@ -304,20 +326,22 @@ fn validate_linear_license_chains(decisions: &[LicenseDecision]) -> Result<(), R
         let roots: Vec<_> = source_decisions
             .iter()
             .copied()
-            .filter(|decision| decision.supersedes.is_none())
+            .filter(|index| decisions[*index].supersedes.is_none())
             .collect();
         let heads = source_decisions
             .iter()
-            .filter(|decision| !successors.contains_key(decision.decision_id.as_str()))
+            .filter(|index| !successors.contains_key(decisions[**index].decision_id.as_str()))
             .count();
         if roots.len() != 1 || heads != 1 {
             return Err(RegistryError::InvalidLicenseChain(source_id.to_owned()));
         }
         let mut visited = 0_usize;
         let mut cursor = roots.first().copied();
-        while let Some(decision) = cursor {
+        while let Some(index) = cursor {
             visited += 1;
-            cursor = successors.get(decision.decision_id.as_str()).copied();
+            cursor = successors
+                .get(decisions[index].decision_id.as_str())
+                .copied();
         }
         if visited != source_decisions.len() {
             return Err(RegistryError::InvalidLicenseChain(source_id.to_owned()));
@@ -498,5 +522,46 @@ mod tests {
             value.validate(),
             Err(RegistryError::InvalidLicenseChain(_))
         ));
+    }
+
+    #[test]
+    fn adversarial_long_license_chain_is_validated_without_quadratic_walks() {
+        const DECISION_COUNT: usize = 16_384;
+
+        let mut value = registry();
+        let template = value.license_decisions[0].clone();
+        value.license_decisions = (0..DECISION_COUNT)
+            .map(|index| {
+                let sequence = u64::try_from(index).expect("test index fits u64") + 1;
+                LicenseDecision {
+                    decision_id: format!("fixture-license-{index:05}"),
+                    valid_from_unix: sequence,
+                    decided_at_unix: sequence,
+                    supersedes: (index > 0).then(|| format!("fixture-license-{:05}", index - 1)),
+                    ..template.clone()
+                }
+            })
+            .collect();
+
+        value
+            .validate()
+            .expect("a long linear license chain should remain valid");
+    }
+
+    #[test]
+    fn iterative_cycle_detection_preserves_the_original_error_identity() {
+        let mut value = registry();
+        let mut second = value.license_decisions[0].clone();
+        second.decision_id = "fixture-license-v2".into();
+        second.supersedes = Some("fixture-license-v1".into());
+        value.license_decisions[0].supersedes = Some("fixture-license-v2".into());
+        value.license_decisions.push(second);
+
+        assert_eq!(
+            value.validate(),
+            Err(RegistryError::SupersessionCycle(
+                "fixture-license-v1".into()
+            ))
+        );
     }
 }
