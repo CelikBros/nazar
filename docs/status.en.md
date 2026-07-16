@@ -2,7 +2,7 @@
 
 [Türkçe](status.tr.md)
 
-Last updated: July 16, 2026
+Last updated: July 17, 2026
 
 ## Completed foundation
 
@@ -52,9 +52,29 @@ Last updated: July 16, 2026
 - Desktop-managed queued, running, completed, cancelled, and failed scan states, with polling and a user-requested Agent cancellation flow.
 - Rate-limited live scan counters for files seen, files scanned, and scanned bytes; no misleading percentage is shown for unknown directory totals.
 - Desktop selection, verification, local-store activation of a signed `.etdb` package, followed by Agent restart with the active database.
-- IPC protocol v3 Agent health reports the active package `releaseSequence` and exact
-  package SHA-256 identity in addition to its version and signature count.
+- IPC protocol v4 Agent health reports the active package `releaseSequence` and exact
+  package SHA-256 identity in addition to its version and signature count. Every
+  completed scan report carries the same immutable Agent-session database snapshot, so
+  result provenance does not depend on a pre-scan frontend status snapshot.
 - A harmless, signed development fixture that proves package activation and an exact-hash detection end to end.
+- A development-only, one-click harmless scan that embeds the signed fixture and sample
+  but still uses the real database verification, Agent restart, IPC, and scan path.
+- The development demo trust mode rejects general file/folder scan commands at the
+  native Tauri boundary, and its managed harmless-sample cache is bounded to eight
+  exact-name files without touching unrelated entries.
+- Channel-separated database trust stores. Development accepts only the exact pinned
+  harmless package; preview and stable builds require an externally supplied,
+  non-development public key at build time.
+- The pinned development package identity is rechecked by both desktop status loading
+  and the Agent, so replacing `active.etdb` with another package signed by the public
+  demo key fails closed.
+- An atomic database-update-to-scan handoff plus immutable per-result provenance for
+  the harmless demo. The desktop result adds the build-selected trust mode, while the
+  completed Agent report authoritatively supplies database version, signature count,
+  release sequence, and exact package SHA-256.
+- A packaged Windows GUI smoke harness that uses an isolated development-only runtime
+  data root, performs two real harmless scans, verifies database/Agent identity and
+  fixed-shell overflow, then verifies clean desktop and Agent shutdown.
 - A soft, fixed desktop command center with Home and Scan workspaces, one primary
   action contextual to the current state, and functional Security, Network & Privacy,
   Ergenekon Intelligence, Activity Center, and Roadmap catalog pages.
@@ -82,17 +102,23 @@ Last updated: July 16, 2026
 ## Verified behavior
 
 The local Windows Agent has answered a health request over real IPC and scanned the
-repository `README.md` file. Because the default development database is empty, this
-result only proves that the hash was calculated and no known match existed; it does
-not claim that the file is safe. An automated end-to-end test also activates the
-harmless development fixture and verifies that scanning its paired text file produces
-the expected exact-hash detection. All 112 non-Tauri Rust tests and workspace Clippy
-checks pass. The PostgreSQL 18.4 migration/integration suite, the harmless acquisition
-CLI fixture, the frontend production build, and `npm audit` (zero reported
-vulnerabilities) also pass. The optimized standalone application opens from embedded
-assets with no Vite listener, starts its Agent, and removes the Agent after a normal
-window close. On this Windows host, the 12 Tauri unit tests are currently blocked before
-test execution by a local WebView2 test-loader entry-point error.
+repository `README.md` file. Because an empty database cannot recognize threats, that
+result only proves hashing and transport; it does not claim that the file is safe. The
+packaged Windows GUI smoke test now activates the exact pinned harmless fixture, scans
+two separately materialized copies through the real database, Agent, IPC, and UI chain,
+and receives the expected exact-hash demo detection both times. It also verifies that
+the fixed shell does not overflow, the activated database, Agent health, and completed
+scan result report the same package identity, the desktop exits with code 0, and the
+Agent terminates. This proves the harmless fixture's transport and identity chain, not
+real-malware coverage or endpoint protection.
+
+All 112 non-Tauri Rust tests, all 22 Tauri unit tests, workspace Clippy with warnings
+denied, the frontend production build, the interface contract, and the packaged GUI
+smoke test pass. The PostgreSQL 18.4 migration/integration suite, harmless acquisition
+CLI fixture, and `npm audit` (zero reported vulnerabilities) also passed in the current
+development line. The local Windows GNU Tauri test executable needs the generated
+Common Controls v6 resource linked explicitly; this was applied only to the test run
+and removed from the product build script afterward.
 
 ## Work in progress
 
@@ -102,8 +128,13 @@ test execution by a local WebView2 test-loader entry-point error.
   [update trust design](threat-database-update-trust.en.md).
 - An installer-managed allowed-user SID policy for the future privileged service.
 - Incremental directory-result display in the UI.
-- Diagnosis or CI reproduction of the local Windows WebView2 Tauri-test loader failure.
-- Production threat-database signing public-key release management and removal of the development trust root.
+- A monotonic total scan-duration limit plus cross-platform IPC operation deadlines;
+  M2 remains in progress until these limits and recovery behavior are tested.
+- Adding a checked-in convenience command for the local Windows GNU Common Controls test
+  resource linkage; the underlying 22 Tauri tests already pass with that explicit
+  test-only linkage.
+- Preview/stable threat-database signing-key release management. The reproducible
+  development root is confined to the pinned harmless package and isolated demo store.
 - Private collectors, managed raw/verified storage, approved real-source rights
   decisions, production runtime roles and RLS, an offline/HSM signer, externally signed
   ledger checkpoints, and TUF-backed publication. The checked-in verifier and SQL are

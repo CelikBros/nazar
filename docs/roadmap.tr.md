@@ -39,9 +39,18 @@ Tamamlanma kapısı: Agent sağlık isteğine yanıt verir; bozuk ve bilinmeyen 
 - Dosyaları akış halinde oku ve SHA-256 hesapla.
 - Dosya ve dizin taramasına boyut, derinlik, süre ve reparse point/symlink sınırları uygula.
 - Kuyruğa alındı, taranıyor, tamamlandı, iptal edildi ve hata durumlarını raporla.
+  Tamamlanan her raporu, taramayı yapan veritabanının değişmez Agent-tarafı kimliğine
+  bağla.
 - İlk tespiti kesin SHA-256 eşleşmesiyle yap.
 
-Tamamlanma kapısı: Sentetik bir test imzası bulunur, temiz test dosyası temiz kalır ve tarama iptal edilebilir.
+Tamamlanma kapısı: Sentetik bir test imzası bulunur, temiz test dosyası temiz kalır,
+tarama iptal edilebilir ve monotonik toplam süre son sınırı uçtan uca tarama yolunda
+zorlanır; sınırın aşılması açık bir hata durumuyla sonuçlanır.
+
+Mevcut durum: kesin-hash tespiti, eşleşmeme davranışı, iptal ve Agent tarafından yetkili
+olarak sağlanan tamamlanmış-sonuç veritabanı kimliği kısıtlı önizleme olarak
+kullanılabilir. Monotonik toplam süre sınırı ile uçtan uca hata davranışı zorlanıp test
+edilene kadar M2 devam ediyor durumundadır.
 
 ## M3 — İmzalı tehdit veritabanı
 
@@ -58,10 +67,13 @@ kapısını geçmez; [güncelleme güven tasarımına](threat-database-update-tr
 ## M4 — Masaüstü entegrasyonu
 
 - Yerel dosya ve klasör seçimini güvenli bir sistem iletişim kutusuyla sağla.
-- Gerçek ilerleme, iptal, sonuç, Agent durumu ve veritabanı sürümünü göster.
+- Gerçek ilerleme, iptal, sonuç, Agent durumu ve tamamlanan raporun yetkili veritabanı
+  kimliğini göster.
 - Karantina uygulanana kadar algılanan bir nesneyi silme veya temizleme iddiasında bulunma.
 
-Tamamlanma kapısı: Kullanıcı arayüzü, başarılı ve başarısız tüm Agent durumlarını doğru gösterir.
+Tamamlanma kapısı: Kullanıcı arayüzü, başarılı ve başarısız tüm Agent durumlarını doğru
+gösterir ve tamamlanan sonuç kökeni yerine tarama öncesi frontend durum kopyasını
+kullanmaz.
 
 ## M5 — Algılama derinliği
 

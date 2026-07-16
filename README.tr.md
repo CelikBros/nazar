@@ -18,6 +18,10 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
 - Rust tarafından sağlanan, dile bağımlı olmayan tipli durum modeli
 - Ayrı Ergenekon Agent süreci ve sürümlü yerel IPC protokolü
 - Sınırlı dosya/dizin okuma ve SHA-256 eşleştirmeli ilk tarama çekirdeği
+- Gerçek imzalı-veritabanı ve Agent zincirini kullanan, yalnız geliştirmeye açık tek tık
+  zararsız tespit; bu bir motor testidir, malware koruması değildir
+- Build kanalına göre ayrılmış veritabanı güven store'ları; preview/stable build'ler
+  yeniden üretilebilir geliştirme demo köküne geri dönemez
 - Native dosya veya klasör seçimi, arka plan tarama durumu ve kullanıcı tarafından istenen tarama iptali
 - Uydurma tamamlanma yüzdesi olmadan dosya ve taranan bayt için hız sınırlandırılmış canlı sayaçlar
 - Uzak içerik yüklemeyen sıkı Content Security Policy
@@ -64,6 +68,24 @@ npm.cmd run desktop:standalone
 .\target\release\ergenekon.exe
 ```
 
+### Release kanalı veritabanı güveni
+
+Development build'leri varsayılan olarak
+`ERGENEKON_RELEASE_CHANNEL=development` değerini ve yalnız demo için anahtar/paket
+sabitlemesini kullanır; yerel geliştirmede iki değişken de tanımsız bırakılabilir.
+Preview veya stable release build'i için derlemeden önce kanalı ve public key'i seçin:
+
+```powershell
+$env:ERGENEKON_RELEASE_CHANNEL = "preview" # veya "stable"
+$env:ERGENEKON_DATABASE_PUBLIC_KEY_HEX = "<64-hex-karakterli-Ed25519-public-key>"
+npm.cmd run desktop:standalone
+```
+
+`ERGENEKON_DATABASE_PUBLIC_KEY_HEX`, 64 hexadecimal karakterle kodlanmış 32 baytlık
+Ed25519 public key'dir. Değer eksik/geçersizse veya development demo anahtarıyla aynıysa
+preview/stable build başarısız olur. Karşılık gelen private key'i hiçbir zaman depoya
+veya istemci build'ine koymayın.
+
 ## Doğrulama
 
 ```powershell
@@ -71,6 +93,20 @@ npm.cmd run build
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
+
+Windows'ta paketlenmiş masaüstü hedefini oluşturup gerçek GUI ve Agent zincirinde
+iki zararsız demo taraması çalıştırmak için:
+
+```powershell
+npm.cmd run desktop:verify
+```
+
+Smoke betiği yalnız development build'lerinde geçerli
+`ERGENEKON_SMOKE_DATA_ROOT` değişkenini ayarlayarak veritabanı store'unu ve zararsız
+örnekleri rastgele geçici çalışma dizinine zorlar. Ayrıca `APPDATA`, `LOCALAPPDATA`,
+WebView2 verisi ve süreç geçici dosyalarını yönlendirir. Yalnız doğrulanmış smoke
+dizinini temizler; normal Ergenekon/Tauri uygulama verilerini silmez veya yeniden
+adlandırmaz.
 
 ## Belge standardı
 

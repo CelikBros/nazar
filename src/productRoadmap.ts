@@ -95,7 +95,7 @@ export const roadmapPhases = [
   },
   {
     id: "M2",
-    state: "completed",
+    state: "in_progress",
     titleKey: "roadmapM2Title",
     summaryKey: "roadmapM2Summary",
     gateKey: "roadmapM2Gate",

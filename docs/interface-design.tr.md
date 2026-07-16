@@ -2,7 +2,7 @@
 
 [English](interface-design.en.md)
 
-Durum: temel uygulandı, 16 Temmuz 2026
+Durum: temel uygulandı, 17 Temmuz 2026
 
 ## Amaç
 
@@ -25,6 +25,23 @@ Yerel Agent'ın çalışması, cihazın ürün tarafından korunduğunun kanıt�
 çalışan bir süreç olarak gösterilir. İmzalı bir veritabanı; sınırlı, kullanıcı başlatmalı
 tam SHA-256 tarama önizlemesini açabilir. Gerçek zamanlı koruma, otomatik müdahale,
 güvenlik duvarı, VPN, karantina ve AI koruması henüz kullanılamaz.
+
+Geliştirme build'leri tek bir yönlendirmeli **Zararsız test taramasını çalıştır** eylemi
+sunar. Bu eylem yalnız kesin kimliği sabitlenmiş demo paketini etkinleştirebilir ve
+gömülü zararsız metni gerçek Agent yolunda tarar. Eylem daima motor testi olarak
+etiketlenir; malware koruması gibi sunulmaz. Demo, preview ve stable veritabanı
+store'ları birbirinden ayrıdır. Development kanalı sabitlenmiş demo anahtarını ve kesin
+paket digest'ini kullanır; preview/stable build'ler demo anahtarından farklı, dışarıdan
+sağlanan bir public key olmadan build zamanında başarısız olur. Preview ve stable
+kanallarında farklı anahtar kullanılması harici release politikası kararıdır; mevcut
+uygulama bunu garanti etmez.
+
+Tamamlanan taramanın teknik köken bilgisi, tarama öncesi frontend durumundan yeniden
+üretilmez; Agent'ın IPC v4 raporundan gösterilir. Sonuç, veritabanı sürümünü, imza
+sayısını, yayın sırasını, kesin paket SHA-256 kimliğini ve masaüstü build'inin güven
+modunu gösterebilir. Geliştirme akışında bu değerler tam olarak sabitlenmiş zararsız
+fixture'ı tanımlamalıdır. Bunlar yalnızca izlenebilirlik sağlar; gerçek malware kapsamı,
+güvenlik kararı veya etkin koruma olarak sunulamaz.
 
 ## Bilgi mimarisi
 

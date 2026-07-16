@@ -2,7 +2,7 @@
 
 [English](status.en.md)
 
-Son güncelleme: 16 Temmuz 2026
+Son güncelleme: 17 Temmuz 2026
 
 ## Tamamlanan temel
 
@@ -52,9 +52,29 @@ Son güncelleme: 16 Temmuz 2026
 - Masaüstünün yönettiği kuyrukta, çalışıyor, tamamlandı, iptal edildi ve hata tarama durumları; durum sorgulama ile kullanıcı tarafından istenen Agent iptal akışı.
 - Görülen dosya, taranan dosya ve taranan bayt için hız sınırlandırılmış canlı sayaçlar; bilinmeyen dizin toplamı için yanıltıcı yüzde gösterilmez.
 - Masaüstü arayüzünden imzalı `.etdb` paketi seçme, doğrulama, yerel store'a aktive etme ve Agent'ı aktif veritabanıyla yeniden başlatma akışı.
-- IPC protokolü v3 Agent sağlık yanıtı; sürüm ve imza sayısına ek olarak etkin paketin
-  `releaseSequence` değerini ve kesin paket SHA-256 kimliğini bildirir.
+- IPC protokolü v4 Agent sağlık yanıtı; sürüm ve imza sayısına ek olarak etkin paketin
+  `releaseSequence` değerini ve kesin paket SHA-256 kimliğini bildirir. Tamamlanan her
+  tarama raporu aynı değişmez Agent-oturumu veritabanı özetini taşır; böylece sonuç
+  kökeni tarama öncesinde frontend tarafından alınmış bir durum kopyasına dayanmaz.
 - Paket etkinleştirmeyi ve kesin hash tespitini uçtan uca doğrulayan zararsız, imzalı geliştirme örneği.
+- İmzalı örneği ve eş metni gömen; yine de gerçek veritabanı doğrulama, Agent yeniden
+  başlatma, IPC ve tarama yolunu kullanan, yalnız geliştirmeye açık tek tık zararsız tarama.
+- Development demo güven modu genel dosya/klasör tarama komutlarını native Tauri
+  sınırında reddeder; yönetilen zararsız örnek önbelleği, ilgisiz girdilere dokunmadan
+  kesin adlı sekiz dosyayla sınırlıdır.
+- Kanal bazında ayrılmış veritabanı güven store'ları. Geliştirme yalnız sabitlenmiş kesin
+  zararsız paketi kabul eder; preview ve stable build'ler build zamanında dışarıdan
+  sağlanan, geliştirme anahtarından farklı bir public key gerektirir.
+- Sabit development paket kimliği hem masaüstü durum yüklemesinde hem Agent tarafından
+  yeniden denetlenir; `active.etdb` dosyasını public demo anahtarıyla imzalanmış başka
+  bir paketle değiştirmek fail-closed sonuçlanır.
+- Atomik veritabanı-güncelleme → tarama geçişi ile zararsız demo sonucuna kalıcı olarak
+  bağlanan köken bilgisi. Masaüstü sonucu build tarafından seçilen güven modunu ekler;
+  tamamlanan Agent raporu veritabanı sürümünü, imza sayısını, yayın sırasını ve kesin
+  paket SHA-256 kimliğini yetkili olarak sağlar.
+- Yalnız development için yalıtılmış runtime veri kökü kullanan; iki gerçek zararsız
+  tarama, veritabanı/Agent kimliği, sabit kabuk overflow'u ve temiz masaüstü/Agent
+  kapanışını doğrulayan paketli Windows GUI smoke betiği.
 - Ana Sayfa ve Tarama çalışma alanları sabit; mevcut duruma göre tek ana eylem sunan,
   Güvenlik, Ağ ve Gizlilik, Ergenekon Zekâsı, Etkinlik Merkezi ve Yol Haritası katalog
   sayfalarına sahip yumuşak masaüstü komuta merkezi.
@@ -84,17 +104,23 @@ Son güncelleme: 16 Temmuz 2026
 ## Doğrulanan davranış
 
 Windows yerel Agent süreci gerçek IPC üzerinden sağlık yanıtı vermiş ve depo
-`README.md` dosyasını gerçekten taramıştır. Varsayılan geliştirme veritabanı boş
-olduğu için bu sonuç yalnızca hash hesaplandığını ve bilinen eşleşme olmadığını
-gösterir; dosyanın güvenli olduğu iddia edilmez. Otomatik uçtan uca test ayrıca
-zararsız geliştirme örneğini etkinleştirir ve eş metin dosyasının taranmasıyla
-beklenen kesin hash tespitinin üretildiğini doğrular. Tauri dışındaki 112 Rust testinin
-tamamı ve workspace Clippy denetimleri geçmektedir. PostgreSQL 18.4
-migration/entegrasyon paketi, zararsız edinim CLI fixture'ı, production arayüz build'i
-ve `npm audit` (bildirilen sıfır güvenlik açığı) da geçmektedir. Optimize standalone
-uygulama gömülü asset'lerden Vite listener olmadan açılır, Agent'ı başlatır ve normal
-pencere kapanışında Agent'ı kaldırır. Bu Windows makinesinde 12 Tauri birim testi,
-testler başlamadan yerel WebView2 test-loader entry-point hatasıyla engellenmektedir.
+`README.md` dosyasını gerçekten taramıştır. Boş bir veritabanı tehdit tanıyamadığı
+için bu sonuç yalnız hash ve taşıma zincirini kanıtlar; dosyanın güvenli olduğu iddia
+edilmez. Paketli Windows GUI smoke testi artık kesin sabitlenmiş zararsız fixture'ı
+etkinleştirir, ayrı üretilmiş iki kopyayı gerçek veritabanı, Agent, IPC ve arayüz
+zincirinden tarar ve iki seferde de beklenen kesin-hash demo tespitini alır. Ayrıca sabit
+kabuğun taşmadığını, etkin veritabanı, Agent sağlık yanıtı ve tamamlanan tarama
+sonucunun aynı paket kimliğini bildirdiğini, masaüstünün 0 koduyla kapandığını ve
+Agent'ın sonlandığını doğrular. Bu, zararsız fixture'ın taşıma ve kimlik zincirini
+kanıtlar; gerçek malware kapsamını veya uç nokta korumasını kanıtlamaz.
+
+Tauri dışındaki 112 Rust testinin tamamı, 22 Tauri birim testinin tamamı, uyarıları hata
+sayan workspace Clippy, production arayüz build'i, arayüz sözleşmesi ve paketli GUI
+smoke testi geçmektedir. PostgreSQL 18.4 migration/entegrasyon paketi, zararsız edinim
+CLI fixture'ı ve `npm audit` (bildirilen sıfır güvenlik açığı) da güncel geliştirme
+hattında geçmiştir. Yerel Windows GNU Tauri test executable'ı üretilmiş Common Controls
+v6 kaynağının açıkça bağlanmasını gerektirir; bu yalnız test koşusuna uygulanmış ve
+sonrasında ürün build scriptinden kaldırılmıştır.
 
 ## Devam eden iş
 
@@ -104,8 +130,14 @@ testler başlamadan yerel WebView2 test-loader entry-point hatasıyla engellenme
   [güncelleme güven tasarımında](threat-database-update-trust.tr.md) belgelenmiştir.
 - Gelecekteki ayrıcalıklı servis için kurulumla yönetilen izinli kullanıcı SID politikası.
 - Dizin sonuçlarının arayüzde kademeli gösterimi.
-- Yerel Windows WebView2 Tauri-test loader hatasının tanılanması veya CI'da yeniden üretilmesi.
-- Production tehdit veritabanı imzalama public key'inin release yönetimi ve development trust root'un kaldırılması.
+- Monotonik toplam tarama süresi sınırı ile platformlar arası IPC işlem deadline'ları;
+  bu sınırlar ve toparlanma davranışı test edilene kadar M2 devam ediyor durumundadır.
+- Yerel Windows GNU Common Controls test kaynağı bağlantısı için depoya alınacak kolaylık
+  komutunun eklenmesi; alttaki 22 Tauri testi bu açık, yalnız-test bağlantısıyla zaten
+  geçmektedir.
+- Preview/stable tehdit veritabanı imzalama anahtarı release yönetimi. Yeniden
+  üretilebilir geliştirme kökü yalnız sabitlenmiş zararsız paket ve yalıtılmış demo
+  store'u ile sınırlandırılmıştır.
 - Özel toplayıcılar, yönetilen raw/verified saklama, onaylı gerçek-kaynak hak kararları,
   production runtime rolleri ve RLS, çevrimdışı/HSM imzalayıcı, dışarıda imzalanmış
   ledger checkpoint'leri ve TUF destekli yayınlama. Depodaki doğrulayıcı ile SQL bu

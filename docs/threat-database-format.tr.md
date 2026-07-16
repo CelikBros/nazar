@@ -26,29 +26,36 @@ kayıtlar ve sınırı aşan paketler reddedilir.
 
 Kanonik veri `ergenekon-threat-database-v1` alan ayırıcısıyla başlar. Sayılar
 big-endian, metinler uzunluk önekli UTF-8 olarak kodlanır. İstemci yalnızca sabitlenmiş
-kök açık anahtarla katı Ed25519 doğrulaması yapar. Özel anahtar ve imzalama işlemi
-istemci deposunun dışında kalır.
+release build'ine seçilmiş açık anahtarla katı Ed25519 doğrulaması yapar. Özel anahtar
+ve imzalama işlemi istemci deposunun dışında kalır.
 
 ## Yerel paket yaşam döngüsü
 
-Doğrulanan paket önce özel izinli geçici dosyaya yazılır, diske eşitlenir ve
-`staged.etdb` olarak yayımlanır. Etkinleştirme öncesinde diskten yeniden doğrulanır.
-Mevcut `active.etdb`, `previous.etdb` olarak saklanır; yarım kalan taşıma işlemleri
-bir sonraki açılışta toparlanır. Açık geri alma işlemi etkin ve önceki paketi
-yer değiştirerek daha önce etkin olan yayına döner.
+Doğrulanan paket önce kanal kapsamlı kullanıcı store'unda (`demo`, `preview` veya
+`stable`) özel izinli geçici dosyaya yazılır, diske eşitlenir ve `staged.etdb`
+olarak yayımlanır. Etkinleştirme öncesinde diskten yeniden doğrulanır. Mevcut
+`active.etdb`, `previous.etdb` olarak saklanır; yarım kalan taşıma işlemleri bir
+sonraki açılışta toparlanır. Açık geri alma işlemi yalnız aynı kanal store'u içindeki
+etkin ve önceki paketi yer değiştirerek daha önce etkin olan yayına döner.
 
 ## Mevcut sınır
 
-Masaüstü arayüzü imzalı paketi seçip doğrulayabilir, yerel store'a aktive edebilir
-ve Agent'ı aktif veritabanıyla yeniden başlatabilir. Bu geliştirme önizlemesi
-development trust root kullanır; production public key yönetimi release sürecinde
-ayrıca yapılmalıdır.
+Masaüstü arayüzü imzalı paketi seçip doğrulayabilir, release kanalına ayrılmış yerel
+store'a aktive edebilir ve Agent'ı aktif veritabanıyla yeniden başlatabilir. Development
+build'leri yerleşik demo public key'ini kullanır ve yalnız paket SHA-256 değeri de
+sabitlenmiş kesin zararsız demo paketini kabul eder. Preview ve stable build'ler demo
+anahtarından farklı, dışarıdan sağlanan ve build'e seçilen bir public key gerektirir;
+bu koşul sağlanmazsa build başarısız olur. Uygulama preview ile stable'ın farklı
+anahtarlar kullanmasını zorunlu kılmaz; bu ayrım ve production anahtar yaşam döngüsü
+release politikasının sorumluluğundadır.
 
 Doğrulayıcı, kabul edilen `.etdb` dosyasının kesin baytları üzerinde SHA-256 hesaplar.
-Protokol sürümü 3 bu digest'i ve `releaseSequence` değerini Agent'dan bildirir; masaüstü
-yalnız Agent ile yerel store aynı kesin paket kimliğini raporlarsa taramayı açar. Bu,
-önizlemedeki bir kimlik belirsizliğini kapatır; fakat kullanıcıya ait durumu korumalı
-anti-rollback sınırına dönüştürmez.
+Protokol sürümü 4 bu digest'i ve `releaseSequence` değerini Agent sağlık yanıtında
+bildirir ve tamamlanan her tarama raporunda değişmez veritabanı kimliğini tekrarlar;
+masaüstü yalnız Agent ile yerel store aynı kesin paket kimliğini raporlarsa taramayı
+açar. Bu, önizlemedeki bir kimlik belirsizliğini kapatır ve sonucu taramayı yapan
+veritabanına bağlar; fakat kullanıcıya ait durumu korumalı anti-rollback sınırına
+dönüştürmez.
 
 Önizleme, yalnızca kullanıcıya ait store bozulmadan kaldığı sürece imzalı etkin
 pakete göre artmayan bir adayı reddeder. Bağımsız olarak korunan bir yüksek-su-işareti

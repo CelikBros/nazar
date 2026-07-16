@@ -35,7 +35,7 @@ Bu model kullanıcı yetkili Agent içindir. Gelecekteki ayrıcalıklı sistem s
 kurulum sırasında izin verilen kullanıcı SID'lerini ayrı bir servis politikasıyla
 tanımlamadan bu kanalı yeniden kullanmaz.
 
-## Protokol sürümü 3
+## Protokol sürümü 4
 
 - `health`: Agent, protokol, platform ve etkin veritabanı durumunu verir. Doğrulanmış
   etkin paket; sürüm, imza sayısı, `releaseSequence` ve kesin `.etdb` baytlarının
@@ -43,8 +43,17 @@ tanımlamadan bu kanalı yeniden kullanmaz.
   digest'i bildirmez.
 - `scan_path`: Sınırlı dosya veya dizin taraması başlatır, aynı doğrulanmış bağlantıda
   sıfır veya daha fazla `scan_progress` yanıtı üretir; ardından tamamlanma raporu veya
-  kapalı bir hata kodu döndürür.
+  kapalı bir hata kodu döndürür. Tamamlanan rapor o taramada kullanılan değişmez Agent
+  oturumu veritabanı özetini taşır: `databaseVersion`, `signatureCount`,
+  `databaseReleaseSequence` ve `databasePackageSha256`.
 - `cancel_scan`: Ayrı bir IPC bağlantısından etkin taramanın iptal anahtarını tetikler.
+
+Tamamlanan rapor, taramanın yetkili köken sınırıdır. Veritabanı kimliği, istekten önce
+frontend tarafından kopyalanan bir durum değerinden değil, taramayı yapan Agent
+örneğinden gelir. Doğrulanmış etkin paket yoksa isteğe bağlı kimlik alanları bulunmaz.
+Bu alanlar kullanılan kesin veritabanını tanımlar; veritabanının kapsamlı olduğunu,
+eşleşmeyen dosyanın güvenli olduğunu veya gerçek zamanlı malware korumasının çalıştığını
+iddia etmez. Depodaki geliştirme fixture'ı yalnızca zararsız test verisidir.
 
 Her ilerleme yanıtı tarama kimliğini, hedefi, biliniyorsa güncel yolu, görülen dosya
 sayısını, taranan dosya sayısını ve taranan baytları içerir. Agent bu olayları etkin

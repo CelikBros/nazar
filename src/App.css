@@ -1394,8 +1394,62 @@ h1[tabindex="-1"]:focus-visible {
 .scan-readiness--error .scan-readiness__dot { background: var(--danger); box-shadow: 0 0 0 4px var(--danger-soft); }
 .scan-actions { display: grid; gap: 8px; margin-top: 13px; }
 .scan-actions .primary-action, .scan-actions .secondary-action { width: 100%; }
+.development-test-card {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 11px;
+  border: 1px solid rgba(44, 199, 170, 0.2);
+  border-radius: 11px;
+  background: linear-gradient(145deg, rgba(44, 199, 170, 0.09), rgba(20, 27, 35, 0.72));
+}
+.development-test-card__heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.development-test-card__icon {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 9px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.development-test-card small,
+.development-test-card strong {
+  display: block;
+}
+.development-test-card__heading small {
+  color: #79b9ae;
+  font-size: 8.5px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.development-test-card strong {
+  margin-top: 2px;
+  color: #d9ebe8;
+  font-size: 11.5px;
+}
+.development-test-card p {
+  margin: 0;
+  color: #94aaa8;
+  font-size: 10px;
+  line-height: 1.45;
+}
+.development-test-card > small {
+  color: #718783;
+  font-size: 8.5px;
+  line-height: 1.4;
+}
+.development-test-card .secondary-action { width: 100%; min-height: 34px; }
 .prerequisite-action { width: 100%; min-height: 37px; margin-top: 8px; }
 .scan-controls > .inline-warning, .scan-controls > .inline-error { margin-top: 10px; }
+.scan-database-feedback { margin-top: 9px; }
+.scan-database-feedback:empty { display: none; }
 .scan-diagnostics { margin-top: 12px; }
 
 .scan-results {

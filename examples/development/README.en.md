@@ -14,6 +14,13 @@ signature package.
 
 ## Manual verification
 
+The preferred path in a development build is **Run harmless test scan** on Home or
+Scan. The application verifies the exact pinned package, keeps it in the isolated demo
+store, materializes the harmless text under its cache directory, restarts the Agent,
+and runs the real scan chain. A different active database is never replaced silently.
+
+The repository-assisted path remains available:
+
 1. Start the desktop application with `npm.cmd run tauri dev`.
 2. In **Threat database**, select and activate `development-sample-1.etdb`.
 3. Open **Scan**, select `sample-scan-file.txt`, and start a scan.
@@ -21,5 +28,7 @@ signature package.
 
 The package is signed by the public development trust root embedded in the preview.
 That key is intentionally not a production trust root; anyone can reproduce this
-fixture. Do not distribute this package as threat intelligence and do not use it to
+fixture. The development client therefore pins the exact package SHA-256 and uses a
+separate demo store. Preview and stable builds require a different externally supplied
+public key. Do not distribute this package as threat intelligence and do not use it to
 make a protection claim.

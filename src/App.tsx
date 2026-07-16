@@ -20,6 +20,7 @@ type HomeStatus = "checking" | "database_required" | "ready" | "offline" | "degr
 type ReadinessState = "checking" | "ready" | "warning" | "error";
 type ScanUiState = "idle" | "selecting" | "queued" | "running" | "cancellation_requested";
 type DatabaseUiState = "idle" | "running";
+type DatabaseTrustMode = "development_demo" | "preview" | "stable";
 type ScanIssueCode =
   | "depth_limit_reached"
   | "entry_unavailable"
@@ -73,6 +74,10 @@ type AgentStatus = {
 
 type ScanReport = {
   target: string;
+  databaseVersion: string | null;
+  databaseReleaseSequence: number | null;
+  databasePackageSha256: string | null;
+  signatureCount: number;
   filesSeen: number;
   filesScanned: number;
   bytesScanned: number;
@@ -94,6 +99,7 @@ type ScanCommandResult = {
   selectedPath: string | null;
   report: ScanReport | null;
   errorCode: AgentErrorCode | null;
+  databaseTrustMode: DatabaseTrustMode | null;
 };
 
 type ScanStartResult = {
@@ -126,7 +132,7 @@ type DatabaseStatus = {
   releaseSequence: number | null;
   packageSha256: string | null;
   signatureCount: number;
-  trustMode: "development";
+  trustMode: DatabaseTrustMode;
   publicKeyFingerprint: string;
   lastError: string | null;
 };
@@ -142,6 +148,12 @@ type DatabaseActivationResult = {
   } | null;
   error: string | null;
   agentRestartError: string | null;
+};
+
+type DevelopmentFixtureScanStartResult = {
+  databaseActivation: DatabaseActivationResult;
+  scan: ScanStartResult | null;
+  scanError: string | null;
 };
 
 type IconName =
@@ -320,6 +332,7 @@ function App() {
   const [scanResult, setScanResult] = useState<ScanCommandResult | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [databaseState, setDatabaseState] = useState<DatabaseUiState>("idle");
+  const [developmentTestRunning, setDevelopmentTestRunning] = useState(false);
   const [databaseActivation, setDatabaseActivation] = useState<DatabaseActivationResult | null>(null);
   const [databaseError, setDatabaseError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
@@ -371,7 +384,7 @@ function App() {
           releaseSequence: null,
           packageSha256: null,
           signatureCount: 0,
-          trustMode: "development",
+          trustMode: "development_demo",
           publicKeyFingerprint: t("unknownValue"),
           lastError: formatInvokeError(error, t("unknownApplicationError")),
         }),
@@ -400,6 +413,7 @@ function App() {
           selectedPath: null,
           report: null,
           errorCode: null,
+          databaseTrustMode: null,
         });
         setScanState("idle");
         return;
@@ -447,6 +461,45 @@ function App() {
       setDatabaseError(formatInvokeError(error, t("unknownApplicationError")));
     } finally {
       setDatabaseState("idle");
+    }
+  };
+
+  const startDevelopmentFixtureScan = async () => {
+    setDevelopmentTestRunning(true);
+    setDatabaseState("running");
+    setDatabaseError(null);
+    setDatabaseActivation(null);
+    setScanError(null);
+    setScanResult(null);
+    setScanState("selecting");
+
+    try {
+      const result = await invoke<DevelopmentFixtureScanStartResult>(
+        "start_development_fixture_scan",
+      );
+      setDatabaseActivation(result.databaseActivation);
+      await Promise.all([refreshDatabaseStatus(), refreshAgentStatus()]);
+      setActivePage("scan");
+
+      if (result.scanError) {
+        setScanError(result.scanError);
+      }
+      if (!result.scan || !result.scan.scanId || !result.scan.selectedPath) {
+        setScanState("idle");
+        return;
+      }
+
+      updateActiveScanId(result.scan.scanId);
+      setActiveScanPath(result.scan.selectedPath);
+      setActiveScanProgress(null);
+      setScanState("queued");
+    } catch (error) {
+      setScanError(formatInvokeError(error, t("unknownApplicationError")));
+      setActivePage("scan");
+      setScanState("idle");
+    } finally {
+      setDatabaseState("idle");
+      setDevelopmentTestRunning(false);
     }
   };
 
@@ -611,6 +664,12 @@ function App() {
 
   const databaseReady =
     databaseStatus?.state === "active" && databaseStatus.signatureCount > 0;
+  const developmentDemoActive =
+    databaseReady && databaseStatus?.trustMode === "development_demo";
+  const scanIsDevelopmentDemo =
+    scanResult?.state === "completed" &&
+    scanResult.databaseTrustMode === "development_demo" &&
+    Boolean(scanResult.report?.databasePackageSha256);
   const agentDatabaseReady =
     agentStatus?.state === "running" &&
     agentStatus.signatureCount > 0 &&
@@ -633,8 +692,18 @@ function App() {
             : agentDatabaseReady
               ? "ready"
               : "degraded";
-  const homeContent = homeStatusContent[homeStatus];
+  const homeContent =
+    homeStatus === "ready" && developmentDemoActive
+      ? {
+          eyebrowKey: "statusDemoReady" as const,
+          titleKey: "statusDemoReadyTitle" as const,
+          descriptionKey: "statusDemoReadyDescription" as const,
+          actionLabelKey: "openScan" as const,
+          icon: "scan" as const,
+        }
+      : homeStatusContent[homeStatus];
   const scanAvailable = homeStatus === "ready";
+  const manualScanAvailable = scanAvailable && !developmentDemoActive;
   const scanIsActive =
     scanState === "queued" || scanState === "running" || scanState === "cancellation_requested";
   const databaseNeedsSync =
@@ -690,7 +759,9 @@ function App() {
               ? "componentSetupRequired"
               : databaseNeedsSync
                 ? "componentOutOfSync"
-                : "componentActive",
+                : developmentDemoActive
+                  ? "componentDemoActive"
+                  : "componentActive",
     },
     {
       icon: "scan",
@@ -700,7 +771,9 @@ function App() {
         scanReadiness === "checking"
           ? "componentChecking"
           : scanReadiness === "ready"
-            ? "componentAvailable"
+            ? developmentDemoActive
+              ? "componentDemoAvailable"
+              : "componentAvailable"
             : scanReadiness === "error"
               ? "componentUnavailable"
               : "componentLocked",
@@ -770,7 +843,11 @@ function App() {
     } else if (homeStatus === "offline" || homeStatus === "degraded") {
       void refreshAllStatuses();
     } else if (homeStatus === "database_required") {
-      void activateDatabasePackage();
+      if (snapshot?.releaseChannel === "development") {
+        void startDevelopmentFixtureScan();
+      } else {
+        void activateDatabasePackage();
+      }
     }
   };
 
@@ -940,6 +1017,7 @@ function App() {
                 <div className="command-card__action">
                   <button
                     className="primary-action"
+                    data-testid="home-primary-action"
                     disabled={
                       homeStatus === "checking" ||
                       scanState === "selecting" ||
@@ -950,14 +1028,21 @@ function App() {
                     type="button"
                   >
                     {databaseState === "running"
-                      ? t("databaseActivating")
+                      ? t(
+                          developmentTestRunning
+                            ? "developmentTestPreparing"
+                            : "databaseActivating",
+                        )
                       : scanState === "selecting"
                         ? t("scanStarting")
                         : scanIsActive
                           ? t("viewActiveScan")
                           : isRefreshing
                             ? t("statusChecking")
-                            : t(homeContent.actionLabelKey)}
+                            : homeStatus === "database_required" &&
+                                snapshot.releaseChannel === "development"
+                              ? t("runHarmlessTestScan")
+                              : t(homeContent.actionLabelKey)}
                     <Icon name="chevron" size={16} />
                   </button>
                   <span className="local-processing-note">
@@ -1070,7 +1155,9 @@ function App() {
                         <div className="health-row__icon"><Icon name="scan" size={17} /></div>
                         <div>
                           <span>{t("lastScan")}</span>
-                          <strong>{scanResultTitle(scanResult, t)}</strong>
+                          <strong>
+                            {scanResultTitle(scanResult, t, scanIsDevelopmentDemo)}
+                          </strong>
                         </div>
                       </div>
                     </div>
@@ -1114,7 +1201,10 @@ function App() {
                         {databaseStatus && (
                           <div className="diagnostic-grid__wide">
                             <dt>{t("databaseTrust")}</dt>
-                            <dd>{databaseStatus.publicKeyFingerprint}</dd>
+                            <dd>
+                              {formatDatabaseTrustMode(databaseStatus.trustMode, t)} ·{" "}
+                              <code>{databaseStatus.publicKeyFingerprint}</code>
+                            </dd>
                           </div>
                         )}
                         {databaseStatus?.packageSha256 && (
@@ -1181,10 +1271,47 @@ function App() {
                     </div>
                   </div>
 
+                  {snapshot.releaseChannel === "development" && (
+                    <div className="development-test-card" role="note">
+                      <div className="development-test-card__heading">
+                        <span className="development-test-card__icon">
+                          <Icon name="shield" size={17} />
+                        </span>
+                        <div>
+                          <small>{t("developmentTestBadge")}</small>
+                          <strong>{t("developmentTestTitle")}</strong>
+                        </div>
+                      </div>
+                      <p>{t("developmentTestDescription")}</p>
+                      <button
+                        className="secondary-action"
+                        data-testid="development-demo-scan"
+                        disabled={
+                          scanState !== "idle" ||
+                          databaseState === "running" ||
+                          developmentTestRunning
+                        }
+                        onClick={() => void startDevelopmentFixtureScan()}
+                        type="button"
+                      >
+                        {t(
+                          developmentTestRunning
+                            ? "developmentTestPreparing"
+                            : "runHarmlessTestScan",
+                        )}
+                      </button>
+                      <small>{t("developmentTestBoundary")}</small>
+                    </div>
+                  )}
+
                   <div className="scan-actions">
                     <button
                       className="primary-action"
-                      disabled={!scanAvailable || scanState !== "idle" || databaseState === "running"}
+                      disabled={
+                        !manualScanAvailable ||
+                        scanState !== "idle" ||
+                        databaseState === "running"
+                      }
                       onClick={() => void startScan("file")}
                       type="button"
                     >
@@ -1193,7 +1320,11 @@ function App() {
                     </button>
                     <button
                       className="secondary-action"
-                      disabled={!scanAvailable || scanState !== "idle" || databaseState === "running"}
+                      disabled={
+                        !manualScanAvailable ||
+                        scanState !== "idle" ||
+                        databaseState === "running"
+                      }
                       onClick={() => void startScan("folder")}
                       type="button"
                     >
@@ -1236,6 +1367,21 @@ function App() {
                             : t("databaseRequiredForScan")}
                     </p>
                   )}
+                  {developmentDemoActive && (
+                    <p className="inline-warning">{t("developmentManualScanBoundary")}</p>
+                  )}
+                  <div className="scan-database-feedback">
+                    {databaseActivation &&
+                      renderDatabaseActivation(databaseActivation, language, t)}
+                    {databaseError && (
+                      <>
+                        <p className="inline-error" role="alert">
+                          {t("databaseOperationFailed")}
+                        </p>
+                        {renderTechnicalError(databaseError, t)}
+                      </>
+                    )}
+                  </div>
                   <details className="diagnostic-details scan-diagnostics">
                     <summary>{t("technicalDetails")}</summary>
                     <dl className="diagnostic-grid">
@@ -1257,7 +1403,7 @@ function App() {
                     <div>
                       <span>{t("lastScan")}</span>
                       <h2 aria-live="polite" id="scan-result-title">
-                        {scanResultTitle(scanResult, t)}
+                        {scanResultTitle(scanResult, t, scanIsDevelopmentDemo)}
                       </h2>
                     </div>
                     <Icon name="shield" size={21} />
@@ -1306,7 +1452,9 @@ function App() {
                         <p>{t("noScanDescription")}</p>
                       </div>
                     )}
-                    {!scanError && scanResult && renderScanResult(scanResult, language, t)}
+                    {!scanError &&
+                      scanResult &&
+                      renderScanResult(scanResult, language, t)}
                   </div>
                 </section>
               </div>
@@ -1588,13 +1736,28 @@ function renderDatabaseActivation(
   );
 }
 
-function scanResultTitle(result: ScanCommandResult | null, t: TranslateFn): string {
+function scanResultTitle(
+  result: ScanCommandResult | null,
+  t: TranslateFn,
+  developmentDemoActive: boolean,
+): string {
   if (!result) return t("noScanYet");
   if (result.state === "cancelled_by_user") return t("scanCancelled");
   if (result.state === "agent_rejected") return t("scanRejected");
+  if (!result.report) return t("scanRejected");
   const detectionCount = result.report?.detections.length ?? 0;
   const incomplete =
     (result.report?.issues.length ?? 0) > 0 || result.report?.reportTruncated === true;
+  if (developmentDemoActive) {
+    return detectionCount > 0
+      ? t(
+          detectionCount === 1
+            ? "developmentScanCompletedDetectionOne"
+            : "developmentScanCompletedDetectionMany",
+          { count: detectionCount },
+        )
+      : t(incomplete ? "scanCompletedIncomplete" : "developmentScanCompletedNoMatch");
+  }
   return detectionCount > 0
     ? t(
         detectionCount === 1 ? "scanCompletedDetectionOne" : "scanCompletedDetectionMany",
@@ -1628,15 +1791,85 @@ function renderScanResult(
     );
   }
 
-  if (!result.report) return null;
+  if (!result.report) {
+    return (
+      <p className="inline-error" role="alert">
+        {t("scanRejectedDescription")}
+      </p>
+    );
+  }
 
   const report = result.report;
+  const databaseTrustMode = result.databaseTrustMode;
+  const hasDatabaseIdentity =
+    (databaseTrustMode === "development_demo" ||
+      databaseTrustMode === "preview" ||
+      databaseTrustMode === "stable") &&
+    typeof report.databaseVersion === "string" &&
+    report.databaseVersion.length > 0 &&
+    Number.isSafeInteger(report.databaseReleaseSequence) &&
+    (report.databaseReleaseSequence ?? -1) >= 0 &&
+    /^[0-9a-f]{64}$/.test(report.databasePackageSha256 ?? "") &&
+    Number.isSafeInteger(report.signatureCount) &&
+    report.signatureCount > 0;
+  const developmentDemoScan =
+    databaseTrustMode === "development_demo" && hasDatabaseIdentity;
   return (
     <div className="scan-result">
       <div className="path-row">
         <span>{t("path")}</span>
         <code>{result.selectedPath ?? report.target}</code>
       </div>
+      {developmentDemoScan && (
+        <p
+          className="inline-warning"
+          data-testid="development-result-boundary"
+          role="status"
+        >
+          {t("developmentResultBoundary")}
+        </p>
+      )}
+      {hasDatabaseIdentity && databaseTrustMode && (
+        <details
+          className="diagnostic-details scan-result-provenance"
+          data-testid="scan-result-provenance"
+          data-trust-mode={databaseTrustMode}
+        >
+          <summary>{t("technicalDetails")}</summary>
+          <dl className="diagnostic-grid">
+            <div>
+              <dt>{t("databaseTrust")}</dt>
+              <dd data-testid="scan-result-trust-mode">
+                {formatDatabaseTrustMode(databaseTrustMode, t)}
+              </dd>
+            </div>
+            <div>
+              <dt>{t("databaseVersion")}</dt>
+              <dd data-testid="scan-result-database-version">{report.databaseVersion}</dd>
+            </div>
+            <div>
+              <dt>{t("releaseSequence")}</dt>
+              <dd data-testid="scan-result-release-sequence">
+                {report.databaseReleaseSequence?.toLocaleString(language)}
+              </dd>
+            </div>
+            <div>
+              <dt>{t("activeSignatures")}</dt>
+              <dd data-testid="scan-result-signature-count">
+                {report.signatureCount.toLocaleString(language)}
+              </dd>
+            </div>
+            <div className="diagnostic-grid__wide">
+              <dt>{t("databasePackageDigest")}</dt>
+              <dd>
+                <code data-testid="scan-result-package-sha256">
+                  {report.databasePackageSha256}
+                </code>
+              </dd>
+            </div>
+          </dl>
+        </details>
+      )}
       <div className="scan-stats">
         <div>
           <strong>{report.filesSeen.toLocaleString(language)}</strong>
@@ -1673,7 +1906,13 @@ function renderScanResult(
       ) : report.issues.length > 0 || report.reportTruncated ? (
         <p className="inline-warning" role="status">{t("noKnownMatchIncompleteDescription")}</p>
       ) : (
-        <p className="inline-success" role="status">{t("noKnownMatchDescription")}</p>
+        <p className="inline-success" role="status">
+          {t(
+            developmentDemoScan
+              ? "developmentDemoNoMatchDescription"
+              : "noKnownMatchDescription",
+          )}
+        </p>
       )}
       {report.issues.length > 0 && (
         <div className="result-list">
@@ -1759,6 +1998,15 @@ function formatBuildProfile(
   t: TranslateFn,
 ): string {
   return t(profile === "release" ? "profileRelease" : "profileDebug");
+}
+
+function formatDatabaseTrustMode(
+  mode: DatabaseStatus["trustMode"],
+  t: TranslateFn,
+): string {
+  if (mode === "stable") return t("trustStable");
+  if (mode === "preview") return t("trustPreview");
+  return t("trustDevelopmentDemo");
 }
 
 function formatBytes(bytes: number, language: Language): string {

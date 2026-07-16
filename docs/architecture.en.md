@@ -35,13 +35,23 @@ features; the user Agent must not choose that authority's trust root or store pa
 desktop currently connects to the preview Agent with a per-session random token and an
 expected process ID.
 
+At startup the Agent retains an immutable identity snapshot of the verified database.
+Health and completed IPC v4 scan reports expose that same version, signature count,
+release sequence, and exact package SHA-256. The completed report, rather than a
+frontend status snapshot, is the authoritative record of which database performed a
+scan. This traceability does not turn the harmless development fixture into malware
+coverage or active endpoint protection.
+
 ### Threat database
 
 The signed, versioned, and rollback-capable Ergenekon threat database. Raw
 third-party data will not be delivered directly to clients. The desktop interface
-activates only `.etdb` packages verified with a public key into the local store;
-the first preview uses a development trust root that must be replaced before a
-production release.
+activates only `.etdb` packages verified with the build-selected public key into a
+channel-scoped local store. Development builds use an exact-digest-pinned harmless
+demo package under `threat-database/demo`. Preview and stable builds use separate
+`preview` and `stable` stores, require an externally supplied public key at build
+time, and fail the build if that key is absent or equals the reproducible demo root.
+The demo key and package are not a production trust root.
 The production metadata, protected state, activation, and rollback boundary is defined
 in the [threat database update trust design](threat-database-update-trust.en.md).
 The private-collector, deterministic-build, external-signing, and publication boundary

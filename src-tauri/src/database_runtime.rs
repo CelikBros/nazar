@@ -1,19 +1,23 @@
 use ergenekon_threat_db::{
-    DatabaseReleaseSummary, PackageVerifier, StoreError, ThreatDatabaseStore,
+    DatabaseReleaseSummary, PackageVerifier, StoreError, ThreatDatabaseStore, VerifiedDatabase,
 };
 use serde::Serialize;
 use std::{
+    env,
     fs::{self, File},
     io::Read,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::Mutex,
 };
 use tauri::{AppHandle, Manager, async_runtime};
 use tauri_plugin_dialog::DialogExt;
 
 const MAX_SELECTED_PACKAGE_BYTES: u64 = 256 * 1024 * 1024;
-const DEVELOPMENT_DATABASE_PUBLIC_KEY_HEX: &str =
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c";
+const DATABASE_PUBLIC_KEY_HEX: &str = env!("ERGENEKON_DATABASE_PUBLIC_KEY_HEX");
+const DATABASE_TRUST_CHANNEL: &str = env!("ERGENEKON_RELEASE_CHANNEL");
+const SMOKE_DATA_ROOT_ENV: &str = "ERGENEKON_SMOKE_DATA_ROOT";
+const DEVELOPMENT_FIXTURE_PACKAGE_SHA256: &str =
+    "f898988a156910b8df9cb46ccfdd008682095231031e0c29a3c4dcadff7972ad";
 
 #[derive(Debug, Default)]
 pub struct DatabaseRuntime {
@@ -49,7 +53,9 @@ pub enum DatabaseStateDto {
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum DatabaseTrustModeDto {
-    Development,
+    DevelopmentDemo,
+    Preview,
+    Stable,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -95,6 +101,9 @@ impl DatabaseRuntime {
 
         match store.load_active(verifier) {
             Ok(active) => {
+                if let Err(error) = verify_verified_trust_policy(&active) {
+                    return DatabaseStatusDto::error(error.to_string());
+                }
                 let summary = active.database.summary();
                 DatabaseStatusDto {
                     state: DatabaseStateDto::Active,
@@ -102,7 +111,7 @@ impl DatabaseRuntime {
                     release_sequence: Some(active.release_sequence),
                     package_sha256: Some(active.package_sha256_hex()),
                     signature_count: summary.signature_count,
-                    trust_mode: DatabaseTrustModeDto::Development,
+                    trust_mode: database_trust_mode(),
                     public_key_fingerprint: public_key_fingerprint(),
                     last_error: None,
                 }
@@ -113,7 +122,7 @@ impl DatabaseRuntime {
                 release_sequence: None,
                 package_sha256: None,
                 signature_count: 0,
-                trust_mode: DatabaseTrustModeDto::Development,
+                trust_mode: database_trust_mode(),
                 public_key_fingerprint: public_key_fingerprint(),
                 last_error,
             },
@@ -132,6 +141,7 @@ impl DatabaseRuntime {
             let store_root = database_store_root(app).map_err(StoreErrorText)?;
             let store = ThreatDatabaseStore::open(store_root)?;
             let verifier = package_verifier().map_err(StoreErrorText)?;
+            verify_current_trust_policy(&bytes, verifier)?;
             store.stage(&bytes, verifier)?;
             Ok::<DatabaseReleaseSummary, StoreErrorText>(store.activate(verifier)?)
         })();
@@ -161,6 +171,63 @@ impl DatabaseRuntime {
         }
     }
 
+    pub fn activate_development_fixture(
+        &self,
+        app: &AppHandle,
+        package_bytes: &[u8],
+    ) -> DatabaseActivationResult {
+        let source = "embedded://development-sample-1.etdb".to_owned();
+        let result = (|| {
+            if DATABASE_TRUST_CHANNEL != "development" {
+                return Err(StoreErrorText(
+                    "the harmless fixture is available only in development builds / zararsız fixture yalnızca geliştirme derlemelerinde kullanılabilir".to_owned(),
+                ));
+            }
+
+            let verifier = package_verifier().map_err(StoreErrorText)?;
+            let fixture = verify_current_trust_policy(package_bytes, verifier)?;
+            let store_root = database_store_root(app).map_err(StoreErrorText)?;
+            let store = ThreatDatabaseStore::open(store_root)?;
+            match store.load_active(verifier) {
+                Ok(active) if active.package_sha256 == fixture.package_sha256 => {
+                    Ok(verified_release_summary(&active))
+                }
+                Ok(_) => Err(StoreErrorText(
+                    "a different database is already active; the harmless fixture did not replace it / farklı bir veritabanı zaten etkin; zararsız fixture onun yerini almadı".to_owned(),
+                )),
+                Err(StoreError::NoActivePackage) => {
+                    store.stage(package_bytes, verifier)?;
+                    Ok(store.activate(verifier)?)
+                }
+                Err(error) => Err(StoreErrorText::from(error)),
+            }
+        })();
+
+        match result {
+            Ok(summary) => {
+                self.set_last_error(None);
+                DatabaseActivationResult {
+                    state: DatabaseActivationState::Activated,
+                    selected_path: Some(source),
+                    summary: Some(summary),
+                    error: None,
+                    agent_restart_error: None,
+                }
+            }
+            Err(error) => {
+                let error = error.to_string();
+                self.set_last_error(Some(error.clone()));
+                DatabaseActivationResult {
+                    state: DatabaseActivationState::Rejected,
+                    selected_path: Some(source),
+                    summary: None,
+                    error: Some(error),
+                    agent_restart_error: None,
+                }
+            }
+        }
+    }
+
     fn set_last_error(&self, error: Option<String>) {
         let mut state = self.state.lock().expect("Database runtime lock poisoned");
         state.last_error = error;
@@ -175,7 +242,7 @@ impl DatabaseStatusDto {
             release_sequence: None,
             package_sha256: None,
             signature_count: 0,
-            trust_mode: DatabaseTrustModeDto::Development,
+            trust_mode: database_trust_mode(),
             public_key_fingerprint: public_key_fingerprint(),
             last_error: Some(error),
         }
@@ -232,18 +299,105 @@ pub fn cancelled_database_activation() -> DatabaseActivationResult {
 }
 
 pub fn database_store_root(app: &AppHandle) -> Result<PathBuf, String> {
-    app.path()
+    let app_data_root = application_data_root(app)?;
+
+    let database_root = app_data_root.join("threat-database");
+    ensure_safe_directory(&database_root, "threat database root")?;
+    let channel_root = database_root.join(database_store_namespace());
+    ensure_safe_directory(&channel_root, "threat database channel")?;
+    Ok(channel_root)
+}
+
+pub fn development_fixture_cache_root(app: &AppHandle) -> Result<PathBuf, String> {
+    if let Some(smoke_root) = smoke_data_root()? {
+        let cache_root = smoke_root.join("cache");
+        ensure_safe_directory(&cache_root, "isolated smoke cache directory")?;
+        return Ok(cache_root);
+    }
+
+    let cache_root = app
+        .path()
+        .app_cache_dir()
+        .map_err(|error| format!("application cache directory is unavailable: {error}"))?;
+    fs::create_dir_all(&cache_root)
+        .map_err(|error| format!("application cache directory could not be prepared: {error}"))?;
+    ensure_safe_directory(&cache_root, "application cache directory")?;
+    Ok(cache_root)
+}
+
+fn application_data_root(app: &AppHandle) -> Result<PathBuf, String> {
+    if let Some(smoke_root) = smoke_data_root()? {
+        let data_root = smoke_root.join("data");
+        ensure_safe_directory(&data_root, "isolated smoke data directory")?;
+        return Ok(data_root);
+    }
+
+    let app_data_root = app
+        .path()
         .app_data_dir()
-        .map(|root| root.join("threat-database"))
-        .map_err(|error| format!("application data directory is unavailable: {error}"))
+        .map_err(|error| format!("application data directory is unavailable: {error}"))?;
+    fs::create_dir_all(&app_data_root)
+        .map_err(|error| format!("application data directory could not be prepared: {error}"))?;
+    ensure_safe_directory(&app_data_root, "application data directory")?;
+    Ok(app_data_root)
+}
+
+fn smoke_data_root() -> Result<Option<PathBuf>, String> {
+    let Some(value) = env::var_os(SMOKE_DATA_ROOT_ENV) else {
+        return Ok(None);
+    };
+    if DATABASE_TRUST_CHANNEL != "development" {
+        return Err(format!(
+            "{SMOKE_DATA_ROOT_ENV} is allowed only in development builds / {SMOKE_DATA_ROOT_ENV} yalnız geliştirme build'lerinde kullanılabilir"
+        ));
+    }
+
+    let root = PathBuf::from(value);
+    if !smoke_root_path_is_allowed(&root) {
+        return Err(format!(
+            "{SMOKE_DATA_ROOT_ENV} must be an absolute local path without traversal / {SMOKE_DATA_ROOT_ENV} traversal içermeyen mutlak yerel bir yol olmalıdır"
+        ));
+    }
+    fs::create_dir_all(&root)
+        .map_err(|error| format!("isolated smoke root could not be prepared: {error}"))?;
+    ensure_safe_directory(&root, "isolated smoke root")?;
+    Ok(Some(root))
+}
+
+fn smoke_root_path_is_allowed(path: &Path) -> bool {
+    is_safe_absolute_smoke_root(path)
+        && !path
+            .components()
+            .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
+}
+
+#[cfg(windows)]
+fn is_safe_absolute_smoke_root(path: &Path) -> bool {
+    use std::path::Prefix;
+
+    let mut components = path.components();
+    matches!(
+        components.next(),
+        Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    ) && matches!(components.next(), Some(Component::RootDir))
+}
+
+#[cfg(not(windows))]
+fn is_safe_absolute_smoke_root(path: &Path) -> bool {
+    path.is_absolute()
 }
 
 pub fn trusted_database_public_key_hex() -> &'static str {
-    DEVELOPMENT_DATABASE_PUBLIC_KEY_HEX
+    DATABASE_PUBLIC_KEY_HEX
+}
+
+pub fn trusted_database_package_sha256() -> Option<&'static str> {
+    (DATABASE_TRUST_CHANNEL == "development").then_some(DEVELOPMENT_FIXTURE_PACKAGE_SHA256)
 }
 
 fn package_verifier() -> Result<PackageVerifier, String> {
-    let public_key = decode_public_key(DEVELOPMENT_DATABASE_PUBLIC_KEY_HEX)?;
+    let public_key = decode_public_key(DATABASE_PUBLIC_KEY_HEX)?;
     PackageVerifier::new(public_key, 0).map_err(|error| error.to_string())
 }
 
@@ -261,7 +415,75 @@ fn decode_public_key(value: &str) -> Result<[u8; 32], String> {
 }
 
 fn public_key_fingerprint() -> String {
-    DEVELOPMENT_DATABASE_PUBLIC_KEY_HEX[..16].to_owned()
+    DATABASE_PUBLIC_KEY_HEX[..16].to_owned()
+}
+
+pub fn database_trust_mode() -> DatabaseTrustModeDto {
+    match DATABASE_TRUST_CHANNEL {
+        "preview" => DatabaseTrustModeDto::Preview,
+        "stable" => DatabaseTrustModeDto::Stable,
+        _ => DatabaseTrustModeDto::DevelopmentDemo,
+    }
+}
+
+fn database_store_namespace() -> &'static str {
+    match database_trust_mode() {
+        DatabaseTrustModeDto::DevelopmentDemo => "demo",
+        DatabaseTrustModeDto::Preview => "preview",
+        DatabaseTrustModeDto::Stable => "stable",
+    }
+}
+
+fn ensure_safe_directory(path: &Path, description: &str) -> Result<(), String> {
+    match fs::create_dir(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let metadata = fs::symlink_metadata(path)
+                .map_err(|error| format!("{description} metadata is unavailable: {error}"))?;
+            if metadata.is_dir() && !is_link_or_reparse_point(&metadata) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{description} is not a safe local directory / {description} güvenli bir yerel dizin değil"
+                ))
+            }
+        }
+        Err(error) => Err(format!("{description} could not be created: {error}")),
+    }
+}
+
+fn verify_current_trust_policy(
+    package_bytes: &[u8],
+    verifier: PackageVerifier,
+) -> Result<VerifiedDatabase, StoreErrorText> {
+    let verified = verifier
+        .verify_json(package_bytes)
+        .map_err(|error| StoreErrorText(error.to_string()))?;
+    verify_verified_trust_policy(&verified)?;
+    Ok(verified)
+}
+
+fn verify_verified_trust_policy(verified: &VerifiedDatabase) -> Result<(), StoreErrorText> {
+    if let Some(expected_sha256) = trusted_database_package_sha256()
+        && verified.package_sha256_hex() != expected_sha256
+    {
+        return Err(StoreErrorText(
+            "development demo builds accept only the pinned harmless fixture package / geliştirme demo derlemeleri yalnızca sabitlenmiş zararsız fixture paketini kabul eder".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn verified_release_summary(verified: &VerifiedDatabase) -> DatabaseReleaseSummary {
+    let summary = verified.database.summary();
+    DatabaseReleaseSummary {
+        version: summary
+            .version
+            .expect("verified databases always expose a version / doğrulanmış veritabanları her zaman sürüm bildirir"),
+        release_sequence: verified.release_sequence,
+        signature_count: summary.signature_count,
+        package_sha256: verified.package_sha256_hex(),
+    }
 }
 
 fn read_selected_package(path: &Path) -> Result<Vec<u8>, StoreErrorText> {
@@ -307,7 +529,15 @@ fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{DatabaseActivationState, cancelled_database_activation, decode_public_key};
+    use super::{
+        DATABASE_PUBLIC_KEY_HEX, DATABASE_TRUST_CHANNEL, DEVELOPMENT_FIXTURE_PACKAGE_SHA256,
+        DatabaseActivationState, cancelled_database_activation, decode_public_key,
+        package_verifier, smoke_root_path_is_allowed, verify_current_trust_policy,
+        verify_verified_trust_policy,
+    };
+
+    const DEVELOPMENT_PACKAGE: &[u8] =
+        include_bytes!("../../examples/development/development-sample-1.etdb");
 
     #[test]
     fn cancelled_activation_has_no_summary() {
@@ -324,5 +554,65 @@ mod tests {
                 .is_ok()
         );
         assert!(decode_public_key("not-a-key").is_err());
+    }
+
+    #[test]
+    fn smoke_root_requires_an_absolute_local_path_without_traversal() {
+        #[cfg(windows)]
+        {
+            assert!(smoke_root_path_is_allowed(std::path::Path::new(
+                r"C:\tmp\ergenekon-smoke"
+            )));
+            assert!(!smoke_root_path_is_allowed(std::path::Path::new(
+                r"\\server\share\ergenekon-smoke"
+            )));
+            assert!(!smoke_root_path_is_allowed(std::path::Path::new(
+                r"C:\tmp\..\normal-data"
+            )));
+        }
+        #[cfg(not(windows))]
+        {
+            assert!(smoke_root_path_is_allowed(std::path::Path::new(
+                "/tmp/ergenekon-smoke"
+            )));
+            assert!(!smoke_root_path_is_allowed(std::path::Path::new(
+                "/tmp/../normal-data"
+            )));
+        }
+        assert!(!smoke_root_path_is_allowed(std::path::Path::new(
+            "relative-smoke-root"
+        )));
+    }
+
+    #[test]
+    fn development_trust_accepts_only_the_pinned_harmless_fixture() {
+        let verifier = package_verifier().expect("configured verifier should be valid");
+        if DATABASE_TRUST_CHANNEL != "development" {
+            assert!(
+                verify_current_trust_policy(DEVELOPMENT_PACKAGE, verifier).is_err(),
+                "preview and stable keys must reject the development fixture"
+            );
+            return;
+        }
+
+        let verified = verify_current_trust_policy(DEVELOPMENT_PACKAGE, verifier)
+            .expect("embedded development fixture should pass the pinned policy");
+
+        assert_eq!(
+            verified.package_sha256_hex(),
+            DEVELOPMENT_FIXTURE_PACKAGE_SHA256
+        );
+        assert_eq!(DATABASE_PUBLIC_KEY_HEX.len(), 64);
+
+        let mut directly_injected = verified.clone();
+        directly_injected.package_sha256 = [0_u8; 32];
+        assert!(
+            verify_verified_trust_policy(&directly_injected).is_err(),
+            "a different directly injected package identity must fail the demo policy"
+        );
+
+        let mut modified = DEVELOPMENT_PACKAGE.to_vec();
+        modified.push(b'\n');
+        assert!(verify_current_trust_policy(&modified, verifier).is_err());
     }
 }

@@ -17,7 +17,10 @@ use tauri::{AppHandle, async_runtime};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_shell::{ShellExt, process::CommandChild};
 
-use crate::database_runtime::{database_store_root, trusted_database_public_key_hex};
+use crate::database_runtime::{
+    DatabaseTrustModeDto, database_store_root, database_trust_mode,
+    trusted_database_package_sha256, trusted_database_public_key_hex,
+};
 
 const AGENT_SIDECAR_NAME: &str = "ergenekon-agent-sidecar";
 const AGENT_READY_ATTEMPTS: usize = 50;
@@ -132,6 +135,7 @@ pub struct ScanCommandResult {
     pub selected_path: Option<String>,
     pub report: Option<ScanReportResponse>,
     pub error_code: Option<ErrorCode>,
+    pub database_trust_mode: Option<DatabaseTrustModeDto>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -276,30 +280,31 @@ impl AgentRuntime {
         app: &AppHandle,
         selected_path: PathBuf,
     ) -> Result<ScanStartResult, String> {
+        self.start_scan_path_inner(app, selected_path, None)
+    }
+
+    pub fn start_scan_path_after_database_update(
+        &self,
+        app: &AppHandle,
+        selected_path: PathBuf,
+        database_update: DatabaseUpdateGuard,
+    ) -> Result<ScanStartResult, String> {
+        self.start_scan_path_inner(app, selected_path, Some(database_update))
+    }
+
+    fn start_scan_path_inner(
+        &self,
+        app: &AppHandle,
+        selected_path: PathBuf,
+        database_update: Option<DatabaseUpdateGuard>,
+    ) -> Result<ScanStartResult, String> {
         let selected_path = selected_path
             .into_os_string()
             .into_string()
             .map_err(|_| "selected path is not valid Unicode".to_owned())?;
         let scan_id = format!("ui-scan-{}", SCAN_COUNTER.fetch_add(1, Ordering::Relaxed));
 
-        {
-            let mut state = self.state.lock().expect("Agent runtime lock poisoned");
-            if state.database_update_in_progress {
-                return Err("the threat database is being updated".to_owned());
-            }
-            if state.scans.values().any(ScanJob::is_active) {
-                return Err("a desktop scan is already active".to_owned());
-            }
-            state.scans.clear();
-            state.scans.insert(
-                scan_id.clone(),
-                ScanJob {
-                    selected_path: selected_path.clone(),
-                    state: ScanJobState::Queued,
-                    progress: None,
-                },
-            );
-        }
+        self.reserve_scan(scan_id.clone(), selected_path.clone(), database_update)?;
 
         let client = match self.ensure_started(app) {
             Ok(client) => client,
@@ -367,6 +372,43 @@ impl AgentRuntime {
             scan_id: Some(scan_id),
             selected_path: Some(selected_path),
         })
+    }
+
+    fn reserve_scan(
+        &self,
+        scan_id: String,
+        selected_path: String,
+        database_update: Option<DatabaseUpdateGuard>,
+    ) -> Result<(), String> {
+        {
+            let mut state = self.state.lock().expect("Agent runtime lock poisoned");
+            let finishing_database_update = database_update.as_ref().is_some_and(|guard| {
+                Arc::ptr_eq(&self.state, &guard.state) && state.database_update_in_progress
+            });
+            if database_update.is_some() && !finishing_database_update {
+                return Err("database update guard does not belong to this runtime".to_owned());
+            }
+            if database_update.is_none() && state.database_update_in_progress {
+                return Err("the threat database is being updated".to_owned());
+            }
+            if state.scans.values().any(ScanJob::is_active) {
+                return Err("a desktop scan is already active".to_owned());
+            }
+            state.scans.clear();
+            state.scans.insert(
+                scan_id.clone(),
+                ScanJob {
+                    selected_path: selected_path.clone(),
+                    state: ScanJobState::Queued,
+                    progress: None,
+                },
+            );
+            if finishing_database_update {
+                state.database_update_in_progress = false;
+            }
+        }
+        drop(database_update);
+        Ok(())
     }
 
     pub fn scan_status(&self, scan_id: &str) -> Result<ScanStatusDto, String> {
@@ -527,6 +569,7 @@ impl ScanJob {
                 selected_path: Some(self.selected_path.clone()),
                 report: None,
                 error_code: Some(ErrorCode::ScanCancelled),
+                database_trust_mode: None,
             });
             CancellationDecision::CompleteLocally
         } else if matches!(&self.state, ScanJobState::Starting) {
@@ -594,6 +637,7 @@ fn scan_command_result(
             selected_path: Some(selected_path),
             report: Some(report),
             error_code: None,
+            database_trust_mode: Some(database_trust_mode()),
         },
         AgentResponse::Error(error) if error.code == ErrorCode::ScanCancelled => {
             ScanCommandResult {
@@ -601,6 +645,7 @@ fn scan_command_result(
                 selected_path: Some(selected_path),
                 report: None,
                 error_code: Some(error.code),
+                database_trust_mode: None,
             }
         }
         AgentResponse::Error(error) => ScanCommandResult {
@@ -608,12 +653,14 @@ fn scan_command_result(
             selected_path: Some(selected_path),
             report: None,
             error_code: Some(error.code),
+            database_trust_mode: None,
         },
         _ => ScanCommandResult {
             state: ScanCommandState::AgentRejected,
             selected_path: Some(selected_path),
             report: None,
             error_code: Some(ErrorCode::ScanFailed),
+            database_trust_mode: None,
         },
     }
 }
@@ -714,17 +761,21 @@ fn spawn_agent(app: &AppHandle) -> Result<AgentProcess, String> {
         .into_string()
         .map_err(|_| "database path is not valid Unicode".to_owned())?;
     let public_key = trusted_database_public_key_hex();
+    let mut arguments = vec![
+        "serve".to_owned(),
+        endpoint.clone(),
+        token.clone(),
+        database_root,
+        public_key.to_owned(),
+    ];
+    if let Some(expected_package_sha256) = trusted_database_package_sha256() {
+        arguments.push(expected_package_sha256.to_owned());
+    }
     let (mut rx, child) = app
         .shell()
         .sidecar(AGENT_SIDECAR_NAME)
         .map_err(|error| format!("Agent sidecar is not available: {error}"))?
-        .args([
-            "serve",
-            endpoint.as_str(),
-            token.as_str(),
-            database_root.as_str(),
-            public_key,
-        ])
+        .args(arguments)
         .spawn()
         .map_err(|error| format!("Agent sidecar could not be started: {error}"))?;
 
@@ -762,9 +813,54 @@ fn random_hex(byte_count: usize) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AgentProcess, AgentRuntime, AgentStateDto, AgentStatusDto, CancellationDecision, ScanJob,
-        ScanJobState, ScanStartState, ScanStatusState, cancelled_scan_start,
+        AgentProcess, AgentRuntime, AgentStateDto, AgentStatusDto, CancellationDecision,
+        ScanCommandState, ScanJob, ScanJobState, ScanStartState, ScanStatusState,
+        cancelled_scan_start, scan_command_result,
     };
+    use ergenekon_protocol::{
+        AgentResponse, PROTOCOL_VERSION, ResponseEnvelope, ScanReportResponse,
+    };
+
+    #[test]
+    fn completed_scan_keeps_agent_database_identity_and_build_trust_mode() {
+        let package_sha256 = "ab".repeat(32);
+        let result = scan_command_result(
+            ResponseEnvelope {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "scan-identity".to_owned(),
+                response: AgentResponse::ScanCompleted(ScanReportResponse {
+                    target: "C:\\fixture.txt".to_owned(),
+                    database_version: Some("fixture-1".to_owned()),
+                    database_release_sequence: Some(7),
+                    database_package_sha256: Some(package_sha256.clone()),
+                    signature_count: 42,
+                    files_seen: 1,
+                    files_scanned: 1,
+                    bytes_scanned: 128,
+                    detections: Vec::new(),
+                    issues: Vec::new(),
+                    report_truncated: false,
+                }),
+            },
+            "C:\\fixture.txt".to_owned(),
+        );
+
+        assert_eq!(result.state, ScanCommandState::Completed);
+        assert_eq!(
+            result.database_trust_mode,
+            Some(super::database_trust_mode())
+        );
+        let report = result
+            .report
+            .expect("completed scan should keep its report");
+        assert_eq!(report.database_version.as_deref(), Some("fixture-1"));
+        assert_eq!(report.database_release_sequence, Some(7));
+        assert_eq!(
+            report.database_package_sha256.as_deref(),
+            Some(package_sha256.as_str())
+        );
+        assert_eq!(report.signature_count, 42);
+    }
 
     #[test]
     fn unavailable_status_never_claims_agent_protection() {
@@ -793,6 +889,7 @@ mod tests {
                 selected_path: Some("C:\\fixture.txt".to_owned()),
                 report: None,
                 error_code: Some(ergenekon_protocol::ErrorCode::ScanCancelled),
+                database_trust_mode: None,
             }),
             progress: None,
         };
@@ -892,6 +989,56 @@ mod tests {
 
         drop(guard);
         assert!(runtime.begin_database_update().is_ok());
+    }
+
+    #[test]
+    fn database_update_handoff_reserves_the_scan_atomically() {
+        let runtime = AgentRuntime::default();
+        let guard = runtime
+            .begin_database_update()
+            .expect("database update should be reserved");
+
+        runtime
+            .reserve_scan(
+                "ui-scan-after-update".to_owned(),
+                "C:\\fixture.txt".to_owned(),
+                Some(guard),
+            )
+            .expect("database update should hand off to the scan");
+
+        let state = runtime
+            .state
+            .lock()
+            .expect("runtime state should be available");
+        assert!(!state.database_update_in_progress);
+        assert!(
+            state
+                .scans
+                .get("ui-scan-after-update")
+                .is_some_and(ScanJob::is_active)
+        );
+        drop(state);
+        assert!(runtime.begin_database_update().is_err());
+    }
+
+    #[test]
+    fn database_update_handoff_rejects_a_foreign_guard() {
+        let first_runtime = AgentRuntime::default();
+        let second_runtime = AgentRuntime::default();
+        let guard = first_runtime
+            .begin_database_update()
+            .expect("database update should be reserved");
+
+        assert!(
+            second_runtime
+                .reserve_scan(
+                    "ui-scan-foreign".to_owned(),
+                    "C:\\fixture.txt".to_owned(),
+                    Some(guard),
+                )
+                .is_err()
+        );
+        assert!(first_runtime.begin_database_update().is_ok());
     }
 
     #[test]

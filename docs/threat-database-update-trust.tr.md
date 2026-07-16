@@ -3,10 +3,12 @@
 [English](threat-database-update-trust.en.md)
 
 > **Durum:** Bu belge, tamamlanmış bir koruma katmanını değil production tasarım
-> hedefini tanımlar. Mevcut masaüstü akışı; tek bir sabitlenmiş development anahtarı ve
-> kullanıcıya ait paket store'u kullanan geliştirme önizlemesidir. Aşağıda tanımlanan
-> metadata rolleri, threshold politikası, korumalı yayın durumu veya ayrıcalıklı servis
-> sınırı henüz uygulanmamıştır.
+> hedefini tanımlar. Mevcut masaüstü akışı demo, preview ve stable durumunu kullanıcıya
+> ait ayrı store'larda tutar. Development; yerleşik demo anahtarını kullanır ve yalnız
+> build içinde kesin digest'i sabitlenmiş paketi kabul eder. Preview/stable build'ler
+> demo anahtarı olmayan, dışarıdan sağlanıp build'e seçilen bir public key gerektirir.
+> Aşağıda tanımlanan metadata rolleri, threshold politikası, korumalı yayın durumu veya
+> ayrıcalıklı servis sınırı henüz uygulanmamıştır.
 
 ## Amaç ve değişmezler
 
@@ -214,10 +216,14 @@ kullanılamıyor” durumlarını birbirinden ayırmalıdır.
 
 ## Mevcut uygulama farkı ve production kapısı
 
-Geliştirme önizlemesi şu anda katı `.etdb` doğrulaması, staging, etkinleştirme, yarıda
-kalan dosya işlemlerini kurtarma ve kullanıcıya ait store içinde fallback değişimi
-sağlar. Rollback karşılaştırması, bozulmadan duran imzalı active pakete ve tek bir
-sabitlenmiş development public key'e dayanır.
+Mevcut önizleme katı `.etdb` doğrulaması, staging, etkinleştirme, yarıda kalan dosya
+işlemlerini kurtarma ve kullanıcıya ait ayrı `demo`, `preview` ve `stable` store'ları
+içinde fallback değişimi sağlar. Development build'i yalnız hem yerleşik demo public
+key'iyle hem de sabitlenmiş kesin paket digest'iyle eşleşen paketi kabul eder. Preview
+veya stable build'i public key'i dışarıdan alıp build zamanında seçer ve development
+demo anahtarını reddeder. Uygulama preview ile stable'ın farklı anahtarlar kullanmasını
+zorunlu kılmaz. Rollback karşılaştırması hâlâ o kanalın store'undaki bozulmadan duran
+imzalı active pakete ve seçilmiş public key'e dayanır.
 
 Şu anda TUF metadata doğrulaması, threshold imzaları, süre sonu/güncellik zorlaması,
 sıralı root rotasyonu, ayrıcalıklı servise ait digest-bound yayın durumu,

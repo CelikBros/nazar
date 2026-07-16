@@ -26,7 +26,9 @@ const tr = {
   componentChecking: "Kontrol ediliyor",
   componentRunning: "Çalışıyor",
   componentActive: "Etkin",
+  componentDemoActive: "Zararsız demo etkin",
   componentAvailable: "Sınırlı hash taraması açık",
+  componentDemoAvailable: "Yalnız motor testi açık",
   componentUnavailable: "Kullanılamıyor",
   componentSetupRequired: "Kurulum gerekli",
   componentNeedsAttention: "Dikkat gerekiyor",
@@ -62,6 +64,10 @@ const tr = {
   statusScanReadyTitle: "Dosyaları bilinen hashlerle karşılaştırın",
   statusScanReadyDescription:
     "Bir dosya veya klasör seçin. Ergenekon, her uygun dosyanın SHA-256 değerini etkin veritabanında arar.",
+  statusDemoReady: "Motor demosu hazır",
+  statusDemoReadyTitle: "Zararsız motor testi kullanıma hazır",
+  statusDemoReadyDescription:
+    "Etkin paket yalnızca gömülü zararsız örneğin tek hashini içerir. Bu durum gerçek virüs veya malware taramasının hazır olduğu anlamına gelmez.",
   statusAttention: "Dikkat gerekiyor",
   statusOfflineTitle: "Tarama hizmeti kullanılamıyor",
   statusOfflineDescription:
@@ -74,6 +80,18 @@ const tr = {
   refreshStatus: "Yeniden kontrol et",
   selectFileAndScan: "Dosya tara",
   selectFolderAndScan: "Klasör tara",
+  runHarmlessTestScan: "Zararsız test taramasını çalıştır",
+  developmentTestPreparing: "Zararsız test hazırlanıyor",
+  developmentTestBadge: "Geliştirme doğrulaması",
+  developmentTestTitle: "Motoru güvenli örnekle sınayın",
+  developmentTestDescription:
+    "Gömülü imzalı demo paketi etkinleştirir ve zararsız bir metin dosyasını gerçek Agent zincirinde tarar. Örnek malware değildir.",
+  developmentTestBoundary:
+    "Yalnız test amaçlıdır; gerçek tehdit verisi, etkin koruma veya güvenlik garantisi sağlamaz.",
+  developmentManualScanBoundary:
+    "Genel dosya ve klasör taraması, gerçek tehdit veritabanı gelene kadar kapalıdır. Motoru doğrulamak için zararsız test taramasını kullanın.",
+  developmentResultBoundary:
+    "Bu sonuç beklenen zararsız demo kaydına aittir; gerçek bir malware tespiti veya koruma kanıtı değildir.",
   scanStarting: "Hedef seçiliyor",
   scanQueued: "Kuyruğa alındı",
   scanning: "Taranıyor",
@@ -103,6 +121,11 @@ const tr = {
   scanCompletedIncomplete: "Tarama tamamlandı; bazı öğeler taranamadı",
   scanCompletedDetectionOne: "1 bilinen tehdit hash eşleşmesi bulundu",
   scanCompletedDetectionMany: "{count} bilinen tehdit hash eşleşmesi bulundu",
+  developmentScanCompletedDetectionOne: "Beklenen zararsız demo eşleşmesi bulundu",
+  developmentScanCompletedDetectionMany: "{count} zararsız demo eşleşmesi bulundu",
+  developmentScanCompletedNoMatch: "Zararsız demo eşleşmesi bulunamadı",
+  developmentDemoNoMatchDescription:
+    "Beklenen demo hash eşleşmedi. Bu yalnızca motor testinin başarısız olduğunu gösterir; dosyanın güvenliği hakkında sonuç vermez.",
   noKnownMatchDescription:
     "Etkin veritabanında tam SHA-256 eşleşmesi bulunmadı. Bu sonuç dosyaların güvenli olduğunu garanti etmez; yeni, değiştirilmiş veya veritabanında bulunmayan tehditler tespit edilmeyebilir.",
   noKnownMatchIncompleteDescription:
@@ -177,8 +200,9 @@ const tr = {
   roadmapM1Gate: "Agent sağlık isteğine yanıt verir; bozuk veya bilinmeyen IPC güvenle reddedilir.",
   roadmapM2Title: "İlk gerçek tarama",
   roadmapM2Summary:
-    "Sınırlı dosya ve klasör taraması, canlı sayaçlar, iptal ve tam SHA-256 bilinen-hash eşleştirmesi.",
-  roadmapM2Gate: "Sentetik imza bulunur, eşleşmeyen örnek eşleşme üretmez ve tarama iptal edilebilir.",
+    "Sınırlı dosya ve klasör taraması, canlı sayaçlar, iptal ve tam SHA-256 bilinen-hash eşleştirmesi; toplam süre sınırı henüz açık.",
+  roadmapM2Gate:
+    "Sentetik imza bulunur, eşleşmeyen örnek eşleşme üretmez, tarama iptal edilir ve toplam süre sınırı zorlanır.",
   roadmapM3Title: "İmzalı tehdit veritabanı",
   roadmapM3Summary:
     "Ed25519 doğrulamalı .etdb paketi, staging, etkinleştirme ve geri alma önizlemesi; production güven kökü sertleştirmesi sürüyor.",
@@ -234,7 +258,10 @@ const tr = {
   scanMethod: "Tarama yöntemi",
   exactHashMatching: "Tam SHA-256 eşleştirmesi",
   appVersion: "Uygulama sürümü",
-  databaseTrust: "İmza anahtarı parmak izi",
+  databaseTrust: "Veritabanı güven profili",
+  trustDevelopmentDemo: "Sabitlenmiş geliştirme demosu",
+  trustPreview: "Preview imza kökü",
+  trustStable: "Stable imza kökü",
   databasePackageDigest: "Etkin paket SHA-256 özeti",
   databaseNotInstalled: "Henüz kurulmadı",
   technicalDetails: "Teknik ayrıntılar",
@@ -242,7 +269,7 @@ const tr = {
   databaseActive: "Veritabanı etkin",
   databaseErrorTitle: "Veritabanı hatası",
   databaseActivating: "Etkinleştiriliyor",
-  databaseActivationSucceeded: "Veritabanı doğrulandı ve etkinleştirildi.",
+  databaseActivationSucceeded: "Veritabanı doğrulandı ve etkin.",
   databaseAgentRestartFailed:
     "Veritabanı etkin; ancak tarama hizmeti yeniden başlatılamadı.",
   databaseActivationRejected: "Paket doğrulanamadı ve etkinleştirilmedi.",
@@ -308,7 +335,9 @@ const en: Record<keyof typeof tr, string> = {
   componentChecking: "Checking",
   componentRunning: "Running",
   componentActive: "Active",
+  componentDemoActive: "Harmless demo active",
   componentAvailable: "Limited hash scan available",
+  componentDemoAvailable: "Engine test only",
   componentUnavailable: "Unavailable",
   componentSetupRequired: "Setup required",
   componentNeedsAttention: "Needs attention",
@@ -344,6 +373,10 @@ const en: Record<keyof typeof tr, string> = {
   statusScanReadyTitle: "Check files against known hashes",
   statusScanReadyDescription:
     "Select a file or folder. Ergenekon looks up each eligible file's SHA-256 hash in the active database.",
+  statusDemoReady: "Engine demo ready",
+  statusDemoReadyTitle: "Harmless engine test is ready",
+  statusDemoReadyDescription:
+    "The active package contains only the single hash of the embedded harmless sample. This does not mean real virus or malware scanning is ready.",
   statusAttention: "Needs attention",
   statusOfflineTitle: "Scanning service is unavailable",
   statusOfflineDescription:
@@ -356,6 +389,18 @@ const en: Record<keyof typeof tr, string> = {
   refreshStatus: "Check again",
   selectFileAndScan: "Scan a file",
   selectFolderAndScan: "Scan a folder",
+  runHarmlessTestScan: "Run harmless test scan",
+  developmentTestPreparing: "Preparing harmless test",
+  developmentTestBadge: "Development verification",
+  developmentTestTitle: "Exercise the engine with a safe sample",
+  developmentTestDescription:
+    "Activates the embedded signed demo package and scans a harmless text file through the real Agent chain. The sample is not malware.",
+  developmentTestBoundary:
+    "For testing only; it provides no real threat data, active protection, or security guarantee.",
+  developmentManualScanBoundary:
+    "General file and folder scanning stays disabled until a real threat database is available. Use the harmless test scan to exercise the engine.",
+  developmentResultBoundary:
+    "This is the expected harmless demo record; it is not a real malware detection or proof of protection.",
   scanStarting: "Selecting target",
   scanQueued: "Queued",
   scanning: "Scanning",
@@ -385,6 +430,11 @@ const en: Record<keyof typeof tr, string> = {
   scanCompletedIncomplete: "Scan completed with unscanned items",
   scanCompletedDetectionOne: "1 known threat hash match found",
   scanCompletedDetectionMany: "{count} known threat hash matches found",
+  developmentScanCompletedDetectionOne: "Expected harmless demo match found",
+  developmentScanCompletedDetectionMany: "{count} harmless demo matches found",
+  developmentScanCompletedNoMatch: "Harmless demo match was not found",
+  developmentDemoNoMatchDescription:
+    "The expected demo hash did not match. This indicates only that the engine test failed; it says nothing about the file's safety.",
   noKnownMatchDescription:
     "No exact SHA-256 match was found in the active database. This does not guarantee the files are safe; new, modified, or unlisted threats may not be detected.",
   noKnownMatchIncompleteDescription:
@@ -460,8 +510,9 @@ const en: Record<keyof typeof tr, string> = {
   roadmapM1Gate: "The Agent answers health requests and safely rejects malformed or unknown IPC.",
   roadmapM2Title: "First real scan",
   roadmapM2Summary:
-    "Bounded file and folder scanning, live counters, cancellation, and exact SHA-256 known-hash matching.",
-  roadmapM2Gate: "A synthetic signature matches, a nonmatching fixture does not, and the scan can be cancelled.",
+    "Bounded file and folder scanning, live counters, cancellation, and exact SHA-256 known-hash matching; the total-duration limit remains open.",
+  roadmapM2Gate:
+    "A synthetic signature matches, a nonmatching fixture does not, scanning can be cancelled, and the total-duration limit is enforced.",
   roadmapM3Title: "Signed threat database",
   roadmapM3Summary:
     "Ed25519-verified .etdb packages, staging, activation, and rollback preview; production trust-root hardening remains.",
@@ -517,7 +568,10 @@ const en: Record<keyof typeof tr, string> = {
   scanMethod: "Scan method",
   exactHashMatching: "Exact SHA-256 matching",
   appVersion: "Application version",
-  databaseTrust: "Signing-key fingerprint",
+  databaseTrust: "Database trust profile",
+  trustDevelopmentDemo: "Pinned development demo",
+  trustPreview: "Preview signing root",
+  trustStable: "Stable signing root",
   databasePackageDigest: "Active package SHA-256 digest",
   databaseNotInstalled: "Not installed yet",
   technicalDetails: "Technical details",
@@ -525,7 +579,7 @@ const en: Record<keyof typeof tr, string> = {
   databaseActive: "Database active",
   databaseErrorTitle: "Database error",
   databaseActivating: "Activating",
-  databaseActivationSucceeded: "The database was verified and activated.",
+  databaseActivationSucceeded: "The database was verified and is active.",
   databaseAgentRestartFailed:
     "The database is active, but the scanning service could not be restarted.",
   databaseActivationRejected: "The package was not verified or activated.",

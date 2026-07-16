@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Write};
 use thiserror::Error;
 
-pub const PROTOCOL_VERSION: u16 = 3;
+pub const PROTOCOL_VERSION: u16 = 4;
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_REQUEST_ID_BYTES: usize = 64;
 pub const SESSION_TOKEN_HEX_BYTES: usize = 64;
@@ -90,6 +90,10 @@ pub struct HealthResponse {
 #[serde(rename_all = "camelCase")]
 pub struct ScanReportResponse {
     pub target: String,
+    pub database_version: Option<String>,
+    pub database_release_sequence: Option<u64>,
+    pub database_package_sha256: Option<String>,
+    pub signature_count: u64,
     pub files_seen: u64,
     pub files_scanned: u64,
     pub bytes_scanned: u64,
@@ -236,8 +240,8 @@ fn discard_until_newline<R: BufRead>(
 mod tests {
     use super::{
         AgentRequest, AgentResponse, MAX_FRAME_BYTES, PROTOCOL_VERSION, ProtocolError,
-        RequestEnvelope, ResponseEnvelope, ScanProgressResponse, decode_request, read_frame,
-        write_frame,
+        RequestEnvelope, ResponseEnvelope, ScanProgressResponse, ScanReportResponse,
+        decode_request, read_frame, write_frame,
     };
     use std::io::{BufReader, Cursor};
 
@@ -288,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn progress_response_round_trip_preserves_scan_counters() {
+    fn progress_and_completed_responses_preserve_the_v4_scan_contract() {
         let response = ResponseEnvelope {
             protocol_version: PROTOCOL_VERSION,
             request_id: "scan-1".to_owned(),
@@ -311,5 +315,31 @@ mod tests {
         let decoded: ResponseEnvelope =
             serde_json::from_slice(&frame).expect("response should decode");
         assert_eq!(decoded, response);
+
+        let completed = ResponseEnvelope {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: "scan-1".to_owned(),
+            response: AgentResponse::ScanCompleted(ScanReportResponse {
+                target: "C:\\fixture".to_owned(),
+                database_version: Some("fixture-1".to_owned()),
+                database_release_sequence: Some(7),
+                database_package_sha256: Some("ab".repeat(32)),
+                signature_count: 42,
+                files_seen: 1,
+                files_scanned: 1,
+                bytes_scanned: 128,
+                detections: Vec::new(),
+                issues: Vec::new(),
+                report_truncated: false,
+            }),
+        };
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, &completed).expect("completed response should serialize");
+        let json = std::str::from_utf8(&bytes).expect("response should be UTF-8");
+        assert!(json.contains(r#""databasePackageSha256""#));
+        assert!(json.contains(r#""databaseReleaseSequence""#));
+        let decoded: ResponseEnvelope =
+            serde_json::from_slice(&bytes).expect("completed response should decode");
+        assert_eq!(decoded, completed);
     }
 }

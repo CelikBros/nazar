@@ -19,6 +19,10 @@ This repository currently contains the first desktop foundation of the product.
 - Language-neutral, typed status model provided by Rust
 - Separate Ergenekon Agent process and versioned local IPC protocol
 - First bounded file/directory scan core with SHA-256 matching
+- Development-only one-click harmless detection through the real signed-database and
+  Agent chain; this is an engine test, not malware protection
+- Build-channel-separated database trust stores; preview/stable builds cannot fall
+  back to the reproducible development demo root
 - Native file or folder selection, background scan state, and user-requested scan cancellation
 - Rate-limited live counters for files and bytes scanned, without an invented completion percentage
 - Strict Content Security Policy with no remote content
@@ -64,6 +68,24 @@ npm.cmd run desktop:standalone
 .\target\release\ergenekon.exe
 ```
 
+### Release-channel database trust
+
+Development builds default to `ERGENEKON_RELEASE_CHANNEL=development` and the
+demo-only key/package pin, so both variables may remain unset for local development.
+For a preview or stable release build, select the channel and its public key before
+building:
+
+```powershell
+$env:ERGENEKON_RELEASE_CHANNEL = "preview" # or "stable"
+$env:ERGENEKON_DATABASE_PUBLIC_KEY_HEX = "<64-hex-character-Ed25519-public-key>"
+npm.cmd run desktop:standalone
+```
+
+`ERGENEKON_DATABASE_PUBLIC_KEY_HEX` is a 32-byte Ed25519 public key encoded as
+64 hexadecimal characters. Preview/stable builds fail when it is missing, invalid, or
+equal to the development demo key. Never place the corresponding private key in the
+repository or client build.
+
 ## Verification
 
 ```powershell
@@ -71,6 +93,19 @@ npm.cmd run build
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
+
+On Windows, build the packaged desktop target and run two harmless demo scans
+through the real GUI and Agent chain with:
+
+```powershell
+npm.cmd run desktop:verify
+```
+
+The smoke harness sets the development-only `ERGENEKON_SMOKE_DATA_ROOT` so the
+database store and harmless samples are forced under its random temporary run
+directory. It also redirects `APPDATA`, `LOCALAPPDATA`, WebView2 data, and process
+temporary files. It removes only the validated smoke directory and never deletes or
+renames normal Ergenekon/Tauri application data.
 
 ## Documentation standard
 

@@ -48,6 +48,12 @@ pub enum AgentError {
     UnauthorizedPeer,
     #[error("invalid database public key / geçersiz veritabanı açık anahtarı")]
     InvalidDatabasePublicKey,
+    #[error("invalid expected database package digest / geçersiz beklenen veritabanı paket özeti")]
+    InvalidDatabasePackageDigest,
+    #[error(
+        "active database package does not match the trusted identity / etkin veritabanı paketi güvenilen kimlikle eşleşmiyor"
+    )]
+    UnexpectedDatabasePackage,
     #[error(transparent)]
     ThreatDatabase(#[from] StoreError),
     #[error(transparent)]
@@ -59,11 +65,17 @@ pub enum AgentError {
 #[derive(Debug, Clone)]
 pub struct AgentSession {
     expected_token: String,
-    database: Arc<ExactHashDatabase>,
-    database_release_sequence: Option<u64>,
-    database_package_sha256: Option<String>,
+    database_identity: DatabaseIdentity,
     scanner: Scanner<Arc<ExactHashDatabase>>,
     active_scans: Arc<Mutex<HashMap<String, CancellationToken>>>,
+}
+
+#[derive(Debug, Clone)]
+struct DatabaseIdentity {
+    version: Option<String>,
+    release_sequence: Option<u64>,
+    package_sha256: Option<String>,
+    signature_count: u64,
 }
 
 impl AgentSession {
@@ -100,14 +112,21 @@ impl AgentSession {
         if !is_valid_session_token(&expected_token) {
             return Err(AgentError::InvalidSessionToken);
         }
+        let summary = database.summary();
+        let database_identity = DatabaseIdentity {
+            version: (summary.signature_count > 0)
+                .then_some(summary.version)
+                .flatten(),
+            release_sequence: database_release_sequence,
+            package_sha256: database_package_sha256,
+            signature_count: summary.signature_count,
+        };
         let database = Arc::new(database);
         let scanner = Scanner::new(Arc::clone(&database), ScanLimits::default())
             .map_err(|_| AgentError::InvalidScanConfiguration)?;
         Ok(Self {
             expected_token,
-            database,
-            database_release_sequence,
-            database_package_sha256,
+            database_identity,
             scanner,
             active_scans: Arc::new(Mutex::new(HashMap::new())),
         })
@@ -141,24 +160,19 @@ impl AgentSession {
         }
 
         match request.request {
-            AgentRequest::Health => {
-                let summary = self.database.summary();
-                ResponseEnvelope {
+            AgentRequest::Health => ResponseEnvelope {
+                protocol_version: PROTOCOL_VERSION,
+                request_id,
+                response: AgentResponse::Health(HealthResponse {
+                    agent_version: env!("CARGO_PKG_VERSION").to_owned(),
                     protocol_version: PROTOCOL_VERSION,
-                    request_id,
-                    response: AgentResponse::Health(HealthResponse {
-                        agent_version: env!("CARGO_PKG_VERSION").to_owned(),
-                        protocol_version: PROTOCOL_VERSION,
-                        platform: std::env::consts::OS.to_owned(),
-                        database_version: (summary.signature_count > 0)
-                            .then_some(summary.version)
-                            .flatten(),
-                        database_release_sequence: self.database_release_sequence,
-                        database_package_sha256: self.database_package_sha256.clone(),
-                        signature_count: summary.signature_count,
-                    }),
-                }
-            }
+                    platform: std::env::consts::OS.to_owned(),
+                    database_version: self.database_identity.version.clone(),
+                    database_release_sequence: self.database_identity.release_sequence,
+                    database_package_sha256: self.database_identity.package_sha256.clone(),
+                    signature_count: self.database_identity.signature_count,
+                }),
+            },
             AgentRequest::ScanPath(scan) => self.scan_path(request_id, scan, &mut progress),
             AgentRequest::CancelScan(cancel) => self.cancel_scan(request_id, cancel),
         }
@@ -222,7 +236,10 @@ impl AgentSession {
             Ok(report) => ResponseEnvelope {
                 protocol_version: PROTOCOL_VERSION,
                 request_id,
-                response: AgentResponse::ScanCompleted(scan_report_response(report)),
+                response: AgentResponse::ScanCompleted(scan_report_response(
+                    report,
+                    &self.database_identity,
+                )),
             },
             Err(ScanError::Cancelled) => error_response(request_id, ErrorCode::ScanCancelled),
             Err(ScanError::FileLimitExceeded { .. } | ScanError::FileTooLarge { .. }) => {
@@ -291,8 +308,13 @@ pub fn serve_with_database_store(
     session_token: String,
     database_root: impl Into<PathBuf>,
     public_key_hex: &str,
+    expected_package_sha256: Option<&str>,
 ) -> Result<(), AgentError> {
-    let database = load_active_database(database_root.into(), public_key_hex)?;
+    let database = load_active_database(
+        database_root.into(),
+        public_key_hex,
+        expected_package_sha256,
+    )?;
     let session = Arc::new(match database {
         Some(verified) => AgentSession::with_verified_database(session_token, verified)?,
         None => AgentSession::new(session_token)?,
@@ -328,16 +350,41 @@ fn serve_session(endpoint: &str, session: Arc<AgentSession>) -> Result<(), Agent
 fn load_active_database(
     database_root: PathBuf,
     public_key_hex: &str,
+    expected_package_sha256: Option<&str>,
 ) -> Result<Option<VerifiedDatabase>, AgentError> {
     let public_key = decode_public_key(public_key_hex)?;
+    let expected_package_sha256 = expected_package_sha256
+        .map(decode_package_sha256)
+        .transpose()?;
     let verifier =
         PackageVerifier::new(public_key, 0).map_err(|_| AgentError::InvalidDatabasePublicKey)?;
     let store = ThreatDatabaseStore::open(database_root)?;
     match store.load_active(verifier) {
+        Ok(verified)
+            if expected_package_sha256
+                .is_some_and(|expected| verified.package_sha256 != expected) =>
+        {
+            Err(AgentError::UnexpectedDatabasePackage)
+        }
         Ok(verified) => Ok(Some(verified)),
         Err(StoreError::NoActivePackage) => Ok(None),
         Err(error) => Err(error.into()),
     }
+}
+
+fn decode_package_sha256(package_sha256_hex: &str) -> Result<[u8; 32], AgentError> {
+    if package_sha256_hex.len() != 64
+        || !package_sha256_hex
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(AgentError::InvalidDatabasePackageDigest);
+    }
+
+    let mut package_sha256 = [0_u8; 32];
+    hex::decode_to_slice(package_sha256_hex, &mut package_sha256)
+        .map_err(|_| AgentError::InvalidDatabasePackageDigest)?;
+    Ok(package_sha256)
 }
 
 fn decode_public_key(public_key_hex: &str) -> Result<[u8; 32], AgentError> {
@@ -566,9 +613,16 @@ fn error_response(request_id: String, code: ErrorCode) -> ResponseEnvelope {
     }
 }
 
-fn scan_report_response(report: ergenekon_core::ScanReport) -> ScanReportResponse {
+fn scan_report_response(
+    report: ergenekon_core::ScanReport,
+    database_identity: &DatabaseIdentity,
+) -> ScanReportResponse {
     ScanReportResponse {
         target: display_path(&report.target),
+        database_version: database_identity.version.clone(),
+        database_release_sequence: database_identity.release_sequence,
+        database_package_sha256: database_identity.package_sha256.clone(),
+        signature_count: database_identity.signature_count,
         files_seen: report.files_seen,
         files_scanned: report.files_scanned,
         bytes_scanned: report.bytes_scanned,
@@ -678,6 +732,8 @@ mod tests {
     const TOKEN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const DEVELOPMENT_PUBLIC_KEY_HEX: &str =
         "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c";
+    const DEVELOPMENT_PACKAGE_SHA256: &str =
+        "f898988a156910b8df9cb46ccfdd008682095231031e0c29a3c4dcadff7972ad";
     const DEVELOPMENT_PACKAGE: &[u8] =
         include_bytes!("../../../examples/development/development-sample-1.etdb");
     const DEVELOPMENT_SAMPLE_FILE: &[u8] =
@@ -890,9 +946,19 @@ mod tests {
             .expect("package should stage");
         store.activate(verifier).expect("package should activate");
 
+        assert!(matches!(
+            super::load_active_database(
+                directory.path().join("database"),
+                DEVELOPMENT_PUBLIC_KEY_HEX,
+                Some("0000000000000000000000000000000000000000000000000000000000000000"),
+            ),
+            Err(super::AgentError::UnexpectedDatabasePackage)
+        ));
+
         let database = super::load_active_database(
             directory.path().join("database"),
             DEVELOPMENT_PUBLIC_KEY_HEX,
+            Some(DEVELOPMENT_PACKAGE_SHA256),
         )
         .expect("active database should load")
         .expect("active database should be present");
@@ -927,6 +993,11 @@ mod tests {
             AgentResponse::ScanCompleted(report)
                 if report.detections.len() == 1
                     && report.detections[0].threat_name == "Development.Sample.Detection"
+                    && report.database_version.as_deref() == Some("development-sample-1")
+                    && report.database_release_sequence == Some(expected_release_sequence)
+                    && report.database_package_sha256.as_deref()
+                        == Some(expected_package_sha256.as_str())
+                    && report.signature_count == 1
         ));
     }
 

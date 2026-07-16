@@ -38,10 +38,19 @@ Completion gate: the Agent answers a health request and safely rejects malformed
 
 - Stream files and calculate SHA-256.
 - Apply size, depth, duration, and reparse-point/symlink limits to file and directory scans.
-- Report queued, scanning, completed, cancelled, and failed states.
+- Report queued, scanning, completed, cancelled, and failed states. Bind every
+  completed report to the immutable Agent-side identity of the database that performed
+  the scan.
 - Use exact SHA-256 matching for the first detection primitive.
 
-Completion gate: a synthetic test signature is detected, a clean test file stays clean, and a scan can be cancelled.
+Completion gate: a synthetic test signature is detected, a clean test file stays clean,
+a scan can be cancelled, and a monotonic total-duration deadline is enforced across the
+end-to-end scan path so that exceeding it produces an explicit failed state.
+
+Current state: exact-hash detection, non-match behavior, cancellation, and
+Agent-authoritative completed-result database identity are available as a limited
+preview. M2 remains in progress until a monotonic total-duration limit and its
+end-to-end failure behavior are enforced and tested.
 
 ## M3 — Signed threat database
 
@@ -58,10 +67,12 @@ pass this production gate; see the [update trust design](threat-database-update-
 ## M4 — Desktop integration
 
 - Provide local file and folder selection through a secure native dialog.
-- Show real progress, cancellation, results, Agent status, and database version.
+- Show real progress, cancellation, results, Agent status, and the completed report's
+  authoritative database identity.
 - Do not claim that a detected object was removed or cleaned before quarantine exists.
 
-Completion gate: the UI accurately presents every successful and failed Agent state.
+Completion gate: the UI accurately presents every successful and failed Agent state
+and never substitutes a pre-scan frontend snapshot for completed-result provenance.
 
 ## M5 — Detection depth
 

@@ -33,11 +33,18 @@
 
 ## Geri alma korumasının sınırı
 
-Geliştirme önizlemesi, kullanıcıya ait store bozulmadan kaldığı sürece
-`releaseSequence` değeri imzalı etkin paketi aşmayan bir adayı reddeder. Bu koruma;
-aynı kullanıcı yetkisiyle çalışan bir sürecin etkin paketi veya yayın durumu dosyalarını
-silmesine ya da değiştirmesine, administrator/root saldırganına veya tüm disk, yedek ya
-da sanal makine snapshot'ının geri alınmasına karşı koruma sağlamaz.
+Mevcut build'ler kullanıcıya ait veritabanı durumunu ayrı `demo`, `preview` ve
+`stable` store'larında tutar. Development yalnız hem yerleşik demo public key'iyle hem
+de sabitlenmiş kesin paket digest'iyle eşleşen zararsız demo paketini kabul eder.
+Preview ve stable build'ler demo anahtarı olmayan, dışarıdan sağlanıp build'e seçilen
+bir public key gerektirir. Uygulama preview ile stable'ın farklı anahtarlar kullanmasını
+garanti etmez; bu, harici release politikasının kararıdır.
+
+Önizleme, seçilmiş kanal store'u bozulmadan kaldığı sürece `releaseSequence` değeri
+imzalı etkin paketi aşmayan bir adayı reddeder. Bu koruma; aynı kullanıcı yetkisiyle
+çalışan bir sürecin etkin paketi veya yayın durumu dosyalarını silmesine ya da
+değiştirmesine, administrator/root saldırganına veya tüm disk, yedek ya da sanal makine
+snapshot'ının geri alınmasına karşı koruma sağlamaz.
 
 Production tasarımı, ayrıcalıklı servisin kalıcı yüksek-su-işaretine sahip olmasını ve
 bunu izin verilen etkin ve fallback paketlerinin kesin digest'lerine bağlamasını

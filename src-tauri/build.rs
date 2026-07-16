@@ -4,9 +4,13 @@ use std::{
     process::Command,
 };
 
+const DEVELOPMENT_DATABASE_PUBLIC_KEY_HEX: &str =
+    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c";
+
 fn main() {
     println!("cargo:rerun-if-env-changed=ERGENEKON_BUILD_ID");
     println!("cargo:rerun-if-env-changed=ERGENEKON_RELEASE_CHANNEL");
+    println!("cargo:rerun-if-env-changed=ERGENEKON_DATABASE_PUBLIC_KEY_HEX");
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
 
     let manifest_dir = PathBuf::from(
@@ -18,8 +22,10 @@ fn main() {
 
     let build_id = resolve_build_id(repository_root);
     let release_channel = resolve_release_channel();
+    let database_public_key = resolve_database_public_key(&release_channel);
     println!("cargo:rustc-env=ERGENEKON_BUILD_ID={build_id}");
     println!("cargo:rustc-env=ERGENEKON_RELEASE_CHANNEL={release_channel}");
+    println!("cargo:rustc-env=ERGENEKON_DATABASE_PUBLIC_KEY_HEX={database_public_key}");
 
     tauri_build::build()
 }
@@ -60,6 +66,56 @@ fn resolve_release_channel() -> String {
         "invalid ERGENEKON_RELEASE_CHANNEL / geçersiz ERGENEKON_RELEASE_CHANNEL"
     );
     channel
+}
+
+fn resolve_database_public_key(release_channel: &str) -> String {
+    let configured = env::var("ERGENEKON_DATABASE_PUBLIC_KEY_HEX")
+        .ok()
+        .map(|value| validate_database_public_key(&value));
+
+    if release_channel == "development" {
+        if let Some(configured) = configured {
+            assert_eq!(
+                configured, DEVELOPMENT_DATABASE_PUBLIC_KEY_HEX,
+                "the development channel uses the pinned demo trust root / geliştirme kanalı sabitlenmiş demo güven kökünü kullanır"
+            );
+        }
+        return DEVELOPMENT_DATABASE_PUBLIC_KEY_HEX.to_owned();
+    }
+
+    let configured = configured.unwrap_or_else(|| {
+        panic!(
+            "ERGENEKON_DATABASE_PUBLIC_KEY_HEX is required for preview and stable builds / preview ve stable build'ler için ERGENEKON_DATABASE_PUBLIC_KEY_HEX gereklidir"
+        )
+    });
+    assert_ne!(
+        configured, DEVELOPMENT_DATABASE_PUBLIC_KEY_HEX,
+        "preview and stable builds cannot trust the development demo key / preview ve stable build'ler geliştirme demo anahtarına güvenemez"
+    );
+    configured
+}
+
+fn validate_database_public_key(value: &str) -> String {
+    let trimmed = value.trim();
+    assert!(
+        trimmed.len() == 64 && trimmed.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "invalid database public key / geçersiz veritabanı public key'i"
+    );
+    let mut bytes = [0_u8; 32];
+    for (slot, pair) in bytes.iter_mut().zip(trimmed.as_bytes().chunks_exact(2)) {
+        let pair = std::str::from_utf8(pair).expect("hex public key is ASCII");
+        *slot = u8::from_str_radix(pair, 16).expect("validated public key contains only hex");
+    }
+    let verifying_key = ed25519_dalek::VerifyingKey::from_bytes(&bytes).unwrap_or_else(|_| {
+        panic!(
+            "database public key is not a valid Ed25519 point / veritabanı public key'i geçerli bir Ed25519 noktası değil"
+        )
+    });
+    assert!(
+        !verifying_key.is_weak(),
+        "database public key is weak / veritabanı public key'i zayıf"
+    );
+    trimmed.to_ascii_lowercase()
 }
 
 fn git_build_id(repository_root: &Path) -> Option<String> {

@@ -33,11 +33,18 @@
 
 ## Rollback-protection boundary
 
-The development preview rejects a candidate whose `releaseSequence` does not exceed
-the signed active package, provided that the user-owned store remains intact. This is
-not protection against deletion or replacement of the active package or release-state
-files by a same-user process, an administrator/root attacker, or a rollback of the
-complete disk, backup, or virtual-machine snapshot.
+Current builds keep user-owned database state in separate `demo`, `preview`, and
+`stable` stores. Development accepts only the harmless demo package that matches both
+the built-in demo public key and the exact pinned package digest. Preview and stable
+builds require an externally supplied, build-selected public key that is not the demo
+key. The implementation does not guarantee that preview and stable use different keys;
+that remains an external release-policy decision.
+
+Within the selected channel store, the preview rejects a candidate whose
+`releaseSequence` does not exceed the signed active package, provided that store
+remains intact. This is not protection against deletion or replacement of the active
+package or release-state files by a same-user process, an administrator/root attacker,
+or a rollback of the complete disk, backup, or virtual-machine snapshot.
 
 The production design requires the privileged service to own a persistent high-watermark
 and bind it to the exact digests of the authorized active and fallback packages. Missing,

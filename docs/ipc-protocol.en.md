@@ -34,7 +34,7 @@ user identifiers are compared on Unix platforms.
 This model is for the user-privileged Agent. A future privileged system service will not
 reuse the channel until installation establishes a separate policy of allowed user SIDs.
 
-## Protocol version 3
+## Protocol version 4
 
 - `health`: returns Agent, protocol, platform, and active database status. A verified
   active package is identified by version, signature count, `releaseSequence`, and the
@@ -42,8 +42,18 @@ reuse the channel until installation establishes a separate policy of allowed us
   release sequence or package digest.
 - `scan_path`: starts a bounded file or directory scan, emits zero or more
   `scan_progress` responses on the same authenticated connection, then returns a
-  completion report or a closed error code.
+  completion report or a closed error code. A completed report carries the immutable
+  Agent-session database snapshot used for that scan: `databaseVersion`,
+  `signatureCount`, `databaseReleaseSequence`, and `databasePackageSha256`.
 - `cancel_scan`: triggers the cancellation token of an active scan over a separate IPC connection.
+
+The completed report is the authoritative scan provenance boundary. Its database
+identity comes from the Agent instance that performed the scan, not from a frontend
+status value captured before the request. Optional identity fields are absent when no
+verified package is active. These fields identify the exact database used; they do not
+claim that the database is comprehensive, that a non-match is safe, or that real-time
+malware protection is active. The checked-in development fixture remains harmless test
+data only.
 
 Each progress response includes the scan identifier, target, current path when known,
 files seen, files scanned, and scanned bytes. The Agent rate-limits these events to at

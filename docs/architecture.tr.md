@@ -33,13 +33,24 @@ yetkileriyle ayrı bir süreç olarak çalışır. M3, diğer platform koruma ö
 bu otoritenin trust root veya store yolunu seçemez. Masaüstü şu anda önizleme Agent'ına
 oturuma özel rastgele anahtar ve beklenen süreç kimliği ile bağlanır.
 
+Agent başlatılırken doğrulanmış veritabanının değişmez kimlik özetini tutar. Sağlık
+yanıtı ile tamamlanan IPC v4 tarama raporları aynı sürüm, imza sayısı, yayın sırası ve
+kesin paket SHA-256 değerini bildirir. Bir taramayı hangi veritabanının yaptığına ilişkin
+yetkili kayıt frontend durum kopyası değil, tamamlanan rapordur. Bu izlenebilirlik,
+zararsız geliştirme fixture'ını malware kapsamına veya etkin uç nokta korumasına
+dönüştürmez.
+
 ### Threat database
 
 İmzalanmış, sürümlenmiş ve geri alınabilir Ergenekon tehdit veritabanıdır. Ham
 üçüncü taraf verisi doğrudan istemcilere gönderilmeyecektir. Masaüstü arayüzü
-yalnızca public key ile doğrulanmış `.etdb` paketlerini yerel store'a aktive eder;
-ilk önizleme development trust root kullanır ve production release öncesi bu kök
-anahtar değiştirilecektir.
+yalnızca derleme sırasında seçilen public key ile doğrulanmış `.etdb` paketlerini
+kanala özel yerel store'a aktive eder. Geliştirme derlemeleri,
+`threat-database/demo` altında tam paket özeti sabitlenmiş zararsız demo paketini
+kullanır. Preview ve stable derlemeleri ayrı `preview` ve `stable` store'larını
+kullanır, derleme sırasında dışarıdan bir public key verilmesini zorunlu tutar ve bu
+anahtar yoksa ya da yeniden üretilebilir demo köküyle aynıysa derlemeyi durdurur.
+Demo anahtarı ve paketi production güven kökü değildir.
 Production metadata, korumalı durum, etkinleştirme ve rollback sınırı
 [tehdit veritabanı güncelleme güven tasarımında](threat-database-update-trust.tr.md)
 tanımlanır.

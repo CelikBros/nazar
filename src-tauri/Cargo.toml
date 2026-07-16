@@ -12,6 +12,7 @@ name = "ergenekon_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]
+ed25519-dalek.workspace = true
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
@@ -24,3 +25,4 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-shell = "2"
 serde.workspace = true
+sha2.workspace = true

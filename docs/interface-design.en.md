@@ -2,7 +2,7 @@
 
 [Türkçe](interface-design.tr.md)
 
-Status: implemented foundation, July 16, 2026
+Status: implemented foundation, July 17, 2026
 
 ## Objective
 
@@ -25,6 +25,22 @@ The running local Agent is described as running, not as proof that the product i
 protecting the device. A signed database may unlock the limited, user-initiated exact
 SHA-256 scan preview; real-time protection, automatic response, firewall, VPN,
 quarantine, and AI protection remain unavailable.
+
+Development builds expose one guided **Run harmless test scan** action. It may activate
+only the exact pinned demo package and scans a harmless embedded text through the real
+Agent path. The action is always labelled as an engine test, never as malware
+protection. Demo, preview, and stable database stores are isolated. The development
+channel uses the pinned demo key and exact package digest; preview/stable builds fail
+at build time without an externally supplied public key that differs from the demo key.
+Whether preview and stable use different keys is an external release-policy decision,
+not a guarantee made by the current implementation.
+
+For a completed scan, technical provenance is rendered from the Agent's IPC v4 report,
+not reconstructed from frontend state captured before the scan. The result may show
+the database version, signature count, release sequence, exact package SHA-256, and the
+desktop build's trust mode. In the development flow those values must identify the
+exact pinned harmless fixture. They establish traceability only and must never be
+presented as real-malware coverage, a safety verdict, or active protection.
 
 ## Information architecture
 

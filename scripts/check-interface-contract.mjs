@@ -8,9 +8,21 @@ const roadmap = read("src/productRoadmap.ts");
 const app = read("src/App.tsx");
 const css = read("src/App.css");
 const i18n = read("src/i18n.ts");
-const packageVersion = JSON.parse(read("package.json")).version;
+const packageManifest = JSON.parse(read("package.json"));
+const packageVersion = packageManifest.version;
+const packageLock = JSON.parse(read("package-lock.json"));
 const tauriVersion = JSON.parse(read("src-tauri/tauri.conf.json")).version;
 const cargoVersion = read("Cargo.toml").match(/version\s*=\s*"([^"]+)"/)?.[1];
+const databaseBuilderManifest = read("tools/ergenekon-db-builder/Cargo.toml");
+const tauriLibrary = read("src-tauri/src/lib.rs");
+const databaseRuntime = read("src-tauri/src/database_runtime.rs");
+const agentRuntime = read("src-tauri/src/agent_runtime.rs");
+const agentLibrary = read("crates/ergenekon-agent/src/lib.rs");
+const protocolLibrary = read("crates/ergenekon-protocol/src/lib.rs");
+const tauriBuildScript = read("src-tauri/build.rs");
+const tauriManifest = read("src-tauri/Cargo.toml");
+const defaultCapability = read("src-tauri/capabilities/default.json");
+const packagedDesktopSmoke = read("scripts/smoke-packaged-desktop.mjs");
 
 const expectedUserCapabilities = [
   "activity",
@@ -32,9 +44,12 @@ function assertContract(condition, english, turkish) {
 assertContract(
   Boolean(cargoVersion) &&
     packageVersion === cargoVersion &&
-    tauriVersion === cargoVersion,
-  "Cargo, npm, and Tauri versions do not match.",
-  "Cargo, npm ve Tauri sürümleri birbiriyle eşleşmiyor.",
+    tauriVersion === cargoVersion &&
+    packageLock.version === cargoVersion &&
+    packageLock.packages?.[""]?.version === cargoVersion &&
+    databaseBuilderManifest.includes("version.workspace = true"),
+  "Cargo, npm, npm lock, Tauri, and database-builder versions do not match.",
+  "Cargo, npm, npm kilidi, Tauri ve veritabanı builder sürümleri birbiriyle eşleşmiyor.",
 );
 
 const productAreaBlock = roadmap.match(
@@ -93,6 +108,92 @@ assertContract(
     i18n.includes('noActiveProtection: "Etkin koruma yok"'),
   "Build identity or the no-active-protection disclosure disappeared.",
   "Build kimliği veya etkin koruma yok açıklaması kayboldu.",
+);
+assertContract(
+  app.includes('"start_development_fixture_scan"') &&
+    app.includes('t("runHarmlessTestScan")') &&
+    app.includes('t("developmentTestBoundary")') &&
+    css.includes(".development-test-card") &&
+    i18n.includes('runHarmlessTestScan: "Zararsız test taramasını çalıştır"') &&
+    i18n.includes('runHarmlessTestScan: "Run harmless test scan"'),
+  "The guided harmless scan flow or its safety disclosure disappeared.",
+  "Yönlendirmeli zararsız tarama akışı veya güvenlik açıklaması kayboldu.",
+);
+assertContract(
+  packageManifest.scripts?.["desktop:smoke"] ===
+    "node scripts/smoke-packaged-desktop.mjs" &&
+    packageManifest.scripts?.["desktop:verify"] ===
+      "npm run desktop:standalone && npm run desktop:smoke" &&
+    app.includes('data-testid="home-primary-action"') &&
+    app.includes('data-testid="development-demo-scan"') &&
+    app.includes('data-testid="development-result-boundary"') &&
+    app.includes('data-testid="scan-result-provenance"') &&
+    app.includes('data-testid="scan-result-database-version"') &&
+    app.includes('data-testid="scan-result-release-sequence"') &&
+    app.includes('data-testid="scan-result-signature-count"') &&
+    app.includes('data-testid="scan-result-package-sha256"') &&
+    packagedDesktopSmoke.includes("ERGENEKON_SMOKE_DATA_ROOT") &&
+    packagedDesktopSmoke.includes('tauriInvoke(cdp, "get_dashboard_snapshot")') &&
+    packagedDesktopSmoke.includes("visibleBuildMetadata.includes") &&
+    packagedDesktopSmoke.includes("dashboard.buildId") &&
+    packagedDesktopSmoke.includes("expected.buildId") &&
+    packagedDesktopSmoke.includes("generalScanRejection") &&
+    packagedDesktopSmoke.includes("result.databaseVersion") &&
+    packagedDesktopSmoke.includes("result.releaseSequence") &&
+    packagedDesktopSmoke.includes("result.signatureCount") &&
+    packagedDesktopSmoke.includes("result.packageSha256") &&
+    packagedDesktopSmoke.includes("Beklenen zararsız demo eşleşmesi bulundu") &&
+    packagedDesktopSmoke.includes("Development.Sample.Detection"),
+  "The packaged GUI smoke harness or its stable selectors disappeared.",
+  "Paketlenmiş GUI smoke betiği veya kararlı seçicileri kayboldu.",
+);
+assertContract(
+    tauriLibrary.includes("start_development_fixture_scan") &&
+    tauriLibrary.includes("ensure_general_scan_allowed(database_trust_mode())") &&
+    tauriLibrary.includes("start_scan_path_after_database_update") &&
+    tauriLibrary.includes("scan_error") &&
+    tauriLibrary.includes("WindowEvent::CloseRequested") &&
+    tauriLibrary.includes("shutdown_agent(app)") &&
+    tauriLibrary.includes("app.exit(0)") &&
+    defaultCapability.includes("core:window:allow-close") &&
+    databaseRuntime.includes("DEVELOPMENT_FIXTURE_PACKAGE_SHA256") &&
+    databaseRuntime.includes('join(database_store_namespace())') &&
+    databaseRuntime.includes("verify_verified_trust_policy(&active)") &&
+    databaseRuntime.includes("trusted_database_package_sha256") &&
+    databaseRuntime.includes("ERGENEKON_SMOKE_DATA_ROOT") &&
+    databaseRuntime.includes("development_fixture_cache_root") &&
+    databaseRuntime.includes('DATABASE_TRUST_CHANNEL != "development"') &&
+    agentRuntime.includes("trusted_database_package_sha256") &&
+    agentRuntime.includes("start_scan_path_after_database_update") &&
+    agentRuntime.includes("arguments.push(expected_package_sha256.to_owned())") &&
+    agentRuntime.includes("database_trust_mode: Some(database_trust_mode())") &&
+    agentLibrary.includes("UnexpectedDatabasePackage") &&
+    agentLibrary.includes("expected_package_sha256") &&
+    agentLibrary.includes("struct DatabaseIdentity") &&
+    agentLibrary.includes("database_identity: &DatabaseIdentity") &&
+    protocolLibrary.includes("PROTOCOL_VERSION: u16 = 4") &&
+    protocolLibrary.includes("database_package_sha256: Option<String>") &&
+    tauriBuildScript.includes("ERGENEKON_DATABASE_PUBLIC_KEY_HEX") &&
+    tauriBuildScript.includes("preview and stable builds cannot trust") &&
+    tauriBuildScript.includes("VerifyingKey::from_bytes") &&
+    tauriBuildScript.includes("verifying_key.is_weak()") &&
+    tauriManifest.includes("ed25519-dalek.workspace = true"),
+  "Database trust profiles, the pinned demo identity, or the atomic activation-to-scan handoff regressed.",
+  "Veritabanı güven profilleri artık ayrılmıyor veya demo paketi sabitlenmemiş.",
+);
+assertContract(
+  app.includes("developmentDemoActive") &&
+    app.includes("scanIsDevelopmentDemo") &&
+    app.includes("result.databaseTrustMode") &&
+    app.includes("report.databasePackageSha256") &&
+    app.includes("manualScanAvailable") &&
+    app.includes('t("developmentManualScanBoundary")') &&
+    app.includes('t("developmentResultBoundary")') &&
+    app.includes("result.scanError") &&
+    i18n.includes("developmentScanCompletedDetectionOne") &&
+    i18n.includes("developmentDemoNoMatchDescription"),
+  "The harmless demo can again be mistaken for general malware protection.",
+  "Zararsız demo dürüstlük sınırı geriledi.",
 );
 assertContract(
   app.includes('selectedProductArea.id === "intelligence"') &&

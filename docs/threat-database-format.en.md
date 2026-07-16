@@ -26,29 +26,35 @@ noncanonical record order, and oversized packages are rejected.
 
 Canonical data begins with the `ergenekon-threat-database-v1` domain separator.
 Numbers are big-endian and strings are length-prefixed UTF-8. The client performs strict
-Ed25519 verification using only a pinned root public key. The private key and signing
-operation remain outside the client repository.
+Ed25519 verification using only the public key pinned into the selected release build.
+The private key and signing operation remain outside the client repository.
 
 ## Local package lifecycle
 
-A verified package is first written to a private temporary file, synchronized to disk,
-and published as `staged.etdb`. It is verified again from disk before activation. The
-current `active.etdb` is preserved as `previous.etdb`; interrupted move operations are
+A verified package is first written to a private temporary file in the channel-scoped
+user-owned store (`demo`, `preview`, or `stable`), synchronized to disk, and published
+as `staged.etdb`. It is verified again from disk before activation. The current
+`active.etdb` is preserved as `previous.etdb`; interrupted move operations are
 recovered on the next open. An explicit rollback swaps the active and previous packages
-to return to the previously active release.
+within that same channel store to return to the previously active release.
 
 ## Current boundary
 
 The desktop interface can select and verify a signed package, activate it into the
-local store, and restart the Agent with the active database. This development preview
-uses a development trust root; production public-key management must be handled in
-the release process.
+release-channel-scoped local store, and restart the Agent with the active database.
+Development builds use the built-in demo public key and accept only the exact harmless
+demo package whose package SHA-256 is pinned. Preview and stable builds require an
+externally supplied, build-selected public key that differs from the demo key and fail
+to build when that condition is not met. The implementation does not require preview
+and stable to use different keys; that separation and production key lifecycle remain
+release-policy responsibilities.
 
 The verifier calculates SHA-256 over the exact accepted `.etdb` bytes. Protocol version
-3 reports that digest and `releaseSequence` from the Agent; the desktop enables scanning
-only when the Agent and local store report the same exact package identity. This closes
-an identity ambiguity in the preview, but does not make its user-owned state a protected
-anti-rollback boundary.
+4 reports that digest and `releaseSequence` in Agent health and repeats the immutable
+database identity in every completed scan report; the desktop enables scanning only
+when the Agent and local store report the same exact package identity. This closes an
+identity ambiguity in the preview and binds a result to the database that performed
+the scan, but does not make its user-owned state a protected anti-rollback boundary.
 
 The preview rejects a non-increasing candidate relative to the signed active package
 only while the user-owned store remains intact. It has no independently protected

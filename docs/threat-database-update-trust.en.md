@@ -3,10 +3,12 @@
 [Türkçe](threat-database-update-trust.tr.md)
 
 > **Status:** This document is a production design target, not a description of a
-> completed protection layer. The current desktop flow is a development preview with
-> one pinned development key and a user-owned package store. It does not yet implement
-> the metadata roles, threshold policy, protected release state, or privileged service
-> boundary defined below.
+> completed protection layer. The current desktop flow keeps demo, preview, and stable
+> state in separate user-owned stores. Development uses the built-in demo key and
+> accepts only the exact package digest pinned in the build; preview/stable builds
+> require an externally supplied, build-selected public key that is not the demo key.
+> It does not yet implement the metadata roles, threshold policy, protected release
+> state, or privileged service boundary defined below.
 
 ## Purpose and invariants
 
@@ -211,10 +213,14 @@ protection unavailable.”
 
 ## Current implementation gap and production gate
 
-The development preview currently provides strict `.etdb` verification, staging,
-activation, interrupted-file-operation recovery, and fallback swapping in a user-owned
-store. Its rollback comparison depends on the intact signed active package and a single
-pinned development public key.
+The current preview provides strict `.etdb` verification, staging, activation,
+interrupted-file-operation recovery, and fallback swapping within separate user-owned
+`demo`, `preview`, and `stable` stores. A development build accepts only a package
+that matches both the built-in demo public key and the pinned exact package digest.
+A preview or stable build selects an externally supplied public key at build time and
+rejects the development demo key. The implementation does not require preview and
+stable to use different keys. Rollback comparison still depends on the intact signed
+active package and selected public key in that channel's store.
 
 It does **not** currently provide TUF metadata verification, threshold signatures,
 expiration/freshness enforcement, sequential root rotation, a privileged service-owned
@@ -239,4 +245,3 @@ The production update boundary is complete only after:
 - [The Update Framework specification](https://theupdateframework.github.io/specification/)
 - [Ergenekon threat database package format](threat-database-format.en.md)
 - [Ergenekon threat model](threat-model.en.md)
-
