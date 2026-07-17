@@ -8,12 +8,14 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::{Duration, Instant};
 use thiserror::Error;
 
 const DEFAULT_MAX_FILE_SIZE: u64 = 512 * 1024 * 1024;
 const DEFAULT_MAX_FILES: u64 = 100_000;
 const DEFAULT_MAX_DEPTH: u32 = 64;
 const DEFAULT_MAX_REPORTED_ENTRIES: usize = 4_096;
+pub const DEFAULT_MAX_SCAN_DURATION_MS: u64 = 15 * 60 * 1_000;
 const READ_BUFFER_BYTES: usize = 128 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -23,6 +25,7 @@ pub struct ScanLimits {
     pub max_files: u64,
     pub max_depth: u32,
     pub max_reported_entries: usize,
+    pub max_duration_ms: u64,
 }
 
 impl Default for ScanLimits {
@@ -32,13 +35,18 @@ impl Default for ScanLimits {
             max_files: DEFAULT_MAX_FILES,
             max_depth: DEFAULT_MAX_DEPTH,
             max_reported_entries: DEFAULT_MAX_REPORTED_ENTRIES,
+            max_duration_ms: DEFAULT_MAX_SCAN_DURATION_MS,
         }
     }
 }
 
 impl ScanLimits {
     pub fn validate(&self) -> Result<(), ScanError> {
-        if self.max_file_size == 0 || self.max_files == 0 || self.max_reported_entries == 0 {
+        if self.max_file_size == 0
+            || self.max_files == 0
+            || self.max_reported_entries == 0
+            || self.max_duration_ms == 0
+        {
             return Err(ScanError::InvalidLimits);
         }
         Ok(())
@@ -110,14 +118,40 @@ impl<L: ThreatLookup> Scanner<L> {
         &self,
         target: impl AsRef<Path>,
         cancellation: &CancellationToken,
+        progress: F,
+    ) -> Result<ScanReport, ScanError>
+    where
+        F: FnMut(ScanProgress),
+    {
+        self.scan_path_with_progress_for(
+            target,
+            cancellation,
+            Duration::from_millis(self.limits.max_duration_ms),
+            progress,
+        )
+    }
+
+    pub fn scan_path_with_progress_for<F>(
+        &self,
+        target: impl AsRef<Path>,
+        cancellation: &CancellationToken,
+        duration_limit: Duration,
         mut progress: F,
     ) -> Result<ScanReport, ScanError>
     where
         F: FnMut(ScanProgress),
     {
-        check_cancelled(cancellation)?;
+        let configured_limit = Duration::from_millis(self.limits.max_duration_ms);
+        let effective_limit = duration_limit.min(configured_limit);
+        let deadline = Instant::now()
+            .checked_add(effective_limit)
+            .ok_or(ScanError::InvalidLimits)?;
+
+        check_scan_control(cancellation, deadline)?;
         let target = target.as_ref();
-        let metadata = fs::symlink_metadata(target).map_err(|source| ScanError::Io {
+        let metadata = fs::symlink_metadata(target);
+        check_scan_control(cancellation, deadline)?;
+        let metadata = metadata.map_err(|source| ScanError::Io {
             operation: IoOperation::ReadMetadata,
             source,
         })?;
@@ -128,12 +162,22 @@ impl<L: ThreatLookup> Scanner<L> {
 
         let mut report = ScanReport::new(target.to_path_buf());
         emit_progress(&report, Some(target), 0, &mut progress);
+        check_scan_control(cancellation, deadline)?;
         if metadata.is_file() {
             report.files_seen = 1;
             emit_progress(&report, Some(target), 0, &mut progress);
-            let result = self.scan_file(target, &metadata, cancellation, &report, &mut progress)?;
+            check_scan_control(cancellation, deadline)?;
+            let result = self.scan_file(
+                target,
+                &metadata,
+                cancellation,
+                deadline,
+                &report,
+                &mut progress,
+            )?;
             report.record_file(result, self.limits.max_reported_entries);
             emit_progress(&report, Some(target), 0, &mut progress);
+            check_scan_control(cancellation, deadline)?;
             return Ok(report);
         }
 
@@ -141,7 +185,8 @@ impl<L: ThreatLookup> Scanner<L> {
             return Err(ScanError::UnsupportedRootType);
         }
 
-        self.scan_directory(target, cancellation, &mut report, &mut progress)?;
+        self.scan_directory(target, cancellation, deadline, &mut report, &mut progress)?;
+        check_scan_control(cancellation, deadline)?;
         Ok(report)
     }
 
@@ -149,6 +194,7 @@ impl<L: ThreatLookup> Scanner<L> {
         &self,
         root: &Path,
         cancellation: &CancellationToken,
+        deadline: Instant,
         report: &mut ScanReport,
         progress: &mut F,
     ) -> Result<(), ScanError>
@@ -158,15 +204,18 @@ impl<L: ThreatLookup> Scanner<L> {
         let mut directories = VecDeque::from([(root.to_path_buf(), 0_u32)]);
 
         while let Some((directory, depth)) = directories.pop_front() {
-            check_cancelled(cancellation)?;
+            check_scan_control(cancellation, deadline)?;
             emit_progress(report, Some(&directory), 0, progress);
-            let entries = fs::read_dir(&directory).map_err(|source| ScanError::Io {
+            check_scan_control(cancellation, deadline)?;
+            let entries = fs::read_dir(&directory);
+            check_scan_control(cancellation, deadline)?;
+            let entries = entries.map_err(|source| ScanError::Io {
                 operation: IoOperation::ReadDirectory,
                 source,
             })?;
 
             for entry in entries {
-                check_cancelled(cancellation)?;
+                check_scan_control(cancellation, deadline)?;
                 let entry = match entry {
                     Ok(entry) => entry,
                     Err(_) => {
@@ -176,11 +225,14 @@ impl<L: ThreatLookup> Scanner<L> {
                             self.limits.max_reported_entries,
                         );
                         emit_progress(report, Some(&directory), 0, progress);
+                        check_scan_control(cancellation, deadline)?;
                         continue;
                     }
                 };
                 let path = entry.path();
-                let metadata = match fs::symlink_metadata(&path) {
+                let metadata = fs::symlink_metadata(&path);
+                check_scan_control(cancellation, deadline)?;
+                let metadata = match metadata {
                     Ok(metadata) => metadata,
                     Err(_) => {
                         report.record_issue(
@@ -189,6 +241,7 @@ impl<L: ThreatLookup> Scanner<L> {
                             self.limits.max_reported_entries,
                         );
                         emit_progress(report, Some(&path), 0, progress);
+                        check_scan_control(cancellation, deadline)?;
                         continue;
                     }
                 };
@@ -200,6 +253,7 @@ impl<L: ThreatLookup> Scanner<L> {
                         self.limits.max_reported_entries,
                     );
                     emit_progress(report, Some(&path), 0, progress);
+                    check_scan_control(cancellation, deadline)?;
                     continue;
                 }
 
@@ -211,6 +265,7 @@ impl<L: ThreatLookup> Scanner<L> {
                             self.limits.max_reported_entries,
                         );
                         emit_progress(report, Some(&path), 0, progress);
+                        check_scan_control(cancellation, deadline)?;
                     } else {
                         directories.push_back((path, depth + 1));
                     }
@@ -224,23 +279,27 @@ impl<L: ThreatLookup> Scanner<L> {
                         self.limits.max_reported_entries,
                     );
                     emit_progress(report, Some(&path), 0, progress);
+                    check_scan_control(cancellation, deadline)?;
                     continue;
                 }
 
                 report.files_seen = report.files_seen.saturating_add(1);
                 emit_progress(report, Some(&path), 0, progress);
+                check_scan_control(cancellation, deadline)?;
                 if report.files_seen > self.limits.max_files {
                     return Err(ScanError::FileLimitExceeded {
                         limit: self.limits.max_files,
                     });
                 }
 
-                match self.scan_file(&path, &metadata, cancellation, report, progress) {
+                match self.scan_file(&path, &metadata, cancellation, deadline, report, progress) {
                     Ok(result) => {
                         report.record_file(result, self.limits.max_reported_entries);
                         emit_progress(report, Some(&path), 0, progress);
+                        check_scan_control(cancellation, deadline)?;
                     }
                     Err(ScanError::Cancelled) => return Err(ScanError::Cancelled),
+                    Err(ScanError::TimedOut) => return Err(ScanError::TimedOut),
                     Err(ScanError::FileTooLarge { .. }) => report.record_issue(
                         path.clone(),
                         ScanIssueCode::FileTooLarge,
@@ -259,9 +318,11 @@ impl<L: ThreatLookup> Scanner<L> {
                     Err(error) => return Err(error),
                 }
                 emit_progress(report, Some(&path), 0, progress);
+                check_scan_control(cancellation, deadline)?;
             }
         }
 
+        check_scan_control(cancellation, deadline)?;
         Ok(())
     }
 
@@ -270,6 +331,7 @@ impl<L: ThreatLookup> Scanner<L> {
         path: &Path,
         initial_metadata: &Metadata,
         cancellation: &CancellationToken,
+        deadline: Instant,
         report: &ScanReport,
         progress: &mut F,
     ) -> Result<FileScanResult, ScanError>
@@ -284,7 +346,9 @@ impl<L: ThreatLookup> Scanner<L> {
         }
 
         let initial_modified = initial_metadata.modified().ok();
-        let mut file = File::open(path).map_err(|source| ScanError::Io {
+        let file = File::open(path);
+        check_scan_control(cancellation, deadline)?;
+        let mut file = file.map_err(|source| ScanError::Io {
             operation: IoOperation::OpenFile,
             source,
         })?;
@@ -293,8 +357,10 @@ impl<L: ThreatLookup> Scanner<L> {
         let mut bytes_scanned = 0_u64;
 
         loop {
-            check_cancelled(cancellation)?;
-            let bytes_read = file.read(&mut buffer).map_err(|source| ScanError::Io {
+            check_scan_control(cancellation, deadline)?;
+            let bytes_read = file.read(&mut buffer);
+            check_scan_control(cancellation, deadline)?;
+            let bytes_read = bytes_read.map_err(|source| ScanError::Io {
                 operation: IoOperation::ReadFile,
                 source,
             })?;
@@ -311,9 +377,12 @@ impl<L: ThreatLookup> Scanner<L> {
             }
             hasher.update(&buffer[..bytes_read]);
             emit_progress(report, Some(path), bytes_scanned, progress);
+            check_scan_control(cancellation, deadline)?;
         }
 
-        let final_metadata = file.metadata().map_err(|source| ScanError::Io {
+        let final_metadata = file.metadata();
+        check_scan_control(cancellation, deadline)?;
+        let final_metadata = final_metadata.map_err(|source| ScanError::Io {
             operation: IoOperation::ReadMetadata,
             source,
         })?;
@@ -324,7 +393,9 @@ impl<L: ThreatLookup> Scanner<L> {
         }
 
         let digest: [u8; 32] = hasher.finalize().into();
+        check_scan_control(cancellation, deadline)?;
         let threat = self.lookup.lookup_sha256(&digest);
+        check_scan_control(cancellation, deadline)?;
         Ok(FileScanResult {
             path: path.to_path_buf(),
             bytes_scanned,
@@ -459,6 +530,8 @@ pub enum IoOperation {
 pub enum ScanError {
     #[error("scan cancelled / tarama iptal edildi")]
     Cancelled,
+    #[error("scan duration limit exceeded / tarama süre sınırı aşıldı")]
+    TimedOut,
     #[error("file changed while being scanned / dosya taranırken değişti")]
     FileChanged,
     #[error("file count exceeds limit {limit} / dosya sayısı {limit} sınırını aşıyor")]
@@ -479,9 +552,14 @@ pub enum ScanError {
     UnsupportedRootType,
 }
 
-fn check_cancelled(cancellation: &CancellationToken) -> Result<(), ScanError> {
+fn check_scan_control(
+    cancellation: &CancellationToken,
+    deadline: Instant,
+) -> Result<(), ScanError> {
     if cancellation.is_cancelled() {
         Err(ScanError::Cancelled)
+    } else if Instant::now() >= deadline {
+        Err(ScanError::TimedOut)
     } else {
         Ok(())
     }
@@ -519,6 +597,7 @@ mod tests {
     use sha2::{Digest, Sha256};
     use std::collections::HashMap;
     use std::fs;
+    use std::time::Duration;
     use tempfile::tempdir;
 
     #[derive(Default)]
@@ -655,9 +734,52 @@ mod tests {
     }
 
     #[test]
+    fn zero_duration_times_out_before_file_access() {
+        let scanner = Scanner::new(TestLookup::default(), ScanLimits::default())
+            .expect("limits should be valid");
+
+        assert!(matches!(
+            scanner.scan_path_with_progress_for(
+                "does-not-need-to-exist",
+                &CancellationToken::default(),
+                Duration::ZERO,
+                |_| {},
+            ),
+            Err(ScanError::TimedOut)
+        ));
+    }
+
+    #[test]
+    fn explicit_cancellation_remains_distinct_from_timeout() {
+        let scanner = Scanner::new(TestLookup::default(), ScanLimits::default())
+            .expect("limits should be valid");
+        let cancellation = CancellationToken::default();
+        cancellation.cancel();
+
+        assert!(matches!(
+            scanner.scan_path_with_progress_for(
+                "does-not-need-to-exist",
+                &cancellation,
+                Duration::ZERO,
+                |_| {},
+            ),
+            Err(ScanError::Cancelled)
+        ));
+    }
+
+    #[test]
     fn zero_resource_limits_are_rejected() {
         let limits = ScanLimits {
             max_file_size: 0,
+            ..ScanLimits::default()
+        };
+        assert!(matches!(
+            Scanner::new(TestLookup::default(), limits),
+            Err(ScanError::InvalidLimits)
+        ));
+
+        let limits = ScanLimits {
+            max_duration_ms: 0,
             ..ScanLimits::default()
         };
         assert!(matches!(

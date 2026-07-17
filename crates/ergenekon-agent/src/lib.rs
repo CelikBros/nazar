@@ -3,10 +3,10 @@ use ergenekon_core::{
 };
 use ergenekon_protocol::{
     AgentRequest, AgentResponse, CancelScanRequest, CancellationResponse, DetectionResponse,
-    ErrorCode, ErrorResponse, HealthResponse, MAX_PATH_BYTES, PROTOCOL_VERSION, ProtocolError,
-    RequestEnvelope, ResponseEnvelope, SESSION_TOKEN_HEX_BYTES, ScanIssueCode, ScanIssueResponse,
-    ScanPathRequest, ScanProgressResponse, ScanReportResponse, decode_request, read_frame,
-    write_frame,
+    ErrorCode, ErrorResponse, HealthResponse, MAX_PATH_BYTES, MAX_SCAN_DURATION_MS,
+    PROTOCOL_VERSION, ProtocolError, RequestEnvelope, ResponseEnvelope, SESSION_TOKEN_HEX_BYTES,
+    ScanIssueCode, ScanIssueResponse, ScanPathRequest, ScanProgressResponse, ScanReportResponse,
+    decode_request, read_frame, write_frame,
 };
 use ergenekon_threat_db::{
     ExactHashDatabase, PackageVerifier, StoreError, ThreatDatabaseStore, VerifiedDatabase,
@@ -122,8 +122,14 @@ impl AgentSession {
             signature_count: summary.signature_count,
         };
         let database = Arc::new(database);
-        let scanner = Scanner::new(Arc::clone(&database), ScanLimits::default())
-            .map_err(|_| AgentError::InvalidScanConfiguration)?;
+        let scanner = Scanner::new(
+            Arc::clone(&database),
+            ScanLimits {
+                max_duration_ms: MAX_SCAN_DURATION_MS,
+                ..ScanLimits::default()
+            },
+        )
+        .map_err(|_| AgentError::InvalidScanConfiguration)?;
         Ok(Self {
             expected_token,
             database_identity,
@@ -190,6 +196,14 @@ impl AgentSession {
         if validated_request_id(&scan.scan_id).is_none() || !is_valid_path(&scan.path) {
             return error_response(request_id, ErrorCode::InvalidPath);
         }
+        if scan.max_duration_ms == 0 || scan.max_duration_ms > MAX_SCAN_DURATION_MS {
+            return error_response(request_id, ErrorCode::InvalidRequest);
+        }
+        let Some(deadline) =
+            Instant::now().checked_add(Duration::from_millis(scan.max_duration_ms))
+        else {
+            return error_response(request_id, ErrorCode::InvalidRequest);
+        };
 
         let cancellation = match self.register_scan(&scan.scan_id) {
             Ok(cancellation) => cancellation,
@@ -207,28 +221,39 @@ impl AgentSession {
         });
         let mut last_progress_event = Some(Instant::now());
         let mut final_progress = None;
-        let result =
-            self.scanner
-                .scan_path_with_progress(Path::new(&scan.path), &cancellation, |update| {
-                    let update = ScanProgressResponse {
-                        scan_id: scan_id.clone(),
-                        target: display_path(&update.target),
-                        current_path: update.current_path.as_deref().map(display_path),
-                        files_seen: update.files_seen,
-                        files_scanned: update.files_scanned,
-                        bytes_scanned: update.bytes_scanned,
-                    };
-                    final_progress = Some(update.clone());
-                    if last_progress_event
-                        .is_some_and(|last: Instant| last.elapsed() < PROGRESS_EVENT_INTERVAL)
-                    {
-                        return;
-                    }
-                    last_progress_event = Some(Instant::now());
-                    progress(update);
-                });
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let mut result = self.scanner.scan_path_with_progress_for(
+            Path::new(&scan.path),
+            &cancellation,
+            remaining,
+            |update| {
+                let update = ScanProgressResponse {
+                    scan_id: scan_id.clone(),
+                    target: display_path(&update.target),
+                    current_path: update.current_path.as_deref().map(display_path),
+                    files_seen: update.files_seen,
+                    files_scanned: update.files_scanned,
+                    bytes_scanned: update.bytes_scanned,
+                };
+                final_progress = Some(update.clone());
+                if last_progress_event
+                    .is_some_and(|last: Instant| last.elapsed() < PROGRESS_EVENT_INTERVAL)
+                {
+                    return;
+                }
+                last_progress_event = Some(Instant::now());
+                progress(update);
+            },
+        );
         if let Some(update) = final_progress {
             progress(update);
+        }
+        if result.is_ok() {
+            if cancellation.is_cancelled() {
+                result = Err(ScanError::Cancelled);
+            } else if Instant::now() >= deadline {
+                result = Err(ScanError::TimedOut);
+            }
         }
         self.unregister_scan(&scan.scan_id);
 
@@ -241,14 +266,7 @@ impl AgentSession {
                     &self.database_identity,
                 )),
             },
-            Err(ScanError::Cancelled) => error_response(request_id, ErrorCode::ScanCancelled),
-            Err(ScanError::FileLimitExceeded { .. } | ScanError::FileTooLarge { .. }) => {
-                error_response(request_id, ErrorCode::ScanLimitExceeded)
-            }
-            Err(ScanError::RootLinkOrReparsePoint | ScanError::UnsupportedRootType) => {
-                error_response(request_id, ErrorCode::InvalidPath)
-            }
-            Err(_) => error_response(request_id, ErrorCode::ScanFailed),
+            Err(error) => error_response(request_id, scan_error_code(&error)),
         }
     }
 
@@ -613,6 +631,22 @@ fn error_response(request_id: String, code: ErrorCode) -> ResponseEnvelope {
     }
 }
 
+fn scan_error_code(error: &ScanError) -> ErrorCode {
+    match error {
+        ScanError::Cancelled => ErrorCode::ScanCancelled,
+        ScanError::TimedOut => ErrorCode::ScanTimedOut,
+        ScanError::FileLimitExceeded { .. } | ScanError::FileTooLarge { .. } => {
+            ErrorCode::ScanLimitExceeded
+        }
+        ScanError::RootLinkOrReparsePoint | ScanError::UnsupportedRootType => {
+            ErrorCode::InvalidPath
+        }
+        ScanError::FileChanged | ScanError::InvalidLimits | ScanError::Io { .. } => {
+            ErrorCode::ScanFailed
+        }
+    }
+}
+
 fn scan_report_response(
     report: ergenekon_core::ScanReport,
     database_identity: &DatabaseIdentity,
@@ -717,8 +751,8 @@ mod tests {
     use super::{AgentSession, serve_once, validate_endpoint};
     use ergenekon_ipc_client::AgentClient;
     use ergenekon_protocol::{
-        AgentRequest, AgentResponse, CancelScanRequest, ErrorCode, PROTOCOL_VERSION,
-        RequestEnvelope, ScanPathRequest,
+        AgentRequest, AgentResponse, CancelScanRequest, ErrorCode, MAX_SCAN_DURATION_MS,
+        PROTOCOL_VERSION, RequestEnvelope, ScanPathRequest,
     };
     use ergenekon_threat_db::{
         ExactHashDatabase, ExactHashRecord, PackageVerifier, SourceReference, ThreatDatabaseStore,
@@ -923,6 +957,7 @@ mod tests {
             request: AgentRequest::ScanPath(ScanPathRequest {
                 scan_id: "scan-test".to_owned(),
                 path: path.to_string_lossy().into_owned(),
+                max_duration_ms: MAX_SCAN_DURATION_MS,
             }),
         });
 
@@ -985,6 +1020,7 @@ mod tests {
             request: AgentRequest::ScanPath(ScanPathRequest {
                 scan_id: "development-fixture".to_owned(),
                 path: path.to_string_lossy().into_owned(),
+                max_duration_ms: MAX_SCAN_DURATION_MS,
             }),
         });
 
@@ -999,6 +1035,56 @@ mod tests {
                         == Some(expected_package_sha256.as_str())
                     && report.signature_count == 1
         ));
+    }
+
+    #[test]
+    fn scan_duration_limit_produces_an_explicit_timeout_error() {
+        let session = AgentSession::new(TOKEN.to_owned()).expect("session should be created");
+        let response = session.handle_with_progress(
+            RequestEnvelope {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "timeout-test".to_owned(),
+                session_token: TOKEN.to_owned(),
+                request: AgentRequest::ScanPath(ScanPathRequest {
+                    scan_id: "timeout-test".to_owned(),
+                    path: "does-not-need-to-exist".to_owned(),
+                    max_duration_ms: 1,
+                }),
+            },
+            |_| thread::sleep(Duration::from_millis(10)),
+        );
+
+        assert!(matches!(
+            response.response,
+            AgentResponse::Error(error) if error.code == ErrorCode::ScanTimedOut
+        ));
+    }
+
+    #[test]
+    fn invalid_scan_duration_is_rejected_before_registration() {
+        let session = AgentSession::new(TOKEN.to_owned()).expect("session should be created");
+        let response = session.handle(RequestEnvelope {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: "invalid-duration".to_owned(),
+            session_token: TOKEN.to_owned(),
+            request: AgentRequest::ScanPath(ScanPathRequest {
+                scan_id: "invalid-duration".to_owned(),
+                path: "fixture.bin".to_owned(),
+                max_duration_ms: 0,
+            }),
+        });
+
+        assert!(matches!(
+            response.response,
+            AgentResponse::Error(error) if error.code == ErrorCode::InvalidRequest
+        ));
+        assert!(
+            session
+                .active_scans
+                .lock()
+                .expect("active scan map should be available")
+                .is_empty()
+        );
     }
 
     #[test]

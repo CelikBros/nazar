@@ -8,9 +8,11 @@ Last updated: July 17, 2026
 
 - M0 architecture, threat model, roadmap, and third-party data policy.
 - Rust workspace and `core`, `protocol`, `agent`, and `threat-db` crate boundaries.
-- Versioned local IPC with a 64 KiB bound and session-token authentication.
+- Versioned local IPC v5 with a 64 KiB bound, session-token authentication, bounded
+  operations, and an explicit `scan_timed_out` result.
 - Agent health, file/directory scan, and active-scan cancellation commands.
-- Streaming SHA-256 plus file-size, file-count, directory-depth, and reparse-point/symlink controls.
+- Streaming SHA-256 plus file-size, file-count, directory-depth, monotonic total-duration,
+  and reparse-point/symlink controls.
 - In-memory threat index using exact SHA-256 matching.
 - Signed package reader with canonical data representation, provenance, Ed25519
   `verify_strict` validation, and SHA-256 identity over the exact package bytes.
@@ -49,13 +51,26 @@ Last updated: July 17, 2026
 - A separate `ergenekon-ipc-client` crate and expected Agent PID validation from the Tauri side.
 - Tauri sidecar preparation; before development and packaging, the Agent binary is copied under the target-triple sidecar name.
 - Desktop Agent status plus native file and folder selection.
-- Desktop-managed queued, running, completed, cancelled, and failed scan states, with polling and a user-requested Agent cancellation flow.
+- Desktop-managed queued, running, completed, cancelled, timed-out, and failed scan
+  states, with polling and a user-requested Agent cancellation flow.
 - Rate-limited live scan counters for files seen, files scanned, and scanned bytes; no misleading percentage is shown for unknown directory totals.
 - Desktop selection, verification, local-store activation of a signed `.etdb` package, followed by Agent restart with the active database.
-- IPC protocol v4 Agent health reports the active package `releaseSequence` and exact
+- IPC protocol v5 Agent health reports the active package `releaseSequence` and exact
   package SHA-256 identity in addition to its version and signature count. Every
   completed scan report carries the same immutable Agent-session database snapshot, so
   result provenance does not depend on a pre-scan frontend status snapshot.
+- A 15-minute semantic scan budget reserved before Agent startup, a 3-second
+  control-operation limit, a 10-second response-idle limit, and a 5-second scan
+  transport grace. The Agent receives only the remaining semantic budget.
+- Deadline-safe IPC transport: Unix uses nonblocking I/O; Windows uses overlapped
+  `ReadFile`/`WriteFile`, `GetOverlappedResultEx`, and exact-operation `CancelIoEx`.
+  Partial frames and write offsets survive retries, and successful paths recheck expiry.
+- A sender-timestamped desktop watchdog enforces the reservation-origin 900-second
+  semantic boundary, a bounded 5-second transport closeout, and the idle boundary.
+  Queued events are drained before wall-clock expiry. Unresolved cancellation IPC
+  blocks new work, every uncertain scan transport result stops only the exact Agent PID
+  plus process generation, and kill failure blocks replacement without reporting
+  success.
 - A harmless, signed development fixture that proves package activation and an exact-hash detection end to end.
 - A development-only, one-click harmless scan that embeds the signed fixture and sample
   but still uses the real database verification, Agent restart, IPC, and scan path.
@@ -112,7 +127,7 @@ scan result report the same package identity, the desktop exits with code 0, and
 Agent terminates. This proves the harmless fixture's transport and identity chain, not
 real-malware coverage or endpoint protection.
 
-All 112 non-Tauri Rust tests, all 22 Tauri unit tests, workspace Clippy with warnings
+All 132 non-Tauri Rust tests, all 49 Tauri unit tests, workspace Clippy with warnings
 denied, the frontend production build, the interface contract, and the packaged GUI
 smoke test pass. The PostgreSQL 18.4 migration/integration suite, harmless acquisition
 CLI fixture, and `npm audit` (zero reported vulnerabilities) also passed in the current
@@ -128,10 +143,11 @@ and removed from the product build script afterward.
   [update trust design](threat-database-update-trust.en.md).
 - An installer-managed allowed-user SID policy for the future privileged service.
 - Incremental directory-result display in the UI.
-- A monotonic total scan-duration limit plus cross-platform IPC operation deadlines;
-  M2 remains in progress until these limits and recovery behavior are tested.
+- OS-specific cancellable file I/O for finer-grained recovery inside the scanner. The
+  current process-isolated watchdog stops the bound Agent if a blocking filesystem call
+  does not return.
 - Adding a checked-in convenience command for the local Windows GNU Common Controls test
-  resource linkage; the underlying 22 Tauri tests already pass with that explicit
+  resource linkage; the underlying 49 Tauri tests already pass with that explicit
   test-only linkage.
 - Preview/stable threat-database signing-key release management. The reproducible
   development root is confined to the pinned harmless package and isolated demo store.

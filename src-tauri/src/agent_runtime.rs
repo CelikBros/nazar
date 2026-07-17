@@ -1,6 +1,9 @@
-use ergenekon_ipc_client::AgentClient;
+use ergenekon_ipc_client::{
+    AgentClient, ClientError, RESPONSE_IDLE_TIMEOUT_MS, SCAN_OPERATION_TIMEOUT_MS,
+};
 use ergenekon_protocol::{
-    AgentResponse, ErrorCode, HealthResponse, ScanProgressResponse, ScanReportResponse,
+    AgentResponse, ErrorCode, HealthResponse, MAX_SCAN_DURATION_MS, ScanProgressResponse,
+    ScanReportResponse,
 };
 use serde::Serialize;
 use std::{
@@ -9,9 +12,10 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
+        mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, async_runtime};
 use tauri_plugin_dialog::DialogExt;
@@ -27,6 +31,7 @@ const AGENT_READY_ATTEMPTS: usize = 50;
 const AGENT_READY_WAIT: Duration = Duration::from_millis(50);
 
 static SCAN_COUNTER: AtomicU64 = AtomicU64::new(1);
+static AGENT_GENERATION_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Default)]
 pub struct AgentRuntime {
@@ -36,6 +41,8 @@ pub struct AgentRuntime {
 #[derive(Debug, Default)]
 struct RuntimeState {
     process: Option<AgentProcess>,
+    agent_start_in_progress: bool,
+    recovery_block: Option<AgentRecoveryBlock>,
     last_error: Option<String>,
     scans: HashMap<String, ScanJob>,
     database_update_in_progress: bool,
@@ -45,8 +52,8 @@ struct RuntimeState {
 #[derive(Debug)]
 struct AgentProcess {
     client: AgentClient,
-    child: Option<CommandChild>,
-    pid: u32,
+    control: Option<Box<dyn AgentProcessControl>>,
+    instance: AgentInstance,
 }
 
 #[derive(Debug)]
@@ -54,6 +61,60 @@ struct ScanJob {
     selected_path: String,
     state: ScanJobState,
     progress: Option<ScanProgressResponse>,
+    scan_deadline: Instant,
+    operation_deadline: Instant,
+    agent_instance: Option<AgentInstance>,
+    cancel_ipc_in_flight: u32,
+    operation_closeout_pending: bool,
+    operation_dispatched: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ScanDeadlines {
+    scan_deadline: Instant,
+    operation_deadline: Instant,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AgentInstance {
+    pid: u32,
+    generation: u64,
+}
+
+#[derive(Debug, Clone)]
+struct AgentBinding {
+    client: AgentClient,
+    instance: AgentInstance,
+}
+
+#[derive(Debug, Clone)]
+struct AgentRecoveryBlock {
+    instance: AgentInstance,
+    failure: Option<String>,
+}
+
+#[derive(Debug)]
+struct AgentSpawnError {
+    message: String,
+    recovery_block: Option<AgentRecoveryBlock>,
+}
+
+impl From<String> for AgentSpawnError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            recovery_block: None,
+        }
+    }
+}
+
+trait AgentProcessControl: std::fmt::Debug + Send {
+    fn terminate(&mut self) -> Result<(), String>;
+}
+
+#[derive(Debug)]
+struct SidecarProcessControl {
+    child: Option<CommandChild>,
 }
 
 pub struct DatabaseUpdateGuard {
@@ -80,13 +141,28 @@ enum CancellationDecision {
     Ignore,
 }
 
-impl Drop for AgentProcess {
-    fn drop(&mut self) {
-        let _ = self.terminate();
+impl AgentProcess {
+    fn binding(&self) -> AgentBinding {
+        AgentBinding {
+            client: self.client.clone(),
+            instance: self.instance,
+        }
+    }
+
+    fn terminate(&mut self) -> Result<(), String> {
+        let Some(control) = self.control.as_mut() else {
+            return Ok(());
+        };
+
+        let result = control.terminate();
+        if result.is_ok() {
+            self.control = None;
+        }
+        result
     }
 }
 
-impl AgentProcess {
+impl AgentProcessControl for SidecarProcessControl {
     fn terminate(&mut self) -> Result<(), String> {
         let Some(child) = self.child.take() else {
             return Ok(());
@@ -96,6 +172,174 @@ impl AgentProcess {
             format!("Agent sidecar could not be stopped / Agent yan süreç durdurulamadı: {error}")
         })
     }
+}
+
+impl AgentRecoveryBlock {
+    fn message(&self) -> String {
+        self.failure.clone().unwrap_or_else(|| {
+            format!(
+                "Agent recovery is still in progress for PID {} / PID {} için Agent toparlaması sürüyor",
+                self.instance.pid, self.instance.pid
+            )
+        })
+    }
+}
+
+impl ScanDeadlines {
+    fn starting_now() -> Self {
+        let now = Instant::now();
+        Self {
+            scan_deadline: now + Duration::from_millis(MAX_SCAN_DURATION_MS),
+            operation_deadline: now + Duration::from_millis(SCAN_OPERATION_TIMEOUT_MS),
+        }
+    }
+}
+
+fn remaining_duration_millis(deadline: Instant, now: Instant) -> Option<u64> {
+    let remaining = deadline.checked_duration_since(now)?;
+    let millis = u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX);
+    (millis > 0).then_some(millis)
+}
+
+fn join_scan_deadline_watchdog(
+    watchdog: &Arc<Mutex<Option<thread::JoinHandle<()>>>>,
+) -> Result<(), String> {
+    let handle = watchdog
+        .lock()
+        .expect("scan deadline watchdog lock poisoned")
+        .take();
+    handle.map_or(Ok(()), |handle| {
+        handle
+            .join()
+            .map_err(|_| "scan deadline watchdog panicked".to_owned())
+    })
+}
+
+fn begin_agent_stop(state: &mut RuntimeState, expected: AgentInstance) -> Option<AgentProcess> {
+    if state.recovery_block.is_some()
+        || !state
+            .process
+            .as_ref()
+            .is_some_and(|process| process.instance == expected)
+    {
+        return None;
+    }
+
+    let process = state.process.take();
+    state.recovery_block = Some(AgentRecoveryBlock {
+        instance: expected,
+        failure: None,
+    });
+    process
+}
+
+fn finish_agent_stop(
+    state: &Arc<Mutex<RuntimeState>>,
+    mut process: AgentProcess,
+    success_message: Option<String>,
+) -> Result<(), String> {
+    let instance = process.instance;
+    let result = process.terminate();
+    let mut state = state.lock().expect("Agent runtime lock poisoned");
+    let same_recovery = state
+        .recovery_block
+        .as_ref()
+        .is_some_and(|block| block.instance == instance);
+
+    match result {
+        Ok(()) => {
+            if same_recovery {
+                state.recovery_block = None;
+            }
+            for job in state
+                .scans
+                .values_mut()
+                .filter(|job| job.agent_instance == Some(instance))
+            {
+                job.operation_closeout_pending = false;
+            }
+            if let Some(message) = success_message {
+                state.last_error = Some(message);
+            }
+            Ok(())
+        }
+        Err(error) => {
+            let failure = format!(
+                "Agent recovery failed for PID {} / PID {} için Agent toparlaması başarısız: {error}",
+                instance.pid, instance.pid
+            );
+            state.recovery_block = Some(AgentRecoveryBlock {
+                instance,
+                failure: Some(failure.clone()),
+            });
+            state.last_error = Some(failure.clone());
+            Err(failure)
+        }
+    }
+}
+
+fn terminate_uncommitted_process(
+    state: &Arc<Mutex<RuntimeState>>,
+    mut process: AgentProcess,
+) -> Result<(), String> {
+    let instance = process.instance;
+    match process.terminate() {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let failure = format!(
+                "Uncommitted Agent PID {} could not be stopped / Kaydedilmemiş Agent PID {} durdurulamadı: {error}",
+                instance.pid, instance.pid
+            );
+            let mut state = state.lock().expect("Agent runtime lock poisoned");
+            state.recovery_block = Some(AgentRecoveryBlock {
+                instance,
+                failure: Some(failure.clone()),
+            });
+            state.last_error = Some(failure.clone());
+            Err(failure)
+        }
+    }
+}
+
+fn settle_scan_worker_outcome(
+    state: &Arc<Mutex<RuntimeState>>,
+    scan_id: &str,
+    agent_instance: AgentInstance,
+    next_state: ScanJobState,
+    transport_failed: bool,
+) -> Option<AgentProcess> {
+    let mut state = state.lock().expect("Agent runtime lock poisoned");
+    let has_job = if let Some(job) = state.scans.get_mut(scan_id) {
+        debug_assert!(
+            job.agent_instance.is_none() || job.agent_instance == Some(agent_instance),
+            "scan worker settled against a different Agent generation"
+        );
+        job.commit_terminal(next_state);
+        if !transport_failed {
+            job.operation_closeout_pending = false;
+        }
+        true
+    } else {
+        false
+    };
+    if transport_failed {
+        if has_job {
+            claim_scan_agent_stop(&mut state, scan_id)
+        } else {
+            begin_agent_stop(&mut state, agent_instance)
+        }
+    } else {
+        None
+    }
+}
+
+fn record_spawn_failure(state: &mut RuntimeState, error: AgentSpawnError) -> String {
+    let message = error.message;
+    if state.recovery_block.is_none() {
+        state.recovery_block = error.recovery_block;
+    }
+    state.last_error = Some(message.clone());
+    message
 }
 
 impl Drop for DatabaseUpdateGuard {
@@ -144,6 +388,7 @@ pub enum ScanCommandState {
     Completed,
     AgentRejected,
     CancelledByUser,
+    TimedOut,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -181,6 +426,7 @@ pub enum ScanStatusState {
     Completed,
     AgentRejected,
     CancelledByUser,
+    TimedOut,
     Failed,
 }
 
@@ -195,67 +441,98 @@ impl AgentRuntime {
     }
 
     pub fn restart(&self, app: &AppHandle) -> Result<(), String> {
-        {
+        let process = {
             let mut state = self.state.lock().expect("Agent runtime lock poisoned");
             if state.shutting_down {
                 return Err("Agent is shutting down / Agent kapatılıyor".to_owned());
             }
-            state.process = None;
+            let instance = state.process.as_ref().map(|process| process.instance);
+            instance.and_then(|instance| begin_agent_stop(&mut state, instance))
+        };
+        if let Some(process) = process {
+            finish_agent_stop(
+                &self.state,
+                process,
+                Some(
+                    "Agent stopped for restart / Agent yeniden başlatma için durduruldu".to_owned(),
+                ),
+            )?;
         }
         self.ensure_started(app).map(|_| ())
     }
 
     pub fn shutdown(&self) -> Result<(), String> {
-        let mut process = {
+        let process = {
             let mut state = self.state.lock().expect("Agent runtime lock poisoned");
             state.shutting_down = true;
-            state.process.take()
+            if let Some(block) = &state.recovery_block {
+                return Err(block.message());
+            }
+            if state.agent_start_in_progress && state.process.is_none() {
+                return Err(
+                    "Agent start cleanup is still in progress / Agent başlatma temizliği hâlâ sürüyor"
+                        .to_owned(),
+                );
+            }
+            let process = state.process.take();
+            if let Some(process) = &process {
+                state.recovery_block = Some(AgentRecoveryBlock {
+                    instance: process.instance,
+                    failure: None,
+                });
+            }
+            process
         };
 
-        let result = process
-            .as_mut()
-            .map(AgentProcess::terminate)
-            .transpose()
-            .map(|_| ());
-        if let Err(error) = &result {
-            self.state
-                .lock()
-                .expect("Agent runtime lock poisoned")
-                .last_error = Some(error.clone());
+        if let Some(process) = process {
+            finish_agent_stop(&self.state, process, None)
+        } else {
+            Ok(())
         }
-        result
     }
 
     pub fn health(&self, app: &AppHandle) -> AgentStatusDto {
-        let client = match self.ensure_started(app) {
-            Ok(client) => client,
+        let binding = match self.ensure_started(app) {
+            Ok(binding) => binding,
             Err(error) => return AgentStatusDto::unavailable(Some(error)),
         };
-        let pid = self
-            .state
-            .lock()
-            .expect("Agent runtime lock poisoned")
-            .process
-            .as_ref()
-            .map(|process| process.pid);
+        let pid = Some(binding.instance.pid);
 
-        match client.health() {
+        match binding.client.health() {
             Ok(response) => match response.response {
-                AgentResponse::Health(health) => AgentStatusDto::running(health, pid),
+                AgentResponse::Health(health) => {
+                    let is_current = {
+                        let state = self.state.lock().expect("Agent runtime lock poisoned");
+                        !state.shutting_down
+                            && state.recovery_block.is_none()
+                            && state
+                                .process
+                                .as_ref()
+                                .is_some_and(|process| process.instance == binding.instance)
+                    };
+                    if is_current {
+                        AgentStatusDto::running(health, pid)
+                    } else {
+                        AgentStatusDto::unavailable(Some(
+                            "Agent generation changed during health verification / Sağlık doğrulaması sırasında Agent nesli değişti"
+                                .to_owned(),
+                        ))
+                    }
+                }
                 AgentResponse::Error(error) => {
                     let error = format!("agent error: {:?}", error.code);
-                    self.invalidate_process(pid, error.clone());
+                    self.invalidate_process(Some(binding.instance), error.clone());
                     AgentStatusDto::unavailable(Some(error))
                 }
                 _ => {
                     let error = "unexpected Agent response".to_owned();
-                    self.invalidate_process(pid, error.clone());
+                    self.invalidate_process(Some(binding.instance), error.clone());
                     AgentStatusDto::unavailable(Some(error))
                 }
             },
             Err(error) => {
                 let error = error.to_string();
-                self.invalidate_process(pid, error.clone());
+                self.invalidate_process(Some(binding.instance), error.clone());
                 AgentStatusDto::unavailable(Some(error))
             }
         }
@@ -266,7 +543,7 @@ impl AgentRuntime {
         if state.database_update_in_progress {
             return Err("a database update is already active".to_owned());
         }
-        if state.scans.values().any(ScanJob::is_active) {
+        if state.scans.values().any(ScanJob::blocks_new_work) {
             return Err("the threat database cannot change during an active scan".to_owned());
         }
         state.database_update_in_progress = true;
@@ -305,14 +582,77 @@ impl AgentRuntime {
         let scan_id = format!("ui-scan-{}", SCAN_COUNTER.fetch_add(1, Ordering::Relaxed));
 
         self.reserve_scan(scan_id.clone(), selected_path.clone(), database_update)?;
+        let (scan_deadline, operation_deadline) = self
+            .state
+            .lock()
+            .expect("Agent runtime lock poisoned")
+            .scans
+            .get(&scan_id)
+            .map(|job| (job.scan_deadline, job.operation_deadline))
+            .ok_or_else(|| "scan is no longer available".to_owned())?;
 
-        let client = match self.ensure_started(app) {
-            Ok(client) => client,
+        let (deadline_sender, deadline_receiver) = mpsc::channel();
+        let deadline_state = Arc::clone(&self.state);
+        let deadline_scan_id = scan_id.clone();
+        let deadline_selected_path = selected_path.clone();
+        let deadline_watchdog = thread::Builder::new()
+            .name("ergenekon-scan-deadline".to_owned())
+            .spawn(move || {
+                watch_scan_deadline(
+                    deadline_receiver,
+                    deadline_state,
+                    deadline_scan_id,
+                    deadline_selected_path,
+                    scan_deadline,
+                    operation_deadline,
+                    Duration::from_millis(RESPONSE_IDLE_TIMEOUT_MS),
+                );
+            })
+            .map_err(|error| {
+                let message = format!("scan deadline watchdog could not be started: {error}");
+                let mut state = self.state.lock().expect("Agent runtime lock poisoned");
+                if let Some(job) = state.scans.get_mut(&scan_id) {
+                    job.commit_terminal(ScanJobState::Failed(message.clone()));
+                }
+                message
+            })?;
+        let deadline_watchdog = Arc::new(Mutex::new(Some(deadline_watchdog)));
+
+        let binding = match self.ensure_started(app) {
+            Ok(binding) => binding,
             Err(error) => {
+                let _ = deadline_sender.send(ScanDeadlineEvent::Completed(Instant::now()));
+                let _ = join_scan_deadline_watchdog(&deadline_watchdog);
                 self.remove_scan(&scan_id);
                 return Err(error);
             }
         };
+
+        let scan_is_active = {
+            let mut state = self.state.lock().expect("Agent runtime lock poisoned");
+            let Some(job) = state.scans.get_mut(&scan_id) else {
+                let _ = deadline_sender.send(ScanDeadlineEvent::Completed(Instant::now()));
+                drop(state);
+                let _ = join_scan_deadline_watchdog(&deadline_watchdog);
+                return Err("scan is no longer available".to_owned());
+            };
+            if job.is_active() {
+                job.agent_instance = Some(binding.instance);
+                true
+            } else {
+                false
+            }
+        };
+
+        if !scan_is_active {
+            let _ = deadline_sender.send(ScanDeadlineEvent::Completed(Instant::now()));
+            let _ = join_scan_deadline_watchdog(&deadline_watchdog);
+            return Ok(ScanStartResult {
+                state: ScanStartState::Started,
+                scan_id: Some(scan_id),
+                selected_path: Some(selected_path),
+            });
+        }
 
         let state = Arc::clone(&self.state);
         let progress_state = Arc::clone(&state);
@@ -320,49 +660,137 @@ impl AgentRuntime {
         let progress_scan_id = scan_id.clone();
         let cancellation_scan_id = scan_id.clone();
         let worker_selected_path = selected_path.clone();
-        let cancellation_client = client.clone();
+        let cancellation_client = binding.client.clone();
+        let cancellation_agent_instance = binding.instance;
+        let worker_binding = binding.clone();
+        let worker_deadline_sender = deadline_sender.clone();
+        let worker_deadline_watchdog = Arc::clone(&deadline_watchdog);
         let worker = thread::Builder::new()
             .name("ergenekon-desktop-scan".to_owned())
             .spawn(move || {
-                {
+                let remaining_scan_duration_ms = {
                     let mut state = state.lock().expect("Agent runtime lock poisoned");
                     let Some(job) = state.scans.get_mut(&worker_scan_id) else {
                         return;
                     };
                     if !job.begin_dispatch() {
-                        return;
+                        None
+                    } else if let Some(remaining) =
+                        remaining_duration_millis(job.scan_deadline, Instant::now())
+                    {
+                        job.operation_dispatched = true;
+                        Some(remaining)
+                    } else {
+                        job.commit_terminal(ScanJobState::Finished(timed_out_scan_result(
+                            worker_selected_path.clone(),
+                        )));
+                        None
                     }
-                }
-                let outcome = client
-                    .scan_path_with_progress(
+                };
+                let Some(remaining_scan_duration_ms) = remaining_scan_duration_ms else {
+                    let _ = worker_deadline_sender
+                        .send(ScanDeadlineEvent::Completed(Instant::now()));
+                    let _ = join_scan_deadline_watchdog(&worker_deadline_watchdog);
+                    return;
+                };
+                let _ = worker_deadline_sender
+                    .send(ScanDeadlineEvent::DispatchStarted(Instant::now()));
+                let progress_deadline_sender = worker_deadline_sender.clone();
+                let outcome = worker_binding.client.scan_path_with_progress_for(
                         worker_scan_id.clone(),
                         worker_selected_path.clone(),
+                        remaining_scan_duration_ms,
                         move |progress| {
+                            let _ = progress_deadline_sender
+                                .send(ScanDeadlineEvent::Progress(Instant::now()));
                             let forward_cancellation = {
                                 let mut state =
                                     progress_state.lock().expect("Agent runtime lock poisoned");
-                                state
-                                    .scans
-                                    .get_mut(&progress_scan_id)
-                                    .is_some_and(|scan| scan.record_progress(progress))
+                                state.scans.get_mut(&progress_scan_id).is_some_and(|scan| {
+                                    let forward_cancellation = scan.record_progress(progress);
+                                    if forward_cancellation {
+                                        scan.begin_cancel_ipc();
+                                    }
+                                    forward_cancellation
+                                })
                             };
                             if forward_cancellation {
-                                let _ =
-                                    cancellation_client.cancel_scan(cancellation_scan_id.clone());
+                                let cancellation_error = match cancellation_client
+                                    .cancel_scan(cancellation_scan_id.clone())
+                                {
+                                    Ok(response)
+                                        if matches!(
+                                            response.response,
+                                            AgentResponse::CancellationRequested(_)
+                                        ) =>
+                                    {
+                                        None
+                                    }
+                                    Ok(_) => Some(
+                                        "unexpected Agent cancellation response".to_owned(),
+                                    ),
+                                    Err(error) => Some(error.to_string()),
+                                };
+                                if let Some(error) = cancellation_error {
+                                    let _ = fail_closed_cancel_after_ipc_error(
+                                        &progress_state,
+                                        &cancellation_scan_id,
+                                        cancellation_agent_instance,
+                                        error,
+                                    );
+                                } else {
+                                    let mut state = progress_state
+                                        .lock()
+                                        .expect("Agent runtime lock poisoned");
+                                    if let Some(job) = state.scans.get_mut(&cancellation_scan_id) {
+                                        job.finish_cancel_ipc();
+                                    }
+                                }
                             }
                         },
-                    )
-                    .map(|response| scan_command_result(response, worker_selected_path));
-                let mut state = state.lock().expect("Agent runtime lock poisoned");
-                let Some(job) = state.scans.get_mut(&worker_scan_id) else {
-                    return;
-                };
-                job.state = match outcome {
-                    Ok(result) => ScanJobState::Finished(result),
+                    );
+                let _ = worker_deadline_sender
+                    .send(ScanDeadlineEvent::Completed(Instant::now()));
+                let _ = join_scan_deadline_watchdog(&worker_deadline_watchdog);
+                let transport_failed = outcome.is_err();
+                let transport_timed_out =
+                    matches!(&outcome, Err(ClientError::OperationTimedOut));
+                let next_state = match outcome {
+                    Ok(response) => ScanJobState::Finished(scan_command_result(
+                        response,
+                        worker_selected_path.clone(),
+                    )),
+                    Err(ClientError::OperationTimedOut) => {
+                        ScanJobState::Finished(timed_out_scan_result(worker_selected_path))
+                    }
                     Err(error) => ScanJobState::Failed(error.to_string()),
                 };
+                let expired_process = settle_scan_worker_outcome(
+                    &state,
+                    &worker_scan_id,
+                    worker_binding.instance,
+                    next_state,
+                    transport_failed,
+                );
+                if let Some(process) = expired_process {
+                    let _ = finish_agent_stop(
+                        &state,
+                        process,
+                        Some(
+                            if transport_timed_out {
+                                "Agent scan IPC deadline exceeded; the timed-out Agent was stopped / Agent tarama IPC süre sınırı aşıldı; zaman aşımına uğrayan Agent durduruldu"
+                                    .to_owned()
+                            } else {
+                                "Agent scan IPC outcome was uncertain; the bound Agent was stopped fail-closed / Agent tarama IPC sonucu belirsizdi; bağlı Agent güvenli biçimde durduruldu"
+                                    .to_owned()
+                            },
+                        ),
+                    );
+                }
             });
         if let Err(error) = worker {
+            let _ = deadline_sender.send(ScanDeadlineEvent::Completed(Instant::now()));
+            let _ = join_scan_deadline_watchdog(&deadline_watchdog);
             self.remove_scan(&scan_id);
             return Err(format!("scan worker could not be started: {error}"));
         }
@@ -380,6 +808,7 @@ impl AgentRuntime {
         selected_path: String,
         database_update: Option<DatabaseUpdateGuard>,
     ) -> Result<(), String> {
+        let deadlines = ScanDeadlines::starting_now();
         {
             let mut state = self.state.lock().expect("Agent runtime lock poisoned");
             let finishing_database_update = database_update.as_ref().is_some_and(|guard| {
@@ -391,7 +820,7 @@ impl AgentRuntime {
             if database_update.is_none() && state.database_update_in_progress {
                 return Err("the threat database is being updated".to_owned());
             }
-            if state.scans.values().any(ScanJob::is_active) {
+            if state.scans.values().any(ScanJob::blocks_new_work) {
                 return Err("a desktop scan is already active".to_owned());
             }
             state.scans.clear();
@@ -401,6 +830,12 @@ impl AgentRuntime {
                     selected_path: selected_path.clone(),
                     state: ScanJobState::Queued,
                     progress: None,
+                    scan_deadline: deadlines.scan_deadline,
+                    operation_deadline: deadlines.operation_deadline,
+                    agent_instance: None,
+                    cancel_ipc_in_flight: 0,
+                    operation_closeout_pending: false,
+                    operation_dispatched: false,
                 },
             );
             if finishing_database_update {
@@ -436,87 +871,174 @@ impl AgentRuntime {
             CancellationDecision::SendToAgent => {}
         }
 
-        let client = {
-            let state = self.state.lock().expect("Agent runtime lock poisoned");
+        let binding = {
+            let mut state = self.state.lock().expect("Agent runtime lock poisoned");
             let Some(scan) = state.scans.get(scan_id) else {
                 return Err("scan is no longer available".to_owned());
             };
             if !scan.is_active() {
                 return Ok(false);
             }
-            state
+            let expected_instance = scan
+                .agent_instance
+                .ok_or_else(|| "scan has not been registered with the Agent yet".to_owned())?;
+            let binding = state
                 .process
                 .as_ref()
-                .map(|process| process.client.clone())
-                .ok_or_else(|| "Agent is not running".to_owned())?
+                .filter(|process| process.instance == expected_instance)
+                .map(AgentProcess::binding)
+                .ok_or_else(|| "the Agent bound to this scan is not running".to_owned())?;
+            state
+                .scans
+                .get_mut(scan_id)
+                .expect("scan was validated while the runtime lock was held")
+                .begin_cancel_ipc();
+            binding
         };
 
-        let response = client
-            .cancel_scan(scan_id.to_owned())
-            .map_err(|error| error.to_string())?;
+        let response = match binding.client.cancel_scan(scan_id.to_owned()) {
+            Ok(response) => response,
+            Err(error) => {
+                fail_closed_cancel_after_ipc_error(
+                    &self.state,
+                    scan_id,
+                    binding.instance,
+                    error.to_string(),
+                )?;
+                return Ok(true);
+            }
+        };
         let AgentResponse::CancellationRequested(cancellation) = response.response else {
-            return Err("unexpected Agent response".to_owned());
+            fail_closed_cancel_after_ipc_error(
+                &self.state,
+                scan_id,
+                binding.instance,
+                "unexpected Agent cancellation response".to_owned(),
+            )?;
+            return Ok(true);
         };
 
-        if cancellation.was_active {
+        {
             let mut state = self.state.lock().expect("Agent runtime lock poisoned");
-            if let Some(scan) = state.scans.get_mut(scan_id)
-                && scan.is_active()
-            {
+            let scan = state
+                .scans
+                .get_mut(scan_id)
+                .ok_or_else(|| "scan disappeared while cancellation IPC was active".to_owned())?;
+            scan.finish_cancel_ipc();
+            if cancellation.was_active && scan.is_active() {
                 scan.state = ScanJobState::CancellationRequested;
             }
         }
         Ok(cancellation.was_active)
     }
 
-    fn ensure_started(&self, app: &AppHandle) -> Result<AgentClient, String> {
-        let mut state = self.state.lock().expect("Agent runtime lock poisoned");
-
-        if state.shutting_down {
-            return Err("Agent is shutting down / Agent kapatılıyor".to_owned());
-        }
-
-        if let Some(process) = &state.process {
-            let client = process.client.clone();
-            match client.health() {
-                Ok(response) if matches!(response.response, AgentResponse::Health(_)) => {
-                    return Ok(client);
+    fn ensure_started(&self, app: &AppHandle) -> Result<AgentBinding, String> {
+        loop {
+            let existing = {
+                let mut state = self.state.lock().expect("Agent runtime lock poisoned");
+                if state.shutting_down {
+                    return Err("Agent is shutting down / Agent kapatılıyor".to_owned());
                 }
-                Ok(_) => {
-                    state.last_error = Some("unexpected Agent health response".to_owned());
+                if let Some(block) = &state.recovery_block {
+                    return Err(block.message());
                 }
-                Err(error) => {
-                    state.last_error = Some(error.to_string());
+                if let Some(process) = &state.process {
+                    Some(process.binding())
+                } else {
+                    if state.agent_start_in_progress {
+                        return Err(
+                            "Agent start is already in progress / Agent başlatma zaten sürüyor"
+                                .to_owned(),
+                        );
+                    }
+                    state.agent_start_in_progress = true;
+                    None
                 }
-            }
-            state.process = None;
-        }
+            };
 
-        match spawn_agent(app) {
-            Ok(process) => {
-                let client = process.client.clone();
-                state.process = Some(process);
-                state.last_error = None;
-                Ok(client)
+            if let Some(binding) = existing {
+                let health_result = binding.client.health();
+                let health_error = match health_result {
+                    Ok(response) if matches!(response.response, AgentResponse::Health(_)) => {
+                        let state = self.state.lock().expect("Agent runtime lock poisoned");
+                        if state
+                            .process
+                            .as_ref()
+                            .is_some_and(|process| process.instance == binding.instance)
+                        {
+                            return Ok(binding);
+                        }
+                        continue;
+                    }
+                    Ok(_) => "unexpected Agent health response".to_owned(),
+                    Err(error) => error.to_string(),
+                };
+
+                let process = {
+                    let mut state = self.state.lock().expect("Agent runtime lock poisoned");
+                    let process = begin_agent_stop(&mut state, binding.instance);
+                    if process.is_some() {
+                        state.last_error = Some(health_error.clone());
+                    }
+                    process
+                };
+                if let Some(process) = process {
+                    finish_agent_stop(&self.state, process, Some(health_error))?;
+                }
+                continue;
             }
-            Err(error) => {
-                state.last_error = Some(error.clone());
-                Err(error)
+
+            let spawned = spawn_agent(app);
+            let mut uncommitted = None;
+            let result = {
+                let mut state = self.state.lock().expect("Agent runtime lock poisoned");
+                state.agent_start_in_progress = false;
+                match spawned {
+                    Ok(process)
+                        if !state.shutting_down
+                            && state.recovery_block.is_none()
+                            && state.process.is_none() =>
+                    {
+                        let binding = process.binding();
+                        state.process = Some(process);
+                        state.last_error = None;
+                        Ok(binding)
+                    }
+                    Ok(process) => {
+                        uncommitted = Some(process);
+                        Err(
+                            "Agent start completed after runtime state changed / Runtime durumu değiştikten sonra Agent başlatıldı"
+                                .to_owned(),
+                        )
+                    }
+                    Err(error) => {
+                        let message = record_spawn_failure(&mut state, error);
+                        Err(message)
+                    }
+                }
+            };
+
+            if let Some(process) = uncommitted {
+                terminate_uncommitted_process(&self.state, process)?;
             }
+            return result;
         }
     }
 
-    fn invalidate_process(&self, pid: Option<u32>, error: String) {
-        let mut state = self.state.lock().expect("Agent runtime lock poisoned");
-        if pid.is_none()
-            || state
-                .process
-                .as_ref()
-                .is_some_and(|process| Some(process.pid) == pid)
-        {
-            state.process = None;
+    fn invalidate_process(&self, instance: Option<AgentInstance>, error: String) {
+        let process = {
+            let mut state = self.state.lock().expect("Agent runtime lock poisoned");
+            let expected =
+                instance.or_else(|| state.process.as_ref().map(|process| process.instance));
+            let process = expected.and_then(|expected| begin_agent_stop(&mut state, expected));
+            if process.is_some() {
+                state.last_error = Some(error.clone());
+            }
+            process
+        };
+        if let Some(process) = process {
+            let _ = finish_agent_stop(&self.state, process, Some(error));
         }
-        state.last_error = Some(error);
     }
 
     fn remove_scan(&self, scan_id: &str) {
@@ -535,6 +1057,40 @@ impl Drop for AgentRuntime {
 }
 
 impl ScanJob {
+    fn blocks_new_work(&self) -> bool {
+        self.is_active() || self.cancel_ipc_in_flight > 0 || self.operation_closeout_pending
+    }
+
+    fn begin_cancel_ipc(&mut self) {
+        self.cancel_ipc_in_flight = self.cancel_ipc_in_flight.saturating_add(1);
+    }
+
+    fn finish_cancel_ipc(&mut self) {
+        debug_assert!(self.cancel_ipc_in_flight > 0);
+        self.cancel_ipc_in_flight = self.cancel_ipc_in_flight.saturating_sub(1);
+    }
+
+    fn commit_terminal(&mut self, candidate: ScanJobState) -> bool {
+        if !self.is_active() {
+            return false;
+        }
+        debug_assert!(matches!(
+            candidate,
+            ScanJobState::Finished(_) | ScanJobState::Failed(_)
+        ));
+
+        let cancellation_has_precedence = matches!(
+            self.state,
+            ScanJobState::CancellationPendingRegistration | ScanJobState::CancellationRequested
+        );
+        self.state = if cancellation_has_precedence {
+            ScanJobState::Finished(cancelled_scan_result(self.selected_path.clone()))
+        } else {
+            candidate
+        };
+        true
+    }
+
     fn begin_dispatch(&mut self) -> bool {
         if !matches!(&self.state, ScanJobState::Queued) {
             return false;
@@ -564,18 +1120,19 @@ impl ScanJob {
 
     fn request_cancellation(&mut self) -> CancellationDecision {
         if matches!(&self.state, ScanJobState::Queued) {
-            self.state = ScanJobState::Finished(ScanCommandResult {
+            self.commit_terminal(ScanJobState::Finished(ScanCommandResult {
                 state: ScanCommandState::CancelledByUser,
                 selected_path: Some(self.selected_path.clone()),
                 report: None,
                 error_code: Some(ErrorCode::ScanCancelled),
                 database_trust_mode: None,
-            });
+            }));
             CancellationDecision::CompleteLocally
         } else if matches!(&self.state, ScanJobState::Starting) {
             self.state = ScanJobState::CancellationPendingRegistration;
             CancellationDecision::DeferUntilRegistration
         } else if matches!(&self.state, ScanJobState::Running) {
+            self.state = ScanJobState::CancellationRequested;
             CancellationDecision::SendToAgent
         } else if matches!(
             &self.state,
@@ -610,6 +1167,7 @@ impl ScanJob {
                     ScanCommandState::Completed => ScanStatusState::Completed,
                     ScanCommandState::AgentRejected => ScanStatusState::AgentRejected,
                     ScanCommandState::CancelledByUser => ScanStatusState::CancelledByUser,
+                    ScanCommandState::TimedOut => ScanStatusState::TimedOut,
                 },
                 Some(result.clone()),
                 None,
@@ -648,6 +1206,13 @@ fn scan_command_result(
                 database_trust_mode: None,
             }
         }
+        AgentResponse::Error(error) if error.code == ErrorCode::ScanTimedOut => ScanCommandResult {
+            state: ScanCommandState::TimedOut,
+            selected_path: Some(selected_path),
+            report: None,
+            error_code: Some(error.code),
+            database_trust_mode: None,
+        },
         AgentResponse::Error(error) => ScanCommandResult {
             state: ScanCommandState::AgentRejected,
             selected_path: Some(selected_path),
@@ -662,6 +1227,285 @@ fn scan_command_result(
             error_code: Some(ErrorCode::ScanFailed),
             database_trust_mode: None,
         },
+    }
+}
+
+fn timed_out_scan_result(selected_path: String) -> ScanCommandResult {
+    ScanCommandResult {
+        state: ScanCommandState::TimedOut,
+        selected_path: Some(selected_path),
+        report: None,
+        error_code: Some(ErrorCode::ScanTimedOut),
+        database_trust_mode: None,
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum ScanDeadlineEvent {
+    DispatchStarted(Instant),
+    Progress(Instant),
+    Completed(Instant),
+}
+
+fn mark_scan_semantic_timeout(
+    state: &Arc<Mutex<RuntimeState>>,
+    scan_id: &str,
+    selected_path: &str,
+) {
+    let mut state = state.lock().expect("Agent runtime lock poisoned");
+    let Some(job) = state.scans.get_mut(scan_id) else {
+        return;
+    };
+    let owns_agent_operation = job.operation_dispatched && job.agent_instance.is_some();
+    let committed = job.commit_terminal(ScanJobState::Finished(timed_out_scan_result(
+        selected_path.to_owned(),
+    )));
+    if committed && owns_agent_operation {
+        job.operation_closeout_pending = true;
+    }
+}
+
+fn claim_scan_agent_stop(state: &mut RuntimeState, scan_id: &str) -> Option<AgentProcess> {
+    let instance = state.scans.get(scan_id).and_then(|job| job.agent_instance);
+    let process = instance.and_then(|instance| begin_agent_stop(state, instance));
+    if process.is_none() {
+        let unresolved = instance.is_some_and(|instance| {
+            state
+                .process
+                .as_ref()
+                .is_some_and(|process| process.instance == instance)
+                || state
+                    .recovery_block
+                    .as_ref()
+                    .is_some_and(|block| block.instance == instance)
+        });
+        if !unresolved && let Some(job) = state.scans.get_mut(scan_id) {
+            job.operation_closeout_pending = false;
+        }
+    }
+    process
+}
+
+fn watch_scan_deadline(
+    receiver: mpsc::Receiver<ScanDeadlineEvent>,
+    state: Arc<Mutex<RuntimeState>>,
+    scan_id: String,
+    selected_path: String,
+    semantic_deadline: Instant,
+    operation_deadline: Instant,
+    idle_timeout: Duration,
+) {
+    debug_assert!(operation_deadline >= semantic_deadline);
+    let mut semantic_expired = false;
+    let mut idle_deadline: Option<Instant> = None;
+    loop {
+        let idle_boundary = idle_deadline.unwrap_or(operation_deadline);
+        let semantic_is_next = !semantic_expired
+            && semantic_deadline < operation_deadline
+            && semantic_deadline < idle_boundary;
+        let deadline = if semantic_expired {
+            operation_deadline.min(idle_boundary)
+        } else {
+            semantic_deadline.min(operation_deadline).min(idle_boundary)
+        };
+        let event = match receiver.try_recv() {
+            Ok(event) => event,
+            Err(mpsc::TryRecvError::Empty) => {
+                let now = Instant::now();
+                if let Some(remaining) = deadline.checked_duration_since(now) {
+                    match receiver.recv_timeout(remaining) {
+                        Ok(event) => event,
+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            fail_scan_and_stop_agent(
+                                &state,
+                                &scan_id,
+                                "scan deadline channel disconnected before completion".to_owned(),
+                            );
+                            return;
+                        }
+                    }
+                } else {
+                    match receiver.try_recv() {
+                        Ok(event) => event,
+                        Err(mpsc::TryRecvError::Empty) if semantic_is_next => {
+                            mark_scan_semantic_timeout(&state, &scan_id, &selected_path);
+                            semantic_expired = true;
+                            continue;
+                        }
+                        Err(mpsc::TryRecvError::Empty) => {
+                            expire_scan_and_stop_agent(&state, &scan_id, &selected_path);
+                            return;
+                        }
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            fail_scan_and_stop_agent(
+                                &state,
+                                &scan_id,
+                                "scan deadline channel disconnected before completion".to_owned(),
+                            );
+                            return;
+                        }
+                    }
+                }
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                fail_scan_and_stop_agent(
+                    &state,
+                    &scan_id,
+                    "scan deadline channel disconnected before completion".to_owned(),
+                );
+                return;
+            }
+        };
+
+        match event {
+            ScanDeadlineEvent::DispatchStarted(sent_at) | ScanDeadlineEvent::Progress(sent_at) => {
+                let missed_operation = sent_at >= operation_deadline;
+                let missed_idle = idle_deadline.is_some_and(|deadline| sent_at >= deadline);
+                if missed_operation || missed_idle {
+                    expire_scan_and_stop_agent(&state, &scan_id, &selected_path);
+                    return;
+                }
+                idle_deadline = sent_at.checked_add(idle_timeout);
+                if sent_at >= semantic_deadline {
+                    mark_scan_semantic_timeout(&state, &scan_id, &selected_path);
+                    semantic_expired = true;
+                }
+            }
+            ScanDeadlineEvent::Completed(sent_at) => {
+                if sent_at >= operation_deadline
+                    || idle_deadline.is_some_and(|deadline| sent_at >= deadline)
+                {
+                    expire_scan_and_stop_agent(&state, &scan_id, &selected_path);
+                } else if sent_at >= semantic_deadline {
+                    mark_scan_semantic_timeout(&state, &scan_id, &selected_path);
+                }
+                return;
+            }
+        }
+    }
+}
+
+fn expire_scan_and_stop_agent(
+    state: &Arc<Mutex<RuntimeState>>,
+    scan_id: &str,
+    selected_path: &str,
+) {
+    let expired_process = {
+        let mut state = state.lock().expect("Agent runtime lock poisoned");
+        let Some(job) = state.scans.get_mut(scan_id) else {
+            return;
+        };
+        let was_dispatched = job.operation_dispatched;
+        job.commit_terminal(ScanJobState::Finished(timed_out_scan_result(
+            selected_path.to_owned(),
+        )));
+        if was_dispatched {
+            claim_scan_agent_stop(&mut state, scan_id)
+        } else {
+            None
+        }
+    };
+    if let Some(process) = expired_process {
+        let _ = finish_agent_stop(
+            state,
+            process,
+            Some(
+                "Agent scan deadline exceeded; the bound Agent was stopped / Agent tarama süre sınırı aşıldı; bağlı Agent durduruldu"
+                    .to_owned(),
+            ),
+        );
+    }
+}
+
+fn fail_scan_and_stop_agent(state: &Arc<Mutex<RuntimeState>>, scan_id: &str, error: String) {
+    let failed_process = {
+        let mut state = state.lock().expect("Agent runtime lock poisoned");
+        let Some(job) = state.scans.get_mut(scan_id) else {
+            return;
+        };
+        let was_dispatched = job.operation_dispatched;
+        job.commit_terminal(ScanJobState::Failed(error));
+        if was_dispatched {
+            claim_scan_agent_stop(&mut state, scan_id)
+        } else {
+            None
+        }
+    };
+    if let Some(process) = failed_process {
+        let _ = finish_agent_stop(
+            state,
+            process,
+            Some(
+                "Agent stopped after scan watchdog failure / Tarama watchdog hatasından sonra Agent durduruldu"
+                    .to_owned(),
+            ),
+        );
+    }
+}
+
+fn fail_closed_cancel_after_ipc_error(
+    state: &Arc<Mutex<RuntimeState>>,
+    scan_id: &str,
+    expected_instance: AgentInstance,
+    ipc_error: String,
+) -> Result<(), String> {
+    let (process, recovery_error) = {
+        let mut state = state.lock().expect("Agent runtime lock poisoned");
+        if let Some(job) = state.scans.get_mut(scan_id) {
+            job.finish_cancel_ipc();
+            let selected_path = job.selected_path.clone();
+            job.commit_terminal(ScanJobState::Finished(cancelled_scan_result(selected_path)));
+        }
+        let process = begin_agent_stop(&mut state, expected_instance);
+        let recovery_error = if process.is_none() {
+            state
+                .recovery_block
+                .as_ref()
+                .filter(|block| block.instance == expected_instance)
+                .map(AgentRecoveryBlock::message)
+                .or_else(|| {
+                    state.process.as_ref().and_then(|process| {
+                        (process.instance != expected_instance).then(|| {
+                            "Agent generation changed before fail-closed cancellation recovery / Güvenli iptal toparlamasından önce Agent nesli değişti"
+                                .to_owned()
+                        })
+                    })
+                })
+        } else {
+            None
+        };
+        (process, recovery_error)
+    };
+
+    if let Some(process) = process {
+        finish_agent_stop(
+            state,
+            process,
+            Some(format!(
+                "Agent cancellation IPC failed, so the bound Agent was stopped fail-closed / Agent iptal IPC'si başarısız olduğu için bağlı Agent güvenli biçimde durduruldu: {ipc_error}"
+            )),
+        )
+    } else if let Some(error) = recovery_error {
+        Err(error)
+    } else {
+        let mut state = state.lock().expect("Agent runtime lock poisoned");
+        if state.recovery_block.is_none() {
+            state.last_error = Some(format!(
+                "Agent cancellation IPC failed; no matching Agent generation remained / Agent iptal IPC'si başarısız; eşleşen Agent nesli kalmadı: {ipc_error}"
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn cancelled_scan_result(selected_path: String) -> ScanCommandResult {
+    ScanCommandResult {
+        state: ScanCommandState::CancelledByUser,
+        selected_path: Some(selected_path),
+        report: None,
+        error_code: Some(ErrorCode::ScanCancelled),
+        database_trust_mode: None,
     }
 }
 
@@ -753,7 +1597,33 @@ pub fn cancelled_scan_start() -> ScanStartResult {
     }
 }
 
-fn spawn_agent(app: &AppHandle) -> Result<AgentProcess, String> {
+fn cleanup_failed_spawn(
+    child: CommandChild,
+    instance: AgentInstance,
+    cause: String,
+) -> AgentSpawnError {
+    match child.kill() {
+        Ok(()) => AgentSpawnError {
+            message: cause,
+            recovery_block: None,
+        },
+        Err(error) => {
+            let message = format!(
+                "{cause}; spawned Agent PID {} could not be stopped / başlatılmış Agent PID {} durdurulamadı: {error}",
+                instance.pid, instance.pid
+            );
+            AgentSpawnError {
+                message: message.clone(),
+                recovery_block: Some(AgentRecoveryBlock {
+                    instance,
+                    failure: Some(message),
+                }),
+            }
+        }
+    }
+}
+
+fn spawn_agent(app: &AppHandle) -> Result<AgentProcess, AgentSpawnError> {
     let endpoint = format!("ergenekon-agent-{}-{}", std::process::id(), random_hex(8)?);
     let token = random_hex(32)?;
     let database_root = database_store_root(app)?
@@ -780,10 +1650,22 @@ fn spawn_agent(app: &AppHandle) -> Result<AgentProcess, String> {
         .map_err(|error| format!("Agent sidecar could not be started: {error}"))?;
 
     let pid = child.pid();
+    let instance = AgentInstance {
+        pid,
+        generation: AGENT_GENERATION_COUNTER.fetch_add(1, Ordering::Relaxed),
+    };
     async_runtime::spawn(async move { while rx.recv().await.is_some() {} });
 
-    let client = AgentClient::new(endpoint, token, Some(pid))
-        .map_err(|error| format!("Agent IPC client could not be created: {error}"))?;
+    let client = match AgentClient::new(endpoint, token, Some(pid)) {
+        Ok(client) => client,
+        Err(error) => {
+            return Err(cleanup_failed_spawn(
+                child,
+                instance,
+                format!("Agent IPC client could not be created: {error}"),
+            ));
+        }
+    };
 
     for _ in 0..AGENT_READY_ATTEMPTS {
         if matches!(
@@ -792,15 +1674,19 @@ fn spawn_agent(app: &AppHandle) -> Result<AgentProcess, String> {
         ) {
             return Ok(AgentProcess {
                 client,
-                child: Some(child),
-                pid,
+                control: Some(Box::new(SidecarProcessControl { child: Some(child) })),
+                instance,
             });
         }
         thread::sleep(AGENT_READY_WAIT);
     }
 
-    let _ = child.kill();
-    Err("Agent sidecar did not become ready in time".to_owned())
+    Err(cleanup_failed_spawn(
+        child,
+        instance,
+        "Agent sidecar did not become ready in time / Agent yan süreç zamanında hazır olmadı"
+            .to_owned(),
+    ))
 }
 
 fn random_hex(byte_count: usize) -> Result<String, String> {
@@ -813,13 +1699,67 @@ fn random_hex(byte_count: usize) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AgentProcess, AgentRuntime, AgentStateDto, AgentStatusDto, CancellationDecision,
-        ScanCommandState, ScanJob, ScanJobState, ScanStartState, ScanStatusState,
-        cancelled_scan_start, scan_command_result,
+        AgentInstance, AgentProcess, AgentProcessControl, AgentRecoveryBlock, AgentRuntime,
+        AgentSpawnError, AgentStateDto, AgentStatusDto, CancellationDecision, RuntimeState,
+        ScanCommandState, ScanDeadlineEvent, ScanDeadlines, ScanJob, ScanJobState, ScanStartState,
+        ScanStatusState, cancelled_scan_result, cancelled_scan_start, expire_scan_and_stop_agent,
+        fail_closed_cancel_after_ipc_error, finish_agent_stop, record_spawn_failure,
+        remaining_duration_millis, scan_command_result, settle_scan_worker_outcome,
+        timed_out_scan_result, watch_scan_deadline,
     };
     use ergenekon_protocol::{
-        AgentResponse, PROTOCOL_VERSION, ResponseEnvelope, ScanReportResponse,
+        AgentResponse, ErrorCode, ErrorResponse, MAX_SCAN_DURATION_MS, PROTOCOL_VERSION,
+        ResponseEnvelope, ScanReportResponse,
     };
+    use std::{
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
+        time::{Duration, Instant},
+    };
+
+    fn scan_job(selected_path: &str, state: ScanJobState) -> ScanJob {
+        let deadlines = ScanDeadlines::starting_now();
+        let operation_dispatched = !matches!(&state, ScanJobState::Queued);
+        ScanJob {
+            selected_path: selected_path.to_owned(),
+            state,
+            progress: None,
+            scan_deadline: deadlines.scan_deadline,
+            operation_deadline: deadlines.operation_deadline,
+            agent_instance: None,
+            cancel_ipc_in_flight: 0,
+            operation_closeout_pending: false,
+            operation_dispatched,
+        }
+    }
+
+    #[derive(Debug)]
+    struct RecordingProcessControl {
+        terminated: Arc<AtomicBool>,
+        failure: Option<String>,
+    }
+
+    impl AgentProcessControl for RecordingProcessControl {
+        fn terminate(&mut self) -> Result<(), String> {
+            self.terminated.store(true, Ordering::SeqCst);
+            match &self.failure {
+                Some(error) => Err(error.clone()),
+                None => Ok(()),
+            }
+        }
+    }
+
+    fn test_client(pid: u32) -> ergenekon_ipc_client::AgentClient {
+        ergenekon_ipc_client::AgentClient::new(
+            format!("ergenekon-runtime-test-{pid}"),
+            "00".repeat(32),
+            Some(pid),
+        )
+        .expect("test client should be valid")
+    }
 
     #[test]
     fn completed_scan_keeps_agent_database_identity_and_build_trust_mode() {
@@ -882,21 +1822,1099 @@ mod tests {
 
     #[test]
     fn cancelled_agent_result_is_exposed_as_cancelled_status() {
-        let job = super::ScanJob {
-            selected_path: "C:\\fixture.txt".to_owned(),
-            state: super::ScanJobState::Finished(super::ScanCommandResult {
+        let job = scan_job(
+            "C:\\fixture.txt",
+            super::ScanJobState::Finished(super::ScanCommandResult {
                 state: super::ScanCommandState::CancelledByUser,
                 selected_path: Some("C:\\fixture.txt".to_owned()),
                 report: None,
                 error_code: Some(ergenekon_protocol::ErrorCode::ScanCancelled),
                 database_trust_mode: None,
             }),
-            progress: None,
-        };
+        );
 
         assert_eq!(
             job.status("ui-scan-1").state,
             ScanStatusState::CancelledByUser
+        );
+    }
+
+    #[test]
+    fn timed_out_agent_result_is_exposed_without_a_scan_report() {
+        let result = scan_command_result(
+            ResponseEnvelope {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "scan-timeout".to_owned(),
+                response: AgentResponse::Error(ErrorResponse {
+                    code: ErrorCode::ScanTimedOut,
+                }),
+            },
+            "C:\\fixture.txt".to_owned(),
+        );
+        assert_eq!(result.state, ScanCommandState::TimedOut);
+        assert_eq!(result.error_code, Some(ErrorCode::ScanTimedOut));
+        assert!(result.report.is_none());
+
+        let job = scan_job("C:\\fixture.txt", ScanJobState::Finished(result));
+        assert_eq!(
+            job.status("ui-scan-timeout").state,
+            ScanStatusState::TimedOut
+        );
+    }
+
+    #[test]
+    fn transport_timeout_uses_the_same_fail_closed_result_boundary() {
+        let result = timed_out_scan_result("C:\\slow-target.bin".to_owned());
+        assert_eq!(result.state, ScanCommandState::TimedOut);
+        assert_eq!(result.error_code, Some(ErrorCode::ScanTimedOut));
+        assert_eq!(result.selected_path.as_deref(), Some("C:\\slow-target.bin"));
+        assert!(result.report.is_none());
+        assert!(result.database_trust_mode.is_none());
+    }
+
+    #[test]
+    fn watchdog_expiry_finishes_an_active_scan_as_timed_out() {
+        let state = Arc::new(Mutex::new(RuntimeState::default()));
+        state
+            .lock()
+            .expect("runtime state should be available")
+            .scans
+            .insert(
+                "ui-scan-watchdog".to_owned(),
+                scan_job("C:\\slow-target.bin", ScanJobState::Running),
+            );
+
+        expire_scan_and_stop_agent(&state, "ui-scan-watchdog", "C:\\slow-target.bin");
+
+        let state = state.lock().expect("runtime state should be available");
+        let status = state
+            .scans
+            .get("ui-scan-watchdog")
+            .expect("scan should remain queryable")
+            .status("ui-scan-watchdog");
+        assert_eq!(status.state, ScanStatusState::TimedOut);
+        assert!(status.result.is_some_and(|result| result.report.is_none()));
+    }
+
+    #[test]
+    fn watchdog_preserves_user_cancellation_precedence() {
+        let state = Arc::new(Mutex::new(RuntimeState::default()));
+        state
+            .lock()
+            .expect("runtime state should be available")
+            .scans
+            .insert(
+                "ui-scan-cancelling".to_owned(),
+                scan_job("C:\\slow-target.bin", ScanJobState::CancellationRequested),
+            );
+
+        expire_scan_and_stop_agent(&state, "ui-scan-cancelling", "C:\\slow-target.bin");
+
+        let state = state.lock().expect("runtime state should be available");
+        assert_eq!(
+            state
+                .scans
+                .get("ui-scan-cancelling")
+                .expect("scan should remain queryable")
+                .status("ui-scan-cancelling")
+                .state,
+            ScanStatusState::CancelledByUser
+        );
+    }
+
+    #[test]
+    fn running_cancellation_is_persisted_before_ipc_and_precedes_timeout() {
+        let mut job = scan_job("C:\\slow-target.bin", ScanJobState::Running);
+
+        assert_eq!(
+            job.request_cancellation(),
+            CancellationDecision::SendToAgent
+        );
+        assert!(matches!(job.state, ScanJobState::CancellationRequested));
+        assert!(
+            job.commit_terminal(ScanJobState::Finished(timed_out_scan_result(
+                "C:\\slow-target.bin".to_owned(),
+            )))
+        );
+        assert_eq!(
+            job.status("ui-scan-cancel-timeout").state,
+            ScanStatusState::CancelledByUser
+        );
+        assert!(!job.commit_terminal(ScanJobState::Failed("late worker result".to_owned())));
+        assert_eq!(
+            job.status("ui-scan-cancel-timeout").state,
+            ScanStatusState::CancelledByUser
+        );
+    }
+
+    #[test]
+    fn cancellation_precedes_late_completed_and_failed_worker_outcomes() {
+        let mut completed_job = scan_job("C:\\fixture.txt", ScanJobState::CancellationRequested);
+        assert!(
+            completed_job.commit_terminal(ScanJobState::Finished(super::ScanCommandResult {
+                state: ScanCommandState::Completed,
+                selected_path: Some("C:\\fixture.txt".to_owned()),
+                report: None,
+                error_code: None,
+                database_trust_mode: None,
+            },))
+        );
+        assert_eq!(
+            completed_job.status("ui-scan-late-completed").state,
+            ScanStatusState::CancelledByUser
+        );
+
+        let mut failed_job = scan_job("C:\\fixture.txt", ScanJobState::CancellationRequested);
+        assert!(
+            failed_job.commit_terminal(ScanJobState::Failed("late transport failure".to_owned()))
+        );
+        assert_eq!(
+            failed_job.status("ui-scan-late-failed").state,
+            ScanStatusState::CancelledByUser
+        );
+    }
+
+    #[test]
+    fn cancellation_ipc_failure_after_terminal_race_still_stops_bound_agent() {
+        let state = Arc::new(Mutex::new(RuntimeState::default()));
+        let instance = AgentInstance {
+            pid: 76,
+            generation: 9,
+        };
+        let terminated = Arc::new(AtomicBool::new(false));
+        let mut job = scan_job("C:\\fixture.txt", ScanJobState::CancellationRequested);
+        job.agent_instance = Some(instance);
+        job.begin_cancel_ipc();
+        assert!(job.commit_terminal(ScanJobState::Failed(
+            "worker transport failed first".to_owned()
+        )));
+        {
+            let mut runtime = state.lock().expect("runtime state should be available");
+            runtime
+                .scans
+                .insert("ui-scan-cancel-ipc-error".to_owned(), job);
+            runtime.process = Some(AgentProcess {
+                client: test_client(instance.pid),
+                control: Some(Box::new(RecordingProcessControl {
+                    terminated: Arc::clone(&terminated),
+                    failure: None,
+                })),
+                instance,
+            });
+        }
+
+        fail_closed_cancel_after_ipc_error(
+            &state,
+            "ui-scan-cancel-ipc-error",
+            instance,
+            "synthetic cancel timeout".to_owned(),
+        )
+        .expect("forced Agent stop should complete cancellation");
+
+        let runtime = state.lock().expect("runtime state should be available");
+        assert!(terminated.load(Ordering::SeqCst));
+        assert!(runtime.process.is_none());
+        assert!(runtime.recovery_block.is_none());
+        assert_eq!(
+            runtime
+                .scans
+                .get("ui-scan-cancel-ipc-error")
+                .expect("scan should remain queryable")
+                .status("ui-scan-cancel-ipc-error")
+                .state,
+            ScanStatusState::CancelledByUser
+        );
+    }
+
+    #[test]
+    fn unresolved_cancel_ipc_blocks_a_new_scan_reservation() {
+        let runtime = AgentRuntime::default();
+        let mut job = scan_job(
+            "C:\\fixture.txt",
+            ScanJobState::Finished(cancelled_scan_result("C:\\fixture.txt".to_owned())),
+        );
+        job.begin_cancel_ipc();
+        runtime
+            .state
+            .lock()
+            .expect("runtime state should be available")
+            .scans
+            .insert("ui-scan-cancel-in-flight".to_owned(), job);
+
+        assert!(
+            runtime
+                .reserve_scan(
+                    "ui-scan-too-early".to_owned(),
+                    "C:\\next.txt".to_owned(),
+                    None,
+                )
+                .is_err()
+        );
+
+        runtime
+            .state
+            .lock()
+            .expect("runtime state should be available")
+            .scans
+            .get_mut("ui-scan-cancel-in-flight")
+            .expect("original scan should remain")
+            .finish_cancel_ipc();
+        runtime
+            .reserve_scan(
+                "ui-scan-after-cancel".to_owned(),
+                "C:\\next.txt".to_owned(),
+                None,
+            )
+            .expect("new work may start after cancellation ownership resolves");
+    }
+
+    #[test]
+    fn uncertain_worker_error_stops_exact_agent_even_when_ui_is_already_cancelled() {
+        let state = Arc::new(Mutex::new(RuntimeState::default()));
+        let instance = AgentInstance {
+            pid: 761,
+            generation: 91,
+        };
+        let terminated = Arc::new(AtomicBool::new(false));
+        let mut job = scan_job("C:\\fixture.txt", ScanJobState::CancellationRequested);
+        job.agent_instance = Some(instance);
+        {
+            let mut runtime = state.lock().expect("runtime state should be available");
+            runtime.scans.insert("ui-scan-worker-error".to_owned(), job);
+            runtime.process = Some(AgentProcess {
+                client: test_client(instance.pid),
+                control: Some(Box::new(RecordingProcessControl {
+                    terminated: Arc::clone(&terminated),
+                    failure: None,
+                })),
+                instance,
+            });
+        }
+
+        let process = settle_scan_worker_outcome(
+            &state,
+            "ui-scan-worker-error",
+            instance,
+            ScanJobState::Failed("synthetic broken pipe".to_owned()),
+            true,
+        )
+        .expect("an uncertain transport result must claim the exact Agent");
+        finish_agent_stop(&state, process, None).expect("claimed Agent should stop");
+
+        let runtime = state.lock().expect("runtime state should be available");
+        assert!(terminated.load(Ordering::SeqCst));
+        assert!(runtime.process.is_none());
+        assert_eq!(
+            runtime
+                .scans
+                .get("ui-scan-worker-error")
+                .expect("scan should remain queryable")
+                .status("ui-scan-worker-error")
+                .state,
+            ScanStatusState::CancelledByUser
+        );
+    }
+
+    #[test]
+    fn late_transport_error_clears_closeout_if_exact_agent_is_already_gone() {
+        let state = Arc::new(Mutex::new(RuntimeState::default()));
+        let instance = AgentInstance {
+            pid: 764,
+            generation: 94,
+        };
+        let mut job = scan_job(
+            "C:\\fixture.txt",
+            ScanJobState::Finished(timed_out_scan_result("C:\\fixture.txt".to_owned())),
+        );
+        job.agent_instance = Some(instance);
+        job.operation_closeout_pending = true;
+        state
+            .lock()
+            .expect("runtime state should be available")
+            .scans
+            .insert("ui-scan-already-stopped".to_owned(), job);
+
+        assert!(
+            settle_scan_worker_outcome(
+                &state,
+                "ui-scan-already-stopped",
+                instance,
+                ScanJobState::Failed("late broken pipe".to_owned()),
+                true,
+            )
+            .is_none()
+        );
+
+        let state = state.lock().expect("runtime state should be available");
+        let scan = state
+            .scans
+            .get("ui-scan-already-stopped")
+            .expect("scan should remain queryable");
+        assert!(!scan.operation_closeout_pending);
+        assert!(!scan.blocks_new_work());
+    }
+
+    #[test]
+    fn timestamped_progress_extends_idle_only_from_sender_time() {
+        let state = Arc::new(Mutex::new(RuntimeState::default()));
+        state
+            .lock()
+            .expect("runtime state should be available")
+            .scans
+            .insert(
+                "ui-scan-events".to_owned(),
+                scan_job("C:\\fixture.txt", ScanJobState::Running),
+            );
+        let (sender, receiver) = mpsc::channel();
+        let started = Instant::now();
+        sender
+            .send(ScanDeadlineEvent::DispatchStarted(started))
+            .expect("dispatch event should be queued");
+        sender
+            .send(ScanDeadlineEvent::Progress(
+                started + Duration::from_millis(5),
+            ))
+            .expect("progress event should be queued");
+        sender
+            .send(ScanDeadlineEvent::Completed(
+                started + Duration::from_millis(14),
+            ))
+            .expect("completion event should be queued");
+
+        watch_scan_deadline(
+            receiver,
+            Arc::clone(&state),
+            "ui-scan-events".to_owned(),
+            "C:\\fixture.txt".to_owned(),
+            started + Duration::from_secs(1),
+            started + Duration::from_secs(2),
+            Duration::from_millis(10),
+        );
+
+        assert_eq!(
+            state
+                .lock()
+                .expect("runtime state should be available")
+                .scans
+                .get("ui-scan-events")
+                .expect("scan should remain available")
+                .status("ui-scan-events")
+                .state,
+            ScanStatusState::Running
+        );
+    }
+
+    #[test]
+    fn queued_timely_completion_survives_a_late_watchdog_consumer() {
+        let state = Arc::new(Mutex::new(RuntimeState::default()));
+        state
+            .lock()
+            .expect("runtime state should be available")
+            .scans
+            .insert(
+                "ui-scan-late-consumer".to_owned(),
+                scan_job("C:\\fixture.txt", ScanJobState::Running),
+            );
+        let (sender, receiver) = mpsc::channel();
+        let semantic_deadline = Instant::now() - Duration::from_secs(1);
+        let started = semantic_deadline - Duration::from_millis(20);
+        sender
+            .send(ScanDeadlineEvent::DispatchStarted(started))
+            .expect("dispatch event should be queued");
+        sender
+            .send(ScanDeadlineEvent::Progress(
+                started + Duration::from_millis(5),
+            ))
+            .expect("progress event should be queued");
+        sender
+            .send(ScanDeadlineEvent::Completed(
+                started + Duration::from_millis(14),
+            ))
+            .expect("completion event should be queued");
+
+        watch_scan_deadline(
+            receiver,
+            Arc::clone(&state),
+            "ui-scan-late-consumer".to_owned(),
+            "C:\\fixture.txt".to_owned(),
+            semantic_deadline,
+            semantic_deadline + Duration::from_secs(5),
+            Duration::from_millis(10),
+        );
+
+        assert_eq!(
+            state
+                .lock()
+                .expect("runtime state should be available")
+                .scans
+                .get("ui-scan-late-consumer")
+                .expect("scan should remain available")
+                .status("ui-scan-late-consumer")
+                .state,
+            ScanStatusState::Running
+        );
+    }
+
+    #[test]
+    fn completion_at_semantic_deadline_is_rejected_before_operation_grace() {
+        let state = Arc::new(Mutex::new(RuntimeState::default()));
+        let instance = AgentInstance {
+            pid: 762,
+            generation: 92,
+        };
+        let terminated = Arc::new(AtomicBool::new(false));
+        let mut job = scan_job("C:\\fixture.txt", ScanJobState::Running);
+        job.agent_instance = Some(instance);
+        {
+            let mut runtime = state.lock().expect("runtime state should be available");
+            runtime
+                .scans
+                .insert("ui-scan-semantic-boundary".to_owned(), job);
+            runtime.process = Some(AgentProcess {
+                client: test_client(instance.pid),
+                control: Some(Box::new(RecordingProcessControl {
+                    terminated: Arc::clone(&terminated),
+                    failure: None,
+                })),
+                instance,
+            });
+        }
+        let (sender, receiver) = mpsc::channel();
+        let semantic_deadline = Instant::now() + Duration::from_secs(1);
+        sender
+            .send(ScanDeadlineEvent::Completed(semantic_deadline))
+            .expect("completion event should be queued");
+
+        watch_scan_deadline(
+            receiver,
+            Arc::clone(&state),
+            "ui-scan-semantic-boundary".to_owned(),
+            "C:\\fixture.txt".to_owned(),
+            semantic_deadline,
+            semantic_deadline + Duration::from_secs(5),
+            Duration::from_millis(10),
+        );
+
+        {
+            let runtime = state.lock().expect("runtime state should be available");
+            let scan = runtime
+                .scans
+                .get("ui-scan-semantic-boundary")
+                .expect("scan should remain available");
+            assert_eq!(
+                scan.status("ui-scan-semantic-boundary").state,
+                ScanStatusState::TimedOut
+            );
+            assert!(scan.operation_closeout_pending);
+            assert!(runtime.process.is_some());
+            assert!(!terminated.load(Ordering::SeqCst));
+        }
+
+        assert!(
+            settle_scan_worker_outcome(
+                &state,
+                "ui-scan-semantic-boundary",
+                instance,
+                ScanJobState::Failed("late authoritative closeout".to_owned()),
+                false,
+            )
+            .is_none()
+        );
+        let runtime = state.lock().expect("runtime state should be available");
+        assert!(
+            !runtime
+                .scans
+                .get("ui-scan-semantic-boundary")
+                .expect("scan should remain available")
+                .operation_closeout_pending
+        );
+        assert!(runtime.process.is_some());
+        assert!(!terminated.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn post_semantic_progress_refreshes_idle_during_operation_closeout() {
+        let state = Arc::new(Mutex::new(RuntimeState::default()));
+        let instance = AgentInstance {
+            pid: 765,
+            generation: 95,
+        };
+        let terminated = Arc::new(AtomicBool::new(false));
+        let mut job = scan_job("C:\\fixture.txt", ScanJobState::Running);
+        job.agent_instance = Some(instance);
+        {
+            let mut runtime = state.lock().expect("runtime state should be available");
+            runtime
+                .scans
+                .insert("ui-scan-closeout-progress".to_owned(), job);
+            runtime.process = Some(AgentProcess {
+                client: test_client(instance.pid),
+                control: Some(Box::new(RecordingProcessControl {
+                    terminated: Arc::clone(&terminated),
+                    failure: None,
+                })),
+                instance,
+            });
+        }
+        let (sender, receiver) = mpsc::channel();
+        let started = Instant::now() - Duration::from_millis(20);
+        let semantic_deadline = started + Duration::from_millis(9);
+        let operation_deadline = started + Duration::from_millis(14);
+        sender
+            .send(ScanDeadlineEvent::DispatchStarted(started))
+            .expect("dispatch event should be queued");
+        sender
+            .send(ScanDeadlineEvent::Progress(
+                started + Duration::from_micros(9_500),
+            ))
+            .expect("post-semantic progress should be queued");
+        sender
+            .send(ScanDeadlineEvent::Completed(
+                started + Duration::from_millis(13),
+            ))
+            .expect("authoritative closeout should be queued");
+
+        watch_scan_deadline(
+            receiver,
+            Arc::clone(&state),
+            "ui-scan-closeout-progress".to_owned(),
+            "C:\\fixture.txt".to_owned(),
+            semantic_deadline,
+            operation_deadline,
+            Duration::from_millis(10),
+        );
+
+        {
+            let runtime = state.lock().expect("runtime state should be available");
+            let scan = runtime
+                .scans
+                .get("ui-scan-closeout-progress")
+                .expect("scan should remain queryable");
+            assert_eq!(
+                scan.status("ui-scan-closeout-progress").state,
+                ScanStatusState::TimedOut
+            );
+            assert!(scan.operation_closeout_pending);
+            assert!(runtime.process.is_some());
+            assert!(!terminated.load(Ordering::SeqCst));
+        }
+
+        assert!(
+            settle_scan_worker_outcome(
+                &state,
+                "ui-scan-closeout-progress",
+                instance,
+                ScanJobState::Failed("late authoritative closeout".to_owned()),
+                false,
+            )
+            .is_none()
+        );
+        assert!(
+            !state
+                .lock()
+                .expect("runtime state should be available")
+                .scans
+                .get("ui-scan-closeout-progress")
+                .expect("scan should remain queryable")
+                .operation_closeout_pending
+        );
+    }
+
+    #[test]
+    fn operation_deadline_stops_the_agent_when_closeout_never_arrives() {
+        let state = Arc::new(Mutex::new(RuntimeState::default()));
+        let instance = AgentInstance {
+            pid: 763,
+            generation: 93,
+        };
+        let terminated = Arc::new(AtomicBool::new(false));
+        let mut job = scan_job("C:\\fixture.txt", ScanJobState::Running);
+        job.agent_instance = Some(instance);
+        {
+            let mut runtime = state.lock().expect("runtime state should be available");
+            runtime
+                .scans
+                .insert("ui-scan-operation-boundary".to_owned(), job);
+            runtime.process = Some(AgentProcess {
+                client: test_client(instance.pid),
+                control: Some(Box::new(RecordingProcessControl {
+                    terminated: Arc::clone(&terminated),
+                    failure: None,
+                })),
+                instance,
+            });
+        }
+        let (_sender, receiver) = mpsc::channel();
+        let operation_deadline = Instant::now();
+
+        watch_scan_deadline(
+            receiver,
+            Arc::clone(&state),
+            "ui-scan-operation-boundary".to_owned(),
+            "C:\\fixture.txt".to_owned(),
+            operation_deadline - Duration::from_secs(1),
+            operation_deadline,
+            Duration::from_secs(10),
+        );
+
+        let runtime = state.lock().expect("runtime state should be available");
+        assert!(terminated.load(Ordering::SeqCst));
+        assert!(runtime.process.is_none());
+        let scan = runtime
+            .scans
+            .get("ui-scan-operation-boundary")
+            .expect("scan should remain available");
+        assert_eq!(
+            scan.status("ui-scan-operation-boundary").state,
+            ScanStatusState::TimedOut
+        );
+        assert!(!scan.operation_closeout_pending);
+    }
+
+    #[test]
+    fn operation_deadline_does_not_kill_an_agent_before_scan_dispatch() {
+        let state = Arc::new(Mutex::new(RuntimeState::default()));
+        let instance = AgentInstance {
+            pid: 766,
+            generation: 96,
+        };
+        let terminated = Arc::new(AtomicBool::new(false));
+        let mut job = scan_job("C:\\fixture.txt", ScanJobState::Queued);
+        job.agent_instance = Some(instance);
+        {
+            let mut runtime = state.lock().expect("runtime state should be available");
+            runtime
+                .scans
+                .insert("ui-scan-not-dispatched".to_owned(), job);
+            runtime.process = Some(AgentProcess {
+                client: test_client(instance.pid),
+                control: Some(Box::new(RecordingProcessControl {
+                    terminated: Arc::clone(&terminated),
+                    failure: None,
+                })),
+                instance,
+            });
+        }
+        let (_sender, receiver) = mpsc::channel();
+        let operation_deadline = Instant::now();
+
+        watch_scan_deadline(
+            receiver,
+            Arc::clone(&state),
+            "ui-scan-not-dispatched".to_owned(),
+            "C:\\fixture.txt".to_owned(),
+            operation_deadline - Duration::from_secs(1),
+            operation_deadline,
+            Duration::from_secs(10),
+        );
+
+        let runtime = state.lock().expect("runtime state should be available");
+        assert!(!terminated.load(Ordering::SeqCst));
+        assert!(
+            runtime
+                .process
+                .as_ref()
+                .is_some_and(|process| process.instance == instance)
+        );
+        let scan = runtime
+            .scans
+            .get("ui-scan-not-dispatched")
+            .expect("scan should remain queryable");
+        assert_eq!(
+            scan.status("ui-scan-not-dispatched").state,
+            ScanStatusState::TimedOut
+        );
+        assert!(!scan.operation_closeout_pending);
+    }
+
+    #[test]
+    fn completion_at_idle_boundary_is_rejected_even_when_already_queued() {
+        let state = Arc::new(Mutex::new(RuntimeState::default()));
+        state
+            .lock()
+            .expect("runtime state should be available")
+            .scans
+            .insert(
+                "ui-scan-late-completion".to_owned(),
+                scan_job("C:\\fixture.txt", ScanJobState::Running),
+            );
+        let (sender, receiver) = mpsc::channel();
+        let started = Instant::now();
+        sender
+            .send(ScanDeadlineEvent::DispatchStarted(started))
+            .expect("dispatch event should be queued");
+        sender
+            .send(ScanDeadlineEvent::Completed(
+                started + Duration::from_millis(10),
+            ))
+            .expect("completion event should be queued");
+
+        watch_scan_deadline(
+            receiver,
+            Arc::clone(&state),
+            "ui-scan-late-completion".to_owned(),
+            "C:\\fixture.txt".to_owned(),
+            started + Duration::from_secs(1),
+            started + Duration::from_secs(2),
+            Duration::from_millis(10),
+        );
+
+        assert_eq!(
+            state
+                .lock()
+                .expect("runtime state should be available")
+                .scans
+                .get("ui-scan-late-completion")
+                .expect("scan should remain available")
+                .status("ui-scan-late-completion")
+                .state,
+            ScanStatusState::TimedOut
+        );
+    }
+
+    #[test]
+    fn watchdog_disconnect_fails_closed_instead_of_leaving_scan_active() {
+        let state = Arc::new(Mutex::new(RuntimeState::default()));
+        state
+            .lock()
+            .expect("runtime state should be available")
+            .scans
+            .insert(
+                "ui-scan-disconnected".to_owned(),
+                scan_job("C:\\fixture.txt", ScanJobState::Running),
+            );
+        let (sender, receiver) = mpsc::channel();
+        drop(sender);
+
+        watch_scan_deadline(
+            receiver,
+            Arc::clone(&state),
+            "ui-scan-disconnected".to_owned(),
+            "C:\\fixture.txt".to_owned(),
+            Instant::now() + Duration::from_secs(1),
+            Instant::now() + Duration::from_secs(2),
+            Duration::from_millis(10),
+        );
+
+        assert_eq!(
+            state
+                .lock()
+                .expect("runtime state should be available")
+                .scans
+                .get("ui-scan-disconnected")
+                .expect("scan should remain available")
+                .status("ui-scan-disconnected")
+                .state,
+            ScanStatusState::Failed
+        );
+    }
+
+    #[test]
+    fn watchdog_stops_only_the_matching_agent_generation() {
+        let state = Arc::new(Mutex::new(RuntimeState::default()));
+        let bound_instance = AgentInstance {
+            pid: 77,
+            generation: 10,
+        };
+        let current_instance = AgentInstance {
+            pid: 77,
+            generation: 11,
+        };
+        let terminated = Arc::new(AtomicBool::new(false));
+        let mut job = scan_job("C:\\fixture.txt", ScanJobState::Running);
+        job.agent_instance = Some(bound_instance);
+        {
+            let mut runtime = state.lock().expect("runtime state should be available");
+            runtime.scans.insert("ui-scan-generation".to_owned(), job);
+            runtime.process = Some(AgentProcess {
+                client: test_client(current_instance.pid),
+                control: Some(Box::new(RecordingProcessControl {
+                    terminated: Arc::clone(&terminated),
+                    failure: None,
+                })),
+                instance: current_instance,
+            });
+        }
+
+        expire_scan_and_stop_agent(&state, "ui-scan-generation", "C:\\fixture.txt");
+
+        let runtime = state.lock().expect("runtime state should be available");
+        assert!(!terminated.load(Ordering::SeqCst));
+        assert!(
+            runtime
+                .process
+                .as_ref()
+                .is_some_and(|process| process.instance == current_instance)
+        );
+    }
+
+    #[test]
+    fn matching_generation_is_stopped_and_success_is_recorded_after_kill() {
+        let state = Arc::new(Mutex::new(RuntimeState::default()));
+        let instance = AgentInstance {
+            pid: 78,
+            generation: 12,
+        };
+        let terminated = Arc::new(AtomicBool::new(false));
+        let mut job = scan_job("C:\\fixture.txt", ScanJobState::Running);
+        job.agent_instance = Some(instance);
+        {
+            let mut runtime = state.lock().expect("runtime state should be available");
+            runtime.scans.insert("ui-scan-stop".to_owned(), job);
+            runtime.process = Some(AgentProcess {
+                client: test_client(instance.pid),
+                control: Some(Box::new(RecordingProcessControl {
+                    terminated: Arc::clone(&terminated),
+                    failure: None,
+                })),
+                instance,
+            });
+        }
+
+        expire_scan_and_stop_agent(&state, "ui-scan-stop", "C:\\fixture.txt");
+
+        let runtime = state.lock().expect("runtime state should be available");
+        assert!(terminated.load(Ordering::SeqCst));
+        assert!(runtime.process.is_none());
+        assert!(runtime.recovery_block.is_none());
+        assert!(
+            runtime
+                .last_error
+                .as_deref()
+                .is_some_and(|error| error.contains("bound Agent was stopped"))
+        );
+    }
+
+    #[test]
+    fn kill_failure_blocks_restart_and_never_claims_success() {
+        let state = Arc::new(Mutex::new(RuntimeState::default()));
+        let instance = AgentInstance {
+            pid: 79,
+            generation: 13,
+        };
+        let terminated = Arc::new(AtomicBool::new(false));
+        let mut job = scan_job("C:\\fixture.txt", ScanJobState::Running);
+        job.agent_instance = Some(instance);
+        {
+            let mut runtime = state.lock().expect("runtime state should be available");
+            runtime.scans.insert("ui-scan-kill-failure".to_owned(), job);
+            runtime.process = Some(AgentProcess {
+                client: test_client(instance.pid),
+                control: Some(Box::new(RecordingProcessControl {
+                    terminated: Arc::clone(&terminated),
+                    failure: Some("synthetic kill failure".to_owned()),
+                })),
+                instance,
+            });
+        }
+
+        expire_scan_and_stop_agent(&state, "ui-scan-kill-failure", "C:\\fixture.txt");
+
+        let runtime = state.lock().expect("runtime state should be available");
+        assert!(terminated.load(Ordering::SeqCst));
+        assert!(runtime.process.is_none());
+        let failure = runtime
+            .recovery_block
+            .as_ref()
+            .and_then(|block| block.failure.as_deref())
+            .expect("kill failure should block subsequent Agent starts");
+        assert!(failure.contains("synthetic kill failure"));
+        assert!(!failure.contains("was stopped"));
+        assert_eq!(runtime.last_error.as_deref(), Some(failure));
+    }
+
+    #[test]
+    fn stale_health_failure_cannot_dirty_or_stop_a_new_generation() {
+        let runtime = AgentRuntime::default();
+        let stale_instance = AgentInstance {
+            pid: 880,
+            generation: 20,
+        };
+        let current_instance = AgentInstance {
+            pid: 880,
+            generation: 21,
+        };
+        let terminated = Arc::new(AtomicBool::new(false));
+        {
+            let mut state = runtime
+                .state
+                .lock()
+                .expect("runtime state should be available");
+            state.last_error = Some("current generation is healthy".to_owned());
+            state.process = Some(AgentProcess {
+                client: test_client(current_instance.pid),
+                control: Some(Box::new(RecordingProcessControl {
+                    terminated: Arc::clone(&terminated),
+                    failure: None,
+                })),
+                instance: current_instance,
+            });
+        }
+
+        runtime.invalidate_process(
+            Some(stale_instance),
+            "stale generation health failed".to_owned(),
+        );
+
+        let state = runtime
+            .state
+            .lock()
+            .expect("runtime state should be available");
+        assert!(!terminated.load(Ordering::SeqCst));
+        assert_eq!(
+            state.last_error.as_deref(),
+            Some("current generation is healthy")
+        );
+        assert!(
+            state
+                .process
+                .as_ref()
+                .is_some_and(|process| process.instance == current_instance)
+        );
+    }
+
+    #[test]
+    fn reservation_deadlines_share_one_end_to_end_origin() {
+        let before = Instant::now();
+        let deadlines = ScanDeadlines::starting_now();
+        let after = Instant::now();
+
+        assert!(deadlines.scan_deadline >= before + Duration::from_millis(MAX_SCAN_DURATION_MS));
+        assert!(deadlines.scan_deadline <= after + Duration::from_millis(MAX_SCAN_DURATION_MS));
+        assert_eq!(
+            deadlines
+                .operation_deadline
+                .duration_since(deadlines.scan_deadline),
+            Duration::from_millis(super::SCAN_OPERATION_TIMEOUT_MS - MAX_SCAN_DURATION_MS)
+        );
+    }
+
+    #[test]
+    fn remaining_budget_is_floored_and_never_crosses_the_deadline() {
+        let now = Instant::now();
+        assert_eq!(
+            remaining_duration_millis(now + Duration::from_millis(2), now),
+            Some(2)
+        );
+        assert_eq!(
+            remaining_duration_millis(now + Duration::from_micros(1_999), now),
+            Some(1)
+        );
+        assert_eq!(
+            remaining_duration_millis(now + Duration::from_micros(999), now),
+            None
+        );
+        assert_eq!(remaining_duration_millis(now, now), None);
+        assert_eq!(
+            remaining_duration_millis(now, now + Duration::from_nanos(1)),
+            None
+        );
+    }
+
+    #[test]
+    fn expired_budget_before_dispatch_never_claims_or_stops_the_agent() {
+        let runtime = AgentRuntime::default();
+        let instance = AgentInstance {
+            pid: 767,
+            generation: 97,
+        };
+        let terminated = Arc::new(AtomicBool::new(false));
+        let semantic_deadline = Instant::now();
+        let mut job = scan_job("C:\\fixture.txt", ScanJobState::Queued);
+        job.agent_instance = Some(instance);
+        job.scan_deadline = semantic_deadline;
+        assert!(job.begin_dispatch());
+        assert_eq!(
+            remaining_duration_millis(job.scan_deadline, semantic_deadline),
+            None
+        );
+        assert!(!job.operation_dispatched);
+        job.commit_terminal(ScanJobState::Finished(timed_out_scan_result(
+            "C:\\fixture.txt".to_owned(),
+        )));
+        {
+            let mut state = runtime
+                .state
+                .lock()
+                .expect("runtime state should be available");
+            state
+                .scans
+                .insert("ui-scan-expired-before-dispatch".to_owned(), job);
+            state.process = Some(AgentProcess {
+                client: test_client(instance.pid),
+                control: Some(Box::new(RecordingProcessControl {
+                    terminated: Arc::clone(&terminated),
+                    failure: None,
+                })),
+                instance,
+            });
+        }
+        let (sender, receiver) = mpsc::channel();
+        sender
+            .send(ScanDeadlineEvent::Completed(semantic_deadline))
+            .expect("no-dispatch completion should be queued");
+
+        watch_scan_deadline(
+            receiver,
+            Arc::clone(&runtime.state),
+            "ui-scan-expired-before-dispatch".to_owned(),
+            "C:\\fixture.txt".to_owned(),
+            semantic_deadline,
+            semantic_deadline + Duration::from_secs(5),
+            Duration::from_secs(10),
+        );
+
+        {
+            let state = runtime
+                .state
+                .lock()
+                .expect("runtime state should be available");
+            let scan = state
+                .scans
+                .get("ui-scan-expired-before-dispatch")
+                .expect("scan should remain queryable");
+            assert!(!scan.operation_dispatched);
+            assert!(!scan.operation_closeout_pending);
+            assert!(!scan.blocks_new_work());
+            assert!(state.process.is_some());
+            assert!(!terminated.load(Ordering::SeqCst));
+        }
+        runtime
+            .reserve_scan(
+                "ui-scan-after-expired-budget".to_owned(),
+                "C:\\next.txt".to_owned(),
+                None,
+            )
+            .expect("an undispatched expired scan must not block future work");
+    }
+
+    #[test]
+    fn typed_spawn_cleanup_failure_blocks_replacement() {
+        let instance = AgentInstance {
+            pid: 901,
+            generation: 44,
+        };
+        let failure =
+            "spawned Agent could not be stopped / başlatılan Agent durdurulamadı".to_owned();
+        let mut state = RuntimeState::default();
+        let message = record_spawn_failure(
+            &mut state,
+            AgentSpawnError {
+                message: failure.clone(),
+                recovery_block: Some(AgentRecoveryBlock {
+                    instance,
+                    failure: Some(failure.clone()),
+                }),
+            },
+        );
+
+        assert_eq!(message, failure);
+        assert_eq!(state.last_error.as_deref(), Some(failure.as_str()));
+        assert!(
+            state
+                .recovery_block
+                .as_ref()
+                .is_some_and(|block| block.instance == instance)
         );
     }
 
@@ -910,11 +2928,7 @@ mod tests {
             .scans
             .insert(
                 "ui-scan-queued".to_owned(),
-                ScanJob {
-                    selected_path: "C:\\fixture.txt".to_owned(),
-                    state: ScanJobState::Queued,
-                    progress: None,
-                },
+                scan_job("C:\\fixture.txt", ScanJobState::Queued),
             );
 
         assert_eq!(
@@ -940,11 +2954,7 @@ mod tests {
 
     #[test]
     fn cancellation_during_registration_is_forwarded_after_agent_acknowledgement() {
-        let mut job = ScanJob {
-            selected_path: "C:\\fixture.txt".to_owned(),
-            state: ScanJobState::Starting,
-            progress: None,
-        };
+        let mut job = scan_job("C:\\fixture.txt", ScanJobState::Starting);
 
         assert_eq!(
             job.request_cancellation(),
@@ -1051,11 +3061,7 @@ mod tests {
             .scans
             .insert(
                 "ui-scan-active".to_owned(),
-                ScanJob {
-                    selected_path: "C:\\fixture.txt".to_owned(),
-                    state: ScanJobState::Running,
-                    progress: None,
-                },
+                scan_job("C:\\fixture.txt", ScanJobState::Running),
             );
 
         assert!(runtime.begin_database_update().is_err());
@@ -1076,8 +3082,11 @@ mod tests {
             .expect("runtime state should be available")
             .process = Some(AgentProcess {
             client,
-            child: None,
-            pid: 42,
+            control: None,
+            instance: AgentInstance {
+                pid: 42,
+                generation: 1,
+            },
         });
 
         assert!(runtime.shutdown().is_ok());
@@ -1089,5 +3098,27 @@ mod tests {
             .expect("runtime state should be available");
         assert!(state.shutting_down);
         assert!(state.process.is_none());
+    }
+
+    #[test]
+    fn shutdown_never_reports_success_for_a_known_recovery_failure() {
+        let runtime = AgentRuntime::default();
+        let instance = AgentInstance {
+            pid: 991,
+            generation: 71,
+        };
+        runtime
+            .state
+            .lock()
+            .expect("runtime state should be available")
+            .recovery_block = Some(AgentRecoveryBlock {
+            instance,
+            failure: Some("synthetic Agent kill failure".to_owned()),
+        });
+
+        let error = runtime
+            .shutdown()
+            .expect_err("known kill failure must keep shutdown fail-closed");
+        assert!(error.contains("synthetic Agent kill failure"));
     }
 }

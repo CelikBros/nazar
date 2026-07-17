@@ -47,10 +47,12 @@ Tamamlanma kapısı: Sentetik bir test imzası bulunur, temiz test dosyası temi
 tarama iptal edilebilir ve monotonik toplam süre son sınırı uçtan uca tarama yolunda
 zorlanır; sınırın aşılması açık bir hata durumuyla sonuçlanır.
 
-Mevcut durum: kesin-hash tespiti, eşleşmeme davranışı, iptal ve Agent tarafından yetkili
-olarak sağlanan tamamlanmış-sonuç veritabanı kimliği kısıtlı önizleme olarak
-kullanılabilir. Monotonik toplam süre sınırı ile uçtan uca hata davranışı zorlanıp test
-edilene kadar M2 devam ediyor durumundadır.
+Mevcut durum: M2 kapısı v0.1.0 geliştirme hattında karşılanmıştır. Kesin-hash tespiti,
+eşleşmeme davranışı, iptal, Agent tarafında monotonik 15 dakikalık tarama bütçesi,
+sınırlı IPC yanıt beklemeleri, açık zaman aşımı gösterimi ve PID-artı-nesil bağlı Agent toparlaması
+test edilmiştir. Yetenek hâlâ sınırlı, isteğe bağlı tarama önizlemesidir; M2'nin
+tamamlanması production veritabanı, algılama derinliği, gerçek zamanlı koruma, karantina,
+firewall veya VPN kapılarını tamamlamaz.
 
 ## M3 — İmzalı tehdit veritabanı
 

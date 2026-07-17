@@ -47,10 +47,12 @@ Completion gate: a synthetic test signature is detected, a clean test file stays
 a scan can be cancelled, and a monotonic total-duration deadline is enforced across the
 end-to-end scan path so that exceeding it produces an explicit failed state.
 
-Current state: exact-hash detection, non-match behavior, cancellation, and
-Agent-authoritative completed-result database identity are available as a limited
-preview. M2 remains in progress until a monotonic total-duration limit and its
-end-to-end failure behavior are enforced and tested.
+Current state: the M2 gate is satisfied in the v0.1.0 development line. Exact-hash
+detection, non-match behavior, cancellation, a monotonic 15-minute Agent scan budget,
+bounded IPC response waits, explicit timeout reporting, and PID-plus-generation Agent recovery are
+tested. The capability remains a limited on-demand preview; completing M2 does not
+complete the production database, detection-depth, real-time protection, quarantine,
+firewall, or VPN gates.
 
 ## M3 — Signed threat database
 

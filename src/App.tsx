@@ -39,7 +39,8 @@ type AgentErrorCode =
   | "frame_too_large"
   | "scan_cancelled"
   | "scan_failed"
-  | "scan_limit_exceeded";
+  | "scan_limit_exceeded"
+  | "scan_timed_out";
 const RESULT_PREVIEW_LIMIT = 8;
 
 type DashboardSnapshot = {
@@ -95,7 +96,7 @@ type ScanReport = {
 };
 
 type ScanCommandResult = {
-  state: "completed" | "agent_rejected" | "cancelled_by_user";
+  state: "completed" | "agent_rejected" | "cancelled_by_user" | "timed_out";
   selectedPath: string | null;
   report: ScanReport | null;
   errorCode: AgentErrorCode | null;
@@ -111,7 +112,7 @@ type ScanStartResult = {
 type ScanStatus = {
   scanId: string;
   selectedPath: string;
-  state: "queued" | "running" | "cancellation_requested" | "completed" | "agent_rejected" | "cancelled_by_user" | "failed";
+  state: "queued" | "running" | "cancellation_requested" | "completed" | "agent_rejected" | "cancelled_by_user" | "timed_out" | "failed";
   progress: ScanProgress | null;
   result: ScanCommandResult | null;
   error: string | null;
@@ -1743,6 +1744,7 @@ function scanResultTitle(
 ): string {
   if (!result) return t("noScanYet");
   if (result.state === "cancelled_by_user") return t("scanCancelled");
+  if (result.state === "timed_out") return t("scanTimedOut");
   if (result.state === "agent_rejected") return t("scanRejected");
   if (!result.report) return t("scanRejected");
   const detectionCount = result.report?.detections.length ?? 0;
@@ -1776,6 +1778,15 @@ function renderScanResult(
       <p className="inline-note" role="status">
         {result.selectedPath ? t("scanCancelledDescription") : t("scanPickerCancelledDescription")}
       </p>
+    );
+  }
+
+  if (result.state === "timed_out") {
+    return (
+      <div>
+        <p className="inline-error" role="alert">{t("scanTimedOutDescription")}</p>
+        {result.errorCode && renderTechnicalError(result.errorCode, t)}
+      </div>
     );
   }
 
@@ -1957,6 +1968,7 @@ const agentErrorTranslationKeys: Record<AgentErrorCode, TranslationKey> = {
   scan_cancelled: "errorScanCancelled",
   scan_failed: "errorScanFailed",
   scan_limit_exceeded: "errorScanLimitExceeded",
+  scan_timed_out: "errorScanTimedOut",
 };
 
 function scanIssueLabel(code: ScanIssueCode, t: TranslateFn): string {

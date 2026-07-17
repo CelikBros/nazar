@@ -8,9 +8,11 @@ Son güncelleme: 17 Temmuz 2026
 
 - M0 mimari, tehdit modeli, yol haritası ve üçüncü taraf veri politikası.
 - Rust workspace ve `core`, `protocol`, `agent`, `threat-db` crate sınırları.
-- 64 KiB sınırlı, sürümlü ve oturum anahtarlı yerel IPC.
+- 64 KiB sınırlı, oturum anahtarlı, işlem süreleri sınırlanmış ve açık
+  `scan_timed_out` sonucu bulunan sürümlü yerel IPC v5.
 - Agent sağlık, dosya/dizin tarama ve etkin taramayı iptal komutları.
-- Akış halinde SHA-256, dosya boyutu, dosya sayısı, dizin derinliği ve reparse point/symlink kontrolleri.
+- Akış halinde SHA-256; dosya boyutu, dosya sayısı, dizin derinliği, monotonik toplam
+  süre ve reparse point/symlink kontrolleri.
 - Kesin SHA-256 eşleşmesi yapan bellek içi tehdit indeksi.
 - Kanonik veri gösterimi, kaynak kökeni, Ed25519 `verify_strict` kontrolü ve kesin paket
   baytları üzerinde SHA-256 kimliği sağlayan imzalı paket okuyucusu.
@@ -49,13 +51,26 @@ Son güncelleme: 17 Temmuz 2026
 - Ayrı `ergenekon-ipc-client` crate'i ve Tauri tarafında beklenen Agent PID doğrulaması.
 - Tauri sidecar hazırlama akışı; geliştirme ve paketleme öncesinde Agent binary'si hedef triple adına kopyalanır.
 - Masaüstü arayüzünde Agent durum okuma ile native dosya ve klasör seçimi.
-- Masaüstünün yönettiği kuyrukta, çalışıyor, tamamlandı, iptal edildi ve hata tarama durumları; durum sorgulama ile kullanıcı tarafından istenen Agent iptal akışı.
+- Masaüstünün yönettiği kuyrukta, çalışıyor, tamamlandı, iptal edildi, zaman aşımına
+  uğradı ve hata tarama durumları; durum sorgulama ile kullanıcı tarafından istenen
+  Agent iptal akışı.
 - Görülen dosya, taranan dosya ve taranan bayt için hız sınırlandırılmış canlı sayaçlar; bilinmeyen dizin toplamı için yanıltıcı yüzde gösterilmez.
 - Masaüstü arayüzünden imzalı `.etdb` paketi seçme, doğrulama, yerel store'a aktive etme ve Agent'ı aktif veritabanıyla yeniden başlatma akışı.
-- IPC protokolü v4 Agent sağlık yanıtı; sürüm ve imza sayısına ek olarak etkin paketin
+- IPC protokolü v5 Agent sağlık yanıtı; sürüm ve imza sayısına ek olarak etkin paketin
   `releaseSequence` değerini ve kesin paket SHA-256 kimliğini bildirir. Tamamlanan her
   tarama raporu aynı değişmez Agent-oturumu veritabanı özetini taşır; böylece sonuç
   kökeni tarama öncesinde frontend tarafından alınmış bir durum kopyasına dayanmaz.
+- Agent başlatılmadan önce ayrılan 15 dakikalık semantik tarama bütçesi, 3 saniyelik
+  kontrol-işlemi sınırı, 10 saniyelik yanıt-boşta sınırı ve 5 saniyelik tarama taşıma
+  payı. Agent'a yalnız kalan semantik bütçe verilir.
+- Deadline güvenli IPC taşıması: Unix nonblocking G/Ç; Windows overlapped `ReadFile`/
+  `WriteFile`, `GetOverlappedResultEx` ve tam işlemi hedefleyen `CancelIoEx` kullanır.
+  Parçalı frame'ler ile yazma offset'leri korunur ve başarılı yollar süreyi yeniden denetler.
+- Gönderen-zaman-damgalı masaüstü watchdog'u rezervasyon kökenli 900 saniyelik semantik
+  sınırı, sınırlı 5 saniyelik taşıma kapanışını ve boşta sınırını uygular. Duvar saati
+  sona ermeden önce kuyruktaki olaylar işlenir. Çözümlenmemiş iptal IPC'si yeni işi
+  engeller; belirsiz her tarama taşıma sonucu yalnız kesin Agent PID'sini ve süreç neslini
+  durdurur, kill başarısızlığı ise başarı bildirmeden replacement'ı engeller.
 - Paket etkinleştirmeyi ve kesin hash tespitini uçtan uca doğrulayan zararsız, imzalı geliştirme örneği.
 - İmzalı örneği ve eş metni gömen; yine de gerçek veritabanı doğrulama, Agent yeniden
   başlatma, IPC ve tarama yolunu kullanan, yalnız geliştirmeye açık tek tık zararsız tarama.
@@ -114,7 +129,7 @@ sonucunun aynı paket kimliğini bildirdiğini, masaüstünün 0 koduyla kapand�
 Agent'ın sonlandığını doğrular. Bu, zararsız fixture'ın taşıma ve kimlik zincirini
 kanıtlar; gerçek malware kapsamını veya uç nokta korumasını kanıtlamaz.
 
-Tauri dışındaki 112 Rust testinin tamamı, 22 Tauri birim testinin tamamı, uyarıları hata
+Tauri dışındaki 132 Rust testinin tamamı, 49 Tauri birim testinin tamamı, uyarıları hata
 sayan workspace Clippy, production arayüz build'i, arayüz sözleşmesi ve paketli GUI
 smoke testi geçmektedir. PostgreSQL 18.4 migration/entegrasyon paketi, zararsız edinim
 CLI fixture'ı ve `npm audit` (bildirilen sıfır güvenlik açığı) da güncel geliştirme
@@ -130,10 +145,11 @@ sonrasında ürün build scriptinden kaldırılmıştır.
   [güncelleme güven tasarımında](threat-database-update-trust.tr.md) belgelenmiştir.
 - Gelecekteki ayrıcalıklı servis için kurulumla yönetilen izinli kullanıcı SID politikası.
 - Dizin sonuçlarının arayüzde kademeli gösterimi.
-- Monotonik toplam tarama süresi sınırı ile platformlar arası IPC işlem deadline'ları;
-  bu sınırlar ve toparlanma davranışı test edilene kadar M2 devam ediyor durumundadır.
+- Tarayıcı içinde daha ince toparlanma için işletim sistemine özgü iptal edilebilir dosya
+  G/Ç'si. Mevcut süreç-yalıtımlı watchdog, blocking dosya sistemi çağrısı dönmezse bağlı
+  Agent'ı durdurur.
 - Yerel Windows GNU Common Controls test kaynağı bağlantısı için depoya alınacak kolaylık
-  komutunun eklenmesi; alttaki 22 Tauri testi bu açık, yalnız-test bağlantısıyla zaten
+  komutunun eklenmesi; alttaki 49 Tauri testi bu açık, yalnız-test bağlantısıyla zaten
   geçmektedir.
 - Preview/stable tehdit veritabanı imzalama anahtarı release yönetimi. Yeniden
   üretilebilir geliştirme kökü yalnız sabitlenmiş zararsız paket ve yalıtılmış demo

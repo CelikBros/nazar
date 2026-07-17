@@ -114,6 +114,9 @@ const tr = {
   scanCancelled: "Tarama iptal edildi",
   scanCancelledDescription: "Seçilen hedefin taraması tamamlanmadı.",
   scanPickerCancelledDescription: "Dosya veya klasör seçimi kapatıldı; hiçbir hedef taranmadı.",
+  scanTimedOut: "Tarama süre sınırına ulaştı",
+  scanTimedOutDescription:
+    "Tarama, yapılandırılmış toplam süre sınırına ulaştığı için durduruldu. Sonuç raporu üretilmedi ve hiçbir güvenlik sonucu çıkarılmamalıdır.",
   scanRejected: "Tarama başlatılamadı",
   scanRejectedDescription:
     "Seçilen hedef güvenlik veya kaynak sınırı nedeniyle taranamadı.",
@@ -200,7 +203,7 @@ const tr = {
   roadmapM1Gate: "Agent sağlık isteğine yanıt verir; bozuk veya bilinmeyen IPC güvenle reddedilir.",
   roadmapM2Title: "İlk gerçek tarama",
   roadmapM2Summary:
-    "Sınırlı dosya ve klasör taraması, canlı sayaçlar, iptal ve tam SHA-256 bilinen-hash eşleştirmesi; toplam süre sınırı henüz açık.",
+    "Sınırlı dosya ve klasör taraması, canlı sayaçlar, iptal, monotonik toplam süre sınırı ve tam SHA-256 bilinen-hash eşleştirmesi.",
   roadmapM2Gate:
     "Sentetik imza bulunur, eşleşmeyen örnek eşleşme üretmez, tarama iptal edilir ve toplam süre sınırı zorlanır.",
   roadmapM3Title: "İmzalı tehdit veritabanı",
@@ -302,6 +305,7 @@ const tr = {
   errorScanCancelled: "Tarama iptal edildi",
   errorScanFailed: "Tarama işlemi başarısız oldu",
   errorScanLimitExceeded: "Tarama kaynak sınırını aştı",
+  errorScanTimedOut: "Tarama toplam süre sınırını aştı",
   errorUnknown: "Tarama başlatılamadı",
   unknownApplicationError: "Bilinmeyen uygulama hatası",
   unknownValue: "bilinmiyor",
@@ -423,6 +427,9 @@ const en: Record<keyof typeof tr, string> = {
   scanCancelled: "Scan cancelled",
   scanCancelledDescription: "The selected target was not fully scanned.",
   scanPickerCancelledDescription: "The file or folder picker was closed; no target was scanned.",
+  scanTimedOut: "Scan duration limit reached",
+  scanTimedOutDescription:
+    "The scan stopped after reaching its configured total-duration limit. No result report was produced and no security conclusion should be drawn.",
   scanRejected: "Scan could not start",
   scanRejectedDescription:
     "The selected target could not be scanned because of a security or resource limit.",
@@ -510,7 +517,7 @@ const en: Record<keyof typeof tr, string> = {
   roadmapM1Gate: "The Agent answers health requests and safely rejects malformed or unknown IPC.",
   roadmapM2Title: "First real scan",
   roadmapM2Summary:
-    "Bounded file and folder scanning, live counters, cancellation, and exact SHA-256 known-hash matching; the total-duration limit remains open.",
+    "Bounded file and folder scanning, live counters, cancellation, a monotonic total-duration limit, and exact SHA-256 known-hash matching.",
   roadmapM2Gate:
     "A synthetic signature matches, a nonmatching fixture does not, scanning can be cancelled, and the total-duration limit is enforced.",
   roadmapM3Title: "Signed threat database",
@@ -612,6 +619,7 @@ const en: Record<keyof typeof tr, string> = {
   errorScanCancelled: "The scan was cancelled",
   errorScanFailed: "The scanning operation failed",
   errorScanLimitExceeded: "The scan exceeded a resource limit",
+  errorScanTimedOut: "The scan exceeded its total-duration limit",
   errorUnknown: "The scan could not start",
   unknownApplicationError: "Unknown application error",
   unknownValue: "unknown",

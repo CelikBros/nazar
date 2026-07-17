@@ -18,6 +18,7 @@ const tauriLibrary = read("src-tauri/src/lib.rs");
 const databaseRuntime = read("src-tauri/src/database_runtime.rs");
 const agentRuntime = read("src-tauri/src/agent_runtime.rs");
 const agentLibrary = read("crates/ergenekon-agent/src/lib.rs");
+const ipcClientLibrary = read("crates/ergenekon-ipc-client/src/lib.rs");
 const protocolLibrary = read("crates/ergenekon-protocol/src/lib.rs");
 const tauriBuildScript = read("src-tauri/build.rs");
 const tauriManifest = read("src-tauri/Cargo.toml");
@@ -171,7 +172,25 @@ assertContract(
     agentLibrary.includes("expected_package_sha256") &&
     agentLibrary.includes("struct DatabaseIdentity") &&
     agentLibrary.includes("database_identity: &DatabaseIdentity") &&
-    protocolLibrary.includes("PROTOCOL_VERSION: u16 = 4") &&
+    protocolLibrary.includes("PROTOCOL_VERSION: u16 = 5") &&
+    protocolLibrary.includes("ScanTimedOut") &&
+    agentRuntime.includes("ScanCommandState::TimedOut") &&
+    agentRuntime.includes("AGENT_GENERATION_COUNTER") &&
+    agentRuntime.includes("fn commit_terminal") &&
+    agentRuntime.includes("ScanDeadlineEvent::Progress(Instant") &&
+    agentRuntime.includes("recovery_block") &&
+    agentRuntime.includes("cancel_ipc_in_flight") &&
+    agentRuntime.includes("operation_closeout_pending") &&
+    agentRuntime.includes("operation_dispatched") &&
+    agentRuntime.includes("if transport_failed") &&
+    agentRuntime.includes("receiver.try_recv()") &&
+    agentRuntime.includes("semantic_deadline") &&
+    agentRuntime.includes("record_spawn_failure") &&
+    ipcClientLibrary.includes("scan_path_with_progress_for") &&
+    ipcClientLibrary.includes("GetOverlappedResultEx") &&
+    ipcClientLibrary.includes("CancelIoEx") &&
+    app.includes('result.state === "timed_out"') &&
+    i18n.includes("scanTimedOutDescription") &&
     protocolLibrary.includes("database_package_sha256: Option<String>") &&
     tauriBuildScript.includes("ERGENEKON_DATABASE_PUBLIC_KEY_HEX") &&
     tauriBuildScript.includes("preview and stable builds cannot trust") &&

@@ -2,11 +2,12 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Write};
 use thiserror::Error;
 
-pub const PROTOCOL_VERSION: u16 = 4;
+pub const PROTOCOL_VERSION: u16 = 5;
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_REQUEST_ID_BYTES: usize = 64;
 pub const SESSION_TOKEN_HEX_BYTES: usize = 64;
 pub const MAX_PATH_BYTES: usize = 32_768;
+pub const MAX_SCAN_DURATION_MS: u64 = 15 * 60 * 1_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -30,6 +31,7 @@ pub enum AgentRequest {
 pub struct ScanPathRequest {
     pub scan_id: String,
     pub path: String,
+    pub max_duration_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -149,6 +151,7 @@ pub enum ErrorCode {
     ScanCancelled,
     ScanFailed,
     ScanLimitExceeded,
+    ScanTimedOut,
 }
 
 #[derive(Debug, Error)]
@@ -239,9 +242,10 @@ fn discard_until_newline<R: BufRead>(
 #[cfg(test)]
 mod tests {
     use super::{
-        AgentRequest, AgentResponse, MAX_FRAME_BYTES, PROTOCOL_VERSION, ProtocolError,
-        RequestEnvelope, ResponseEnvelope, ScanProgressResponse, ScanReportResponse,
-        decode_request, read_frame, write_frame,
+        AgentRequest, AgentResponse, ErrorCode, ErrorResponse, MAX_FRAME_BYTES,
+        MAX_SCAN_DURATION_MS, PROTOCOL_VERSION, ProtocolError, RequestEnvelope, ResponseEnvelope,
+        ScanPathRequest, ScanProgressResponse, ScanReportResponse, decode_request, read_frame,
+        write_frame,
     };
     use std::io::{BufReader, Cursor};
 
@@ -272,6 +276,42 @@ mod tests {
     }
 
     #[test]
+    fn scan_request_preserves_its_duration_budget() {
+        let request = RequestEnvelope {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: "scan-request-1".to_owned(),
+            session_token: "a".repeat(64),
+            request: AgentRequest::ScanPath(ScanPathRequest {
+                scan_id: "scan-1".to_owned(),
+                path: "fixture.bin".to_owned(),
+                max_duration_ms: MAX_SCAN_DURATION_MS,
+            }),
+        };
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, &request).expect("scan request should serialize");
+        let json = std::str::from_utf8(&bytes).expect("request should be UTF-8");
+        assert!(json.contains(r#""maxDurationMs":900000"#));
+
+        let decoded = decode_request(&bytes).expect("scan request should decode");
+        assert_eq!(decoded, request);
+    }
+
+    #[test]
+    fn timeout_is_a_distinct_protocol_error() {
+        let response = ResponseEnvelope {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: "scan-request-1".to_owned(),
+            response: AgentResponse::Error(ErrorResponse {
+                code: ErrorCode::ScanTimedOut,
+            }),
+        };
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, &response).expect("timeout response should serialize");
+        let json = std::str::from_utf8(&bytes).expect("response should be UTF-8");
+        assert!(json.contains(r#""scan_timed_out""#));
+    }
+
+    #[test]
     fn oversized_frame_is_rejected_without_allocating_the_entire_input() {
         let mut bytes = vec![b'x'; MAX_FRAME_BYTES + 1];
         bytes.push(b'\n');
@@ -292,7 +332,7 @@ mod tests {
     }
 
     #[test]
-    fn progress_and_completed_responses_preserve_the_v4_scan_contract() {
+    fn progress_and_completed_responses_preserve_the_v5_scan_contract() {
         let response = ResponseEnvelope {
             protocol_version: PROTOCOL_VERSION,
             request_id: "scan-1".to_owned(),
