@@ -11,6 +11,12 @@ repository.workspace = true
 name = "nazar_lib"
 crate-type = ["rlib"]
 
+[[bin]]
+name = "nazar"
+path = "src/main.rs"
+test = false
+bench = false
+
 [features]
 desktop-smoke = []
 

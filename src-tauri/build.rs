@@ -23,6 +23,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=NAZAR_BUILD_ID");
     println!("cargo:rerun-if-env-changed=NAZAR_RELEASE_CHANNEL");
     println!("cargo:rerun-if-env-changed=NAZAR_DATABASE_PUBLIC_KEY_HEX");
+    println!("cargo:rerun-if-env-changed=NAZAR_LINK_WINDOWS_GNU_TEST_RESOURCES");
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
 
     let manifest_dir = PathBuf::from(
@@ -39,7 +40,31 @@ fn main() {
     println!("cargo:rustc-env=NAZAR_RELEASE_CHANNEL={release_channel}");
     println!("cargo:rustc-env=NAZAR_DATABASE_PUBLIC_KEY_HEX={database_public_key}");
 
-    tauri_build::build()
+    tauri_build::build();
+    link_windows_gnu_test_resources();
+}
+
+// Tauri links the Windows resource archive to binaries; GNU test harnesses need the
+// same Common Controls v6 manifest for TaskDialogIndirect.
+// Tauri Windows kaynak arşivini binary'lere bağlar; GNU test çalıştırıcıları
+// TaskDialogIndirect için aynı Common Controls v6 manifestine ihtiyaç duyar.
+fn link_windows_gnu_test_resources() {
+    if env::var("NAZAR_LINK_WINDOWS_GNU_TEST_RESOURCES").as_deref() != Ok("1")
+        || env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
+        || env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("gnu")
+    {
+        return;
+    }
+
+    let out_dir =
+        PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is required / OUT_DIR gereklidir"));
+    let resource_archive = out_dir.join("libresource.a");
+    assert!(
+        resource_archive.is_file(),
+        "Windows resource archive is missing / Windows kaynak arşivi eksik: {}",
+        resource_archive.display()
+    );
+    println!("cargo:rustc-link-arg={}", resource_archive.display());
 }
 
 fn reject_legacy_environment() {

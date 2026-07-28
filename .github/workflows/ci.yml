@@ -133,7 +133,7 @@ jobs:
           console.log('Verified native sidecar: ' + sidecar);"
 
       - name: Run Rust tests / Rust testlerini çalıştır
-        run: cargo test --workspace --locked
+        run: npm run test:rust
 
       - name: Run Rust lints / Rust lintlerini çalıştır
         run: cargo clippy --workspace --all-targets --locked -- -D warnings

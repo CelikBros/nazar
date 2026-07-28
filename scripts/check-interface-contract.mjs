@@ -240,6 +240,22 @@ assertContract(
   "Veritabanı güven profilleri artık ayrılmıyor veya demo paketi sabitlenmemiş.",
 );
 assertContract(
+  tauriBuildScript.includes("link_windows_gnu_test_resources") &&
+    tauriBuildScript.includes("NAZAR_LINK_WINDOWS_GNU_TEST_RESOURCES") &&
+    tauriBuildScript.includes('env::var("CARGO_CFG_TARGET_OS")') &&
+    tauriBuildScript.includes('env::var("CARGO_CFG_TARGET_ENV")') &&
+    tauriBuildScript.includes('out_dir.join("libresource.a")') &&
+    tauriBuildScript.includes('"cargo:rustc-link-arg={}"') &&
+    packageManifest.scripts?.["test:rust"] ===
+      "node scripts/test-rust-workspace.mjs" &&
+    tauriManifest.includes('name = "nazar"') &&
+    tauriManifest.includes('path = "src/main.rs"') &&
+    tauriManifest.includes("test = false") &&
+    ciWorkflow.includes("run: npm run test:rust"),
+  "Windows GNU test harnesses can lose the Common Controls v6 manifest.",
+  "Windows GNU test çalıştırıcıları Common Controls v6 manifestini kaybedebilir.",
+);
+assertContract(
   app.includes("developmentDemoActive") &&
     app.includes("scanIsDevelopmentDemo") &&
     app.includes("result.databaseTrustMode") &&
