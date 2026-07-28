@@ -73,7 +73,6 @@ assert(
 const systemTempRoot = resolve(tmpdir());
 const runRoot = mkdtempSync(join(systemTempRoot, "nazar-packaged-smoke-"));
 const appDataRoot = join(runRoot, "appdata");
-const localAppDataRoot = join(runRoot, "localappdata");
 const processTempRoot = join(runRoot, "temp");
 const runtimeDataRoot = join(runRoot, "runtime");
 const webViewDataRoot = join(runRoot, "webview2");
@@ -89,7 +88,6 @@ async function main() {
 try {
   for (const directory of [
     appDataRoot,
-    localAppDataRoot,
     processTempRoot,
     runtimeDataRoot,
     webViewDataRoot,
@@ -105,9 +103,10 @@ try {
     ...process.env,
     APPDATA: appDataRoot,
     NAZAR_SMOKE_DATA_ROOT: runtimeDataRoot,
-    LOCALAPPDATA: localAppDataRoot,
     TEMP: processTempRoot,
     TMP: processTempRoot,
+    // Keep LOCALAPPDATA unchanged: GitHub runners can install WebView2 per user there.
+    // LOCALAPPDATA'yı koru: GitHub runner'ları WebView2'yi kullanıcı kapsamında buraya kurabilir.
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
       (browserArguments + " --remote-debugging-port=" + debuggingPort).trim(),
     WEBVIEW2_USER_DATA_FOLDER: webViewDataRoot,
