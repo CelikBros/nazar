@@ -1,5 +1,5 @@
 {
-  "name": "ergenekon-desktop",
+  "name": "nazar-desktop",
   "private": true,
   "version": "0.1.0",
   "license": "MPL-2.0",
@@ -8,6 +8,7 @@
     "dev": "vite",
     "dev:tauri": "npm run prepare:agent:dev && vite",
     "build": "tsc && vite build",
+    "test:brand-contract": "node scripts/check-brand-contract.mjs",
     "test:interface-contract": "node scripts/check-interface-contract.mjs",
     "build:tauri": "npm run prepare:agent:release && tsc && vite build",
     "desktop:standalone": "tauri build --no-bundle",

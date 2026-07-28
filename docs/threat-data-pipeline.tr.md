@@ -1,4 +1,4 @@
-# Ergenekon tehdit verisi üretim hattı
+# Nazar tehdit verisi üretim hattı
 
 [English](threat-data-pipeline.en.md)
 
@@ -8,7 +8,7 @@
 
 ## Amaç
 
-Üçüncü taraf istihbaratı Ergenekon veritabanlarını besleyebilir; fakat indirilen bir
+Üçüncü taraf istihbaratı Nazar veritabanlarını besleyebilir; fakat indirilen bir
 feed tek başına hiçbir zaman istemci veritabanı değildir. Yayınlanan her kayıt;
 varsayılan-red kaynak ve hak kararı, normalizasyon, köken doğrulaması, zararlı/zararsız
 incelemesi, yayın kontrolleri, deterministik derleme ve kriptografik imzalama
@@ -34,7 +34,7 @@ sessizce zorlanamaz.
   doğrulanmış kayıtlar + allowlist/revocation kapıları
                     |
                     v
- deterministik ergenekon-db-builder (ağ/anahtar yok)
+ deterministik nazar-db-builder (ağ/anahtar yok)
                     |
                     +--> imzasız yayın manifesti ve uygunluk denetimi
                     +--> kanonik harici-imzalama isteği
@@ -78,7 +78,7 @@ deterministik köken önceliği ve sürümlü hak kararları için yetkili build
 incelenen koşulları SHA-256 ile bağlamalı ve ilgili build'in gerektirdiği ticari
 kullanım, türetilmiş gösterge oluşturma, upstream materyali yeniden dağıtma ve türetilmiş
 istemci paketini yeniden dağıtma haklarının tamamını vermelidir. Kesin upstream hash'leri
-normalizasyondan sonra da sağlayıcı verisi sayılabilir; bu yüzden Ergenekon yayını hem
+normalizasyondan sonra da sağlayıcı verisi sayılabilir; bu yüzden Nazar yayını hem
 `redistribute_original` hem `redistribute_derived` hakkını ister ve birini diğerinden
 varsaymaz.
 
@@ -88,7 +88,7 @@ dağıtım hakkını kanıtlamaz; bunu incelenmiş sözleşme ve karar kaydı ka
 
 **ClamAV `review_required`/`pending` durumunda kalır.** Seçilen veritabanı materyali ve
 dağıtım modeli için ticari kullanım, türetilmiş çalışma ve yeniden dağıtım hakları açıkça
-belgelenip onaylanmadan hiçbir ClamAV kaydı Ergenekon yayınına giremez. ClamAV motoru ve
+belgelenip onaylanmadan hiçbir ClamAV kaydı Nazar yayınına giremez. ClamAV motoru ve
 yabancı bytecode bu hattın parçası değildir.
 
 ### 3. Normalize edilmiş ve doğrulanmış kayıtlar
@@ -106,7 +106,7 @@ geçmişi kolay bir sonuç seçmek yerine varsayılan-red hata üretir.
 
 ### 4. Deterministik builder sınırı
 
-`tools/ergenekon-db-builder` çevrimdışı/sunucu taraflı bir build bileşenidir. Bilinçli
+`tools/nazar-db-builder` çevrimdışı/sunucu taraflı bir build bileşenidir. Bilinçli
 olarak feed indiricisi, ağ istemcisi, zararlı çalıştırma yolu veya özel-anahtar imzalama
 API'si içermez. Girdileri açık bir registry snapshot'ı, normalize edilmiş doğrulanmış
 kayıtlar ve sürümü, sırası ve zamanı release orchestrator tarafından verilen yayın
@@ -168,7 +168,7 @@ Bu depoya yalnızca kaynak kodu, dokümantasyon ve zararsız sentetik fixture'la
 edilir; bu, saklama veya erişim kontrolü değildir. Gerçek veri checkout dışındaki
 yönetilen veritabanları ve nesne deposunda bulunur.
 
-`tools/ergenekon-db-builder/examples` altındaki örnek registry ve JSONL kaydı sentetik
+`tools/nazar-db-builder/examples` altındaki örnek registry ve JSONL kaydı sentetik
 sözleşmelerdir. Hash, karar, gözlem ve kanıtları gerçek feed, zararlı örneği, hukuki
 onay veya production yayın yetkisi değildir.
 

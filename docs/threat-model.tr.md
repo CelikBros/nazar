@@ -1,4 +1,4 @@
-# Ergenekon tehdit modeli
+# Nazar tehdit modeli
 
 [English](threat-model.en.md)
 

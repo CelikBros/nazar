@@ -80,10 +80,10 @@ pub enum ActivityLevel {
 impl DashboardSnapshot {
     pub fn initial() -> Self {
         Self {
-            product_name: "Ergenekon",
+            product_name: "Nazar",
             app_version: env!("CARGO_PKG_VERSION"),
-            build_id: env!("ERGENEKON_BUILD_ID"),
-            release_channel: env!("ERGENEKON_RELEASE_CHANNEL"),
+            build_id: env!("NAZAR_BUILD_ID"),
+            release_channel: env!("NAZAR_RELEASE_CHANNEL"),
             build_profile: if cfg!(debug_assertions) {
                 "debug"
             } else {

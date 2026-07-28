@@ -1,14 +1,14 @@
 [package]
-name = "ergenekon"
+name = "nazar"
 version.workspace = true
-description = "Ergenekon cross-platform cybersecurity desktop application / Ergenekon platformlar arası siber güvenlik masaüstü uygulaması"
+description = "Nazar cross-platform cybersecurity desktop application / Nazar platformlar arası siber güvenlik masaüstü uygulaması"
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [lib]
-name = "ergenekon_lib"
+name = "nazar_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]
@@ -16,9 +16,9 @@ ed25519-dalek.workspace = true
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-ergenekon-ipc-client = { path = "../crates/ergenekon-ipc-client" }
-ergenekon-protocol = { path = "../crates/ergenekon-protocol" }
-ergenekon-threat-db = { path = "../crates/ergenekon-threat-db" }
+nazar-ipc-client = { path = "../crates/nazar-ipc-client" }
+nazar-protocol = { path = "../crates/nazar-protocol" }
+nazar-threat-db = { path = "../crates/nazar-threat-db" }
 getrandom.workspace = true
 hex.workspace = true
 tauri = { version = "2", features = [] }

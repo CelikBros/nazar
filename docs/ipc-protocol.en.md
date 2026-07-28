@@ -1,14 +1,14 @@
-# Ergenekon local IPC protocol
+# Nazar local IPC protocol
 
 [Türkçe](ipc-protocol.tr.md)
 
 This document defines the local communication contract between the desktop application
-and the separate Ergenekon Agent process.
+and the separate Nazar Agent process.
 
 ## Current transport
 
 The Agent uses a cross-platform local-socket abstraction. On Windows, this layer runs
-over a local named pipe. Endpoint names are restricted to the `ergenekon-` prefix,
+over a local named pipe. Endpoint names are restricted to the `nazar-` prefix,
 lowercase ASCII letters, digits, and hyphens.
 
 ## Message framing

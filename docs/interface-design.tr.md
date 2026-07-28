@@ -1,4 +1,4 @@
-# Ergenekon masaüstü arayüz sözleşmesi
+# Nazar masaüstü arayüz sözleşmesi
 
 [English](interface-design.en.md)
 
@@ -6,10 +6,10 @@ Durum: temel uygulandı, 17 Temmuz 2026
 
 ## Amaç
 
-Ergenekon, dikey olarak uzayan bir web sayfası değil; sakin bir yerel güvenlik konsolu
+Nazar, dikey olarak uzayan bir web sayfası değil; sakin bir yerel güvenlik konsolu
 gibi hissettirmelidir. Rakip ürünler kullanılabilirlik araştırmasına katkı sağlayabilir;
 ancak onların görsel kimliği, çizimleri, ikonları, metinleri ve ekran kompozisyonları
-kopyalanmaz. Arayüz; Ergenekon'a özgü koyu mürekkep yüzeyleri, turkuaz koruma sinyali ve
+kopyalanmaz. Arayüz; Nazar'a özgü koyu mürekkep yüzeyleri, turkuaz koruma sinyali ve
 planlanan zekâ katmanı için ölçülü bir mor sinyal kullanır.
 
 Arayüz, pazarlamadan önce ürün gerçeğini anlatmalıdır:
@@ -19,7 +19,7 @@ Arayüz, pazarlamadan önce ürün gerçeğini anlatmalıdır:
 - görünür bir yetenek mutlaka etkin koruma anlamına gelmez;
 - çalışan, geliştirilen, sıradaki, planlanan ve kapsamı tanımsız durumlar ayrıdır;
 - bilinen hash eşleşmesinin bulunmaması dosyanın güvenli olduğunun kanıtı gibi sunulmaz;
-- Ergenekon Zekâsı, ölçüm kapısını geçene kadar M7 planı olarak kalır.
+- Nazar Zekâsı, ölçüm kapısını geçene kadar M7 planı olarak kalır.
 
 Yerel Agent'ın çalışması, cihazın ürün tarafından korunduğunun kanıtı gibi değil yalnızca
 çalışan bir süreç olarak gösterilir. İmzalı bir veritabanı; sınırlı, kullanıcı başlatmalı
@@ -50,7 +50,7 @@ güvenlik kararı veya etkin koruma olarak sunulamaz.
 | Ana Merkez | Genel hazırlık, ana eylem, ürün alanları ve sistem sağlığı | Sabit genel bakış |
 | Güvenlik | İsteğe bağlı tarama, tehdit veritabanı, algılama derinliği, gerçek zamanlı koruma ve karantina | Her yeteneğin gerçek durumunu gösteren tek katalog sayfası |
 | Ağ ve Gizlilik | Güvenlik duvarı ve VPN | Yol haritası kanıtına bağlı planlı yetenekler |
-| Ergenekon Zekâsı | İmza, statik analiz, davranış, itibar ve ölçülmüş ML korelasyonu | M7 planlandı; etkin AI koruması gibi gösterilmez |
+| Nazar Zekâsı | İmza, statik analiz, davranış, itibar ve ölçülmüş ML korelasyonu | M7 planlandı; etkin AI koruması gibi gösterilmez |
 | Etkinlik Merkezi | Yerel olaylar, tarama geçmişi ve denetlenebilir kararlar | Kapsam henüz tamamlanmadı |
 | Yol Haritası | M0–M7 kapıları ve teknik temeller | Tam katalog ve bağımlılıklar |
 
@@ -61,7 +61,7 @@ tamamına ilişkin vaadi tanımlamaz.
 
 ## AI sınırı
 
-Ergenekon, AI'ya bağımlı değil AI destekli olacak şekilde tasarlanır. Planlanan karar
+Nazar, AI'ya bağımlı değil AI destekli olacak şekilde tasarlanır. Planlanan karar
 zinciri; deterministik imza ve kuralları, statik özellikleri, davranış sinyallerini,
 isteğe bağlı itibarı ve ölçülmüş makine öğrenmesi çıktısını birleştirir. Model, kanıtını
 ve güven düzeyini açıklamalı; tek başına dosya silmemelidir. İlk müdahale politikası,

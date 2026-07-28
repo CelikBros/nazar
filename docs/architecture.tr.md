@@ -1,4 +1,4 @@
-# Ergenekon başlangıç mimarisi
+# Nazar başlangıç mimarisi
 
 [English](architecture.en.md)
 
@@ -24,7 +24,7 @@ tarafından verilmez. Agent görülen dosya, taranan dosya ve taranan bayt için
 canlı sayaçlar sağlar. Dizin taramasının nihai boyutu bitmeden bilinmediği için arayüz bu
 sayaçları yüzde olarak göstermez.
 
-### Ergenekon Agent
+### Nazar Agent
 
 Tarama, gerçek zamanlı koruma, karantina, firewall ve VPN işlemlerinin gelecekteki ayrı
 servis sınırıdır. Tauri sürecinin içine gömülmez. İlk dikey dilimde Agent kullanıcı
@@ -42,7 +42,7 @@ dönüştürmez.
 
 ### Threat database
 
-İmzalanmış, sürümlenmiş ve geri alınabilir Ergenekon tehdit veritabanıdır. Ham
+İmzalanmış, sürümlenmiş ve geri alınabilir Nazar tehdit veritabanıdır. Ham
 üçüncü taraf verisi doğrudan istemcilere gönderilmeyecektir. Masaüstü arayüzü
 yalnızca derleme sırasında seçilen public key ile doğrulanmış `.etdb` paketlerini
 kanala özel yerel store'a aktive eder. Geliştirme derlemeleri,
@@ -79,7 +79,7 @@ anahtarları bu depoya girmez. Bu depo ağ erişimsiz veritabanı builder sözle
 zararsız sentetik fixture'ları içerebilir; sağlayıcı kimlik bilgilerini, gerçek feed
 snapshot'larını, zararlı örneklerini veya özel-anahtar imzalama işlemlerini içermez.
 İstemcilere yalnızca kökeni izlenebilir, derlenmiş ve kriptografik olarak doğrulanabilir
-Ergenekon veri paketleri ulaşır.
+Nazar veri paketleri ulaşır.
 
 ## Platform yönü
 

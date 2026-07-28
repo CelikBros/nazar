@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Ergenekon",
+  "productName": "Nazar",
   "version": "0.1.0",
-  "identifier": "com.celikbros.ergenekon",
+  "identifier": "com.celikbros.nazar",
   "build": {
     "beforeDevCommand": "npm run dev:tauri",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Ergenekon",
+        "title": "Nazar",
         "width": 1180,
         "height": 760,
         "minWidth": 980,
@@ -29,7 +29,7 @@
     "active": true,
     "targets": "all",
     "externalBin": [
-      "binaries/ergenekon-agent-sidecar"
+      "binaries/nazar-agent-sidecar"
     ],
     "icon": [
       "icons/32x32.png",

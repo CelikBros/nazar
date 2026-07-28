@@ -1,4 +1,4 @@
-# Ergenekon threat-data production pipeline
+# Nazar threat-data production pipeline
 
 [Türkçe](threat-data-pipeline.tr.md)
 
@@ -8,7 +8,7 @@
 
 ## Objective
 
-Third-party intelligence may inform Ergenekon's databases, but a downloaded feed is
+Third-party intelligence may inform Nazar's databases, but a downloaded feed is
 never a client database by itself. Every released record must pass a fail-closed source
 and rights decision, normalization, provenance validation, malicious/benign review,
 release controls, deterministic compilation, and cryptographic signing.
@@ -33,7 +33,7 @@ private collectors and isolated research systems
        verified records + allowlist/revocation gates
                     |
                     v
-   deterministic ergenekon-db-builder (no network/key)
+   deterministic nazar-db-builder (no network/key)
                     |
                     +--> unsigned release manifest and eligibility audit
                     +--> canonical external-signing request
@@ -79,14 +79,14 @@ An approved decision must bind the reviewed terms by SHA-256 and grant every rig
 required by that build, including commercial use, creation of derived indicators, and
 redistribution of both upstream material and the derived client package where
 applicable. Exact upstream hashes can remain provider data after normalization, so an
-Ergenekon release requires both `redistribute_original` and `redistribute_derived`;
+Nazar release requires both `redistribute_original` and `redistribute_derived`;
 neither right is inferred from the other.
 
 `pending`, `rejected`, `suspended`, `expired`, disabled, and revoked sources fail the
 release gate. Paying for access does not by itself prove transformation or
 redistribution rights; the reviewed agreement and decision record do.
 
-**ClamAV remains `review_required`/`pending`.** No ClamAV record may enter an Ergenekon
+**ClamAV remains `review_required`/`pending`.** No ClamAV record may enter a Nazar
 release until explicit commercial, derived-work, and redistribution rights for the
 selected database material and distribution model are documented and approved. The
 ClamAV engine and foreign bytecode are not part of this pipeline.
@@ -106,7 +106,7 @@ or broken control history fails closed rather than selecting a convenient result
 
 ### 4. Deterministic builder boundary
 
-`tools/ergenekon-db-builder` is an offline/server-side build component. It deliberately
+`tools/nazar-db-builder` is an offline/server-side build component. It deliberately
 has no feed downloader, network client, malware execution path, or private-key signing
 API. Its inputs are an explicit registry snapshot, normalized verified records, and a
 release specification whose version, sequence, and time are supplied by the release
@@ -169,7 +169,7 @@ repository. Local working directories named `threat-data/raw`, `threat-data/stag
 net, not as a storage or access-control mechanism. Real data belongs in managed
 databases and object storage outside the checkout.
 
-The example registry and JSONL record under `tools/ergenekon-db-builder/examples` are
+The example registry and JSONL record under `tools/nazar-db-builder/examples` are
 synthetic contracts. Their hashes, decisions, observations, and evidence are not a
 real feed, malware sample, legal approval, or production release authorization.
 

@@ -1,4 +1,4 @@
-# Ergenekon threat database update trust design
+# Nazar threat database update trust design
 
 [Türkçe](threat-database-update-trust.tr.md)
 
@@ -12,7 +12,7 @@
 
 ## Purpose and invariants
 
-The Ergenekon `.etdb` package remains the signed, versioned threat-data artifact used by
+The Nazar `.etdb` package remains the signed, versioned threat-data artifact used by
 the scan engine. Production update metadata adds repository authentication, freshness,
 key rotation, and exact target selection around that artifact; it does not replace or
 silently rewrite the `.etdb` format.
@@ -25,23 +25,23 @@ The production design has these invariants:
 3. Metadata identifies the exact package bytes by target path, length, and SHA-256
    digest. The digest is calculated before parsing or reserialization.
 4. The package's strict canonical-schema and Ed25519 verification remain mandatory.
-   Metadata values for the Ergenekon version and `releaseSequence` must agree with the
+   Metadata values for the Nazar version and `releaseSequence` must agree with the
    verified package.
 5. Signing private keys, third-party credentials, and raw collection pipelines never
    exist in client software.
-6. Only the privileged Ergenekon service may change trusted roots, accepted metadata,
+6. Only the privileged Nazar service may change trusted roots, accepted metadata,
    the active/fallback package identities, or the release high-watermark.
 7. Missing, corrupt, expired, inconsistent, or ambiguously recovered update state never
    authorizes a package.
 
 The production repository client should use a conformant, independently reviewed TUF
-implementation and repository format. An Ergenekon-specific approximation must not be
+implementation and repository format. A Nazar-specific approximation must not be
 called TUF-compatible unless it passes the applicable specification and interoperability
 tests.
 
 ## Two verification layers
 
-### Ergenekon payload layer
+### Nazar payload layer
 
 The existing `.etdb` format and its domain-separated Ed25519 signature provide a
 content-level security boundary. Strict parsing rejects unknown fields, duplicate
@@ -61,7 +61,7 @@ versioned, and expires.
 | Role | Responsibility | Key posture |
 | --- | --- | --- |
 | `root` | Authorizes role keys, thresholds, algorithms, and future root versions | Offline, independently held threshold keys |
-| `targets` | Authorizes exact `.etdb` paths, lengths, digests, and Ergenekon release attributes | Threshold policy isolated from the online repository |
+| `targets` | Authorizes exact `.etdb` paths, lengths, digests, and Nazar release attributes | Threshold policy isolated from the online repository |
 | `snapshot` | Binds one coherent set of target-metadata versions and digests | Separate online signing authority |
 | `timestamp` | Binds the latest snapshot and gives clients short-lived freshness evidence | Separate, frequently rotated online key and short expiry |
 
@@ -122,7 +122,7 @@ The privileged service owns a persistent release state containing at least:
 - state schema version and generation;
 - trusted root version and exact root-metadata digest;
 - highest accepted versions of timestamp, snapshot, and targets metadata;
-- highest accepted Ergenekon `releaseSequence`;
+- highest accepted Nazar `releaseSequence`;
 - exact active and optional fallback package identities;
 - accepted package-signing policy identifier and digest; and
 - current activation transaction identifier and phase, if a transaction is open.
@@ -229,7 +229,7 @@ ceremony. These controls must not be presented as active protection.
 
 The production update boundary is complete only after:
 
-- the selected TUF client passes official and Ergenekon negative/interoperability tests;
+- the selected TUF client passes official and Nazar negative/interoperability tests;
 - root, targets, snapshot, timestamp, and package-key ceremonies and incident procedures
   are reviewed and exercised;
 - rollback, freeze, mix-and-match, arbitrary-installation, corrupted-state, and key-
@@ -243,5 +243,5 @@ The production update boundary is complete only after:
 ## References
 
 - [The Update Framework specification](https://theupdateframework.github.io/specification/)
-- [Ergenekon threat database package format](threat-database-format.en.md)
-- [Ergenekon threat model](threat-model.en.md)
+- [Nazar threat database package format](threat-database-format.en.md)
+- [Nazar threat model](threat-model.en.md)

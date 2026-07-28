@@ -1,0 +1,32 @@
+[package]
+name = "nazar-agent"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Separate local Nazar security Agent / Ayrı yerel Nazar güvenlik Agent süreci"
+
+[dependencies]
+nazar-core = { path = "../nazar-core" }
+nazar-ipc-client = { path = "../nazar-ipc-client" }
+nazar-protocol = { path = "../nazar-protocol" }
+nazar-threat-db = { path = "../nazar-threat-db" }
+hex.workspace = true
+interprocess.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+widestring = "1.2"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tempfile = "3"

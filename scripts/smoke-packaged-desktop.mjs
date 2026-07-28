@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(scriptDir, "..");
 const expectedBuildId = (
-  process.env.ERGENEKON_BUILD_ID ??
+  process.env.NAZAR_BUILD_ID ??
   process.env.GITHUB_SHA?.slice(0, 12) ??
   execFileSync("git", ["rev-parse", "--short=12", "HEAD"], {
     cwd: rootDir,
@@ -37,26 +37,26 @@ const targetRoot = process.env.CARGO_TARGET_DIR
   ? resolve(rootDir, process.env.CARGO_TARGET_DIR)
   : join(rootDir, "target");
 const releaseDir = join(targetRoot, "release");
-const desktopPath = join(releaseDir, "ergenekon.exe");
-const sidecarPath = join(releaseDir, "ergenekon-agent-sidecar.exe");
+const desktopPath = join(releaseDir, "nazar.exe");
+const sidecarPath = join(releaseDir, "nazar-agent-sidecar.exe");
 
 const expected = Object.freeze({
   appVersion: "0.1.0",
   buildId: expectedBuildId,
   databaseVersion: "development-sample-1",
-  packageSha256: "f898988a156910b8df9cb46ccfdd008682095231031e0c29a3c4dcadff7972ad",
+  packageSha256: "ca95dd1b0d2bd7778ee44a8b5cb28f6ded8ac7a1cd4be8fe6ca7bff7ee0b312e",
   resultBoundary:
     "Bu sonuç beklenen zararsız demo kaydına aittir; gerçek bir malware tespiti veya koruma kanıtı değildir.",
   resultTitle: "Beklenen zararsız demo eşleşmesi bulundu",
-  sampleSha256: "6ded1c6164e7a9e0e02f61475100602cfffb2a5b857f10f40f44469fb6dd709b",
+  sampleSha256: "92e333f0e1039c7a8b08139b254a47c28d044bb0654d438dd3435c68d62a9ea7",
   threatName: "Development.Sample.Detection",
   trustMode: "development_demo",
 });
 
-const timeoutMs = Number(process.env.ERGENEKON_SMOKE_TIMEOUT_MS ?? 60_000);
+const timeoutMs = Number(process.env.NAZAR_SMOKE_TIMEOUT_MS ?? 60_000);
 assert(
   Number.isFinite(timeoutMs) && timeoutMs >= 10_000 && timeoutMs <= 180_000,
-  "ERGENEKON_SMOKE_TIMEOUT_MS must be between 10000 and 180000.",
+  "NAZAR_SMOKE_TIMEOUT_MS must be between 10000 and 180000.",
 );
 assert.equal(
   process.platform,
@@ -71,7 +71,7 @@ assert(
 );
 
 const systemTempRoot = resolve(tmpdir());
-const runRoot = mkdtempSync(join(systemTempRoot, "ergenekon-packaged-smoke-"));
+const runRoot = mkdtempSync(join(systemTempRoot, "nazar-packaged-smoke-"));
 const appDataRoot = join(runRoot, "appdata");
 const localAppDataRoot = join(runRoot, "localappdata");
 const processTempRoot = join(runRoot, "temp");
@@ -104,7 +104,7 @@ try {
   const environment = {
     ...process.env,
     APPDATA: appDataRoot,
-    ERGENEKON_SMOKE_DATA_ROOT: runtimeDataRoot,
+    NAZAR_SMOKE_DATA_ROOT: runtimeDataRoot,
     LOCALAPPDATA: localAppDataRoot,
     TEMP: processTempRoot,
     TMP: processTempRoot,
@@ -125,7 +125,7 @@ try {
   cdp = await CdpClient.connect(target.webSocketDebuggerUrl, timeoutMs);
   await cdp.send("Runtime.enable");
   await waitFor(
-    "Ergenekon UI",
+    "Nazar UI",
     async () =>
       evaluate(
         cdp,
@@ -246,8 +246,8 @@ try {
     throw error;
   }
   const [desktopExitCode, desktopSignal] = desktopExit;
-  assert.equal(desktopSignal, null, "Ergenekon exited because of signal " + desktopSignal + ".");
-  assert.equal(desktopExitCode, 0, "Ergenekon exited with code " + desktopExitCode + ".");
+  assert.equal(desktopSignal, null, "Nazar exited because of signal " + desktopSignal + ".");
+  assert.equal(desktopExitCode, 0, "Nazar exited with code " + desktopExitCode + ".");
   desktop = null;
   for (const processId of observedAgentProcessIds) {
     await waitForProcessExit(processId, 15_000);
@@ -349,7 +349,7 @@ async function waitForWebViewTarget(port, child, timeout) {
     async () => {
       if (child.exitCode !== null || child.signalCode !== null) {
         throw new Error(
-          "Ergenekon exited before WebView2 became available (code " +
+          "Nazar exited before WebView2 became available (code " +
             child.exitCode +
             ", signal " +
             child.signalCode +
@@ -754,7 +754,7 @@ function waitForChildExit(child, timeout) {
     const timer = setTimeout(() => {
       child.off("exit", onExit);
       child.off("error", onError);
-      rejectExit(new Error("Timed out waiting for Ergenekon to exit."));
+      rejectExit(new Error("Timed out waiting for Nazar to exit."));
     }, timeout);
     const onExit = (code, signal) => {
       clearTimeout(timer);
@@ -812,7 +812,7 @@ async function removeRunRoot(candidate, expectedParent) {
     "Refusing to remove a smoke path outside the system temp directory.",
   );
   assert(
-    basename(resolvedCandidate).startsWith("ergenekon-packaged-smoke-"),
+    basename(resolvedCandidate).startsWith("nazar-packaged-smoke-"),
     "Refusing to remove a path without the smoke-test prefix.",
   );
   const deadline = Date.now() + 15_000;

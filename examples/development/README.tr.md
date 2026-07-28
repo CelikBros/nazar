@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-Bu dizin, Ergenekon geliştirme önizlemesi için zararsız ve yeniden üretilebilir bir
+Bu dizin, Nazar geliştirme önizlemesi için zararsız ve yeniden üretilebilir bir
 uçtan uca test örneği içerir. Zararlı yazılım, tehdit akışı veya üretim imza paketi
 değildir.
 

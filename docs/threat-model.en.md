@@ -1,4 +1,4 @@
-# Ergenekon threat model
+# Nazar threat model
 
 [Türkçe](threat-model.tr.md)
 

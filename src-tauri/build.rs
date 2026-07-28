@@ -6,11 +6,23 @@ use std::{
 
 const DEVELOPMENT_DATABASE_PUBLIC_KEY_HEX: &str =
     "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c";
+const LEGACY_BUILD_ENVIRONMENT: [(&str, &str); 3] = [
+    ("ERGENEKON_BUILD_ID", "NAZAR_BUILD_ID"),
+    ("ERGENEKON_RELEASE_CHANNEL", "NAZAR_RELEASE_CHANNEL"),
+    (
+        "ERGENEKON_DATABASE_PUBLIC_KEY_HEX",
+        "NAZAR_DATABASE_PUBLIC_KEY_HEX",
+    ),
+];
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=ERGENEKON_BUILD_ID");
-    println!("cargo:rerun-if-env-changed=ERGENEKON_RELEASE_CHANNEL");
-    println!("cargo:rerun-if-env-changed=ERGENEKON_DATABASE_PUBLIC_KEY_HEX");
+    reject_legacy_environment();
+    for (legacy, _) in LEGACY_BUILD_ENVIRONMENT {
+        println!("cargo:rerun-if-env-changed={legacy}");
+    }
+    println!("cargo:rerun-if-env-changed=NAZAR_BUILD_ID");
+    println!("cargo:rerun-if-env-changed=NAZAR_RELEASE_CHANNEL");
+    println!("cargo:rerun-if-env-changed=NAZAR_DATABASE_PUBLIC_KEY_HEX");
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
 
     let manifest_dir = PathBuf::from(
@@ -23,16 +35,29 @@ fn main() {
     let build_id = resolve_build_id(repository_root);
     let release_channel = resolve_release_channel();
     let database_public_key = resolve_database_public_key(&release_channel);
-    println!("cargo:rustc-env=ERGENEKON_BUILD_ID={build_id}");
-    println!("cargo:rustc-env=ERGENEKON_RELEASE_CHANNEL={release_channel}");
-    println!("cargo:rustc-env=ERGENEKON_DATABASE_PUBLIC_KEY_HEX={database_public_key}");
+    println!("cargo:rustc-env=NAZAR_BUILD_ID={build_id}");
+    println!("cargo:rustc-env=NAZAR_RELEASE_CHANNEL={release_channel}");
+    println!("cargo:rustc-env=NAZAR_DATABASE_PUBLIC_KEY_HEX={database_public_key}");
 
     tauri_build::build()
 }
 
+fn reject_legacy_environment() {
+    let configured = LEGACY_BUILD_ENVIRONMENT
+        .into_iter()
+        .filter(|(legacy, _)| env::var_os(legacy).is_some())
+        .map(|(legacy, replacement)| format!("{legacy} -> {replacement}"))
+        .collect::<Vec<_>>();
+    assert!(
+        configured.is_empty(),
+        "legacy build environment is not accepted; rename these variables / eski build ortam değişkenleri kabul edilmez; bu değişkenleri yeniden adlandırın: {}",
+        configured.join(", ")
+    );
+}
+
 fn resolve_build_id(repository_root: &Path) -> String {
-    if let Ok(value) = env::var("ERGENEKON_BUILD_ID") {
-        return validate_build_id("ERGENEKON_BUILD_ID", &value);
+    if let Ok(value) = env::var("NAZAR_BUILD_ID") {
+        return validate_build_id("NAZAR_BUILD_ID", &value);
     }
 
     if let Ok(value) = env::var("GITHUB_SHA") {
@@ -59,17 +84,16 @@ fn validate_build_id(source: &str, value: &str) -> String {
 }
 
 fn resolve_release_channel() -> String {
-    let channel =
-        env::var("ERGENEKON_RELEASE_CHANNEL").unwrap_or_else(|_| "development".to_owned());
+    let channel = env::var("NAZAR_RELEASE_CHANNEL").unwrap_or_else(|_| "development".to_owned());
     assert!(
         matches!(channel.as_str(), "development" | "preview" | "stable"),
-        "invalid ERGENEKON_RELEASE_CHANNEL / geçersiz ERGENEKON_RELEASE_CHANNEL"
+        "invalid NAZAR_RELEASE_CHANNEL / geçersiz NAZAR_RELEASE_CHANNEL"
     );
     channel
 }
 
 fn resolve_database_public_key(release_channel: &str) -> String {
-    let configured = env::var("ERGENEKON_DATABASE_PUBLIC_KEY_HEX")
+    let configured = env::var("NAZAR_DATABASE_PUBLIC_KEY_HEX")
         .ok()
         .map(|value| validate_database_public_key(&value));
 
@@ -85,7 +109,7 @@ fn resolve_database_public_key(release_channel: &str) -> String {
 
     let configured = configured.unwrap_or_else(|| {
         panic!(
-            "ERGENEKON_DATABASE_PUBLIC_KEY_HEX is required for preview and stable builds / preview ve stable build'ler için ERGENEKON_DATABASE_PUBLIC_KEY_HEX gereklidir"
+            "NAZAR_DATABASE_PUBLIC_KEY_HEX is required for preview and stable builds / preview ve stable build'ler için NAZAR_DATABASE_PUBLIC_KEY_HEX gereklidir"
         )
     });
     assert_ne!(

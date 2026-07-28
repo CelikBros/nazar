@@ -2,7 +2,7 @@
 
 [English](third-party-data-policy.en.md)
 
-Ergenekon, üçüncü taraf motorlarını ürün motoru olarak kullanmaz. Uygun kaynaklardan
+Nazar, üçüncü taraf motorlarını ürün motoru olarak kullanmaz. Uygun kaynaklardan
 alınan hash, kural, metadata ve sınıflandırma bilgileri kendi doğrulama ve derleme
 hattımızın girdileridir.
 
@@ -25,7 +25,7 @@ Her kayıt aşağıdaki alanlar olmadan yayın veritabanına giremez:
 1. `raw`: Kaynağın değiştirilmemiş cevabı; istemcilere dağıtılmaz.
 2. `staged`: Şema ve lisans kontrollerinden geçen normalize kayıtlar.
 3. `verified`: Otomatik ve gerektiğinde insan incelemesini geçen kayıtlar.
-4. `release`: Ergenekon formatına derlenmiş ve çevrimdışı imzalanmış paket.
+4. `release`: Nazar formatına derlenmiş ve çevrimdışı imzalanmış paket.
 
 ## Kaynak kuralları
 

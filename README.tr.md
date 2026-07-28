@@ -1,8 +1,8 @@
-# Ergenekon
+# Nazar
 
 [English](README.en.md)
 
-Ergenekon; Windows, macOS ve Linux için geliştirilen, açık kaynak çekirdekli bir
+Nazar; Windows, macOS ve Linux için geliştirilen, açık kaynak çekirdekli bir
 siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini içerir.
 
 ## Mevcut temel
@@ -10,13 +10,13 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
 - Tauri 2 masaüstü kabuğu
 - React ve TypeScript ile ayrıcalıksız kullanıcı arayüzü
 - Türkçe ve İngilizce yerleşik arayüz altyapısı
-- Güvenlik, Ağ ve Gizlilik, Ergenekon Zekâsı ve Etkinlik Merkezi ürün alanlarına sahip
+- Güvenlik, Ağ ve Gizlilik, Nazar Zekâsı ve Etkinlik Merkezi ürün alanlarına sahip
   sabit masaüstü komuta merkezi
 - Vaat edilen kullanıcı yeteneklerinin arayüzden kaybolmasını engelleyen tek tipli katalog
 - Kalıcı geliştirme önizlemesi/etkin koruma yok açıklaması ile izlenebilir sürüm, build,
   kanal, profil ve platform bilgisi
 - Rust tarafından sağlanan, dile bağımlı olmayan tipli durum modeli
-- Ayrı Ergenekon Agent süreci ve sürümlü yerel IPC protokolü
+- Ayrı Nazar Agent süreci ve sürümlü yerel IPC protokolü
 - Sınırlı dosya/dizin okuma ve SHA-256 eşleştirmeli ilk tarama çekirdeği
 - Gerçek imzalı-veritabanı ve Agent zincirini kullanan, yalnız geliştirmeye açık tek tık
   zararsız tespit; bu bir motor testidir, malware koruması değildir
@@ -46,7 +46,7 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
 ## Güven sınırı
 
 Tauri süreci yalnızca kullanıcı arayüzüdür. Tarama motoru, gerçek zamanlı koruma,
-firewall ve VPN gibi ayrıcalıklı işlemler ilerleyen aşamalarda ayrı bir Ergenekon
+firewall ve VPN gibi ayrıcalıklı işlemler ilerleyen aşamalarda ayrı bir Nazar
 Agent sürecinde çalışacaktır. Arayüz bu servise dar ve doğrulanan yerel IPC
 mesajlarıyla erişecektir.
 
@@ -65,26 +65,37 @@ Arayüzü içine gömülmüş bağımsız masaüstü çalıştırılabilir dosya
 
 ```powershell
 npm.cmd run desktop:standalone
-.\target\release\ergenekon.exe
+.\target\release\nazar.exe
 ```
 
 ### Release kanalı veritabanı güveni
 
 Development build'leri varsayılan olarak
-`ERGENEKON_RELEASE_CHANNEL=development` değerini ve yalnız demo için anahtar/paket
+`NAZAR_RELEASE_CHANNEL=development` değerini ve yalnız demo için anahtar/paket
 sabitlemesini kullanır; yerel geliştirmede iki değişken de tanımsız bırakılabilir.
 Preview veya stable release build'i için derlemeden önce kanalı ve public key'i seçin:
 
 ```powershell
-$env:ERGENEKON_RELEASE_CHANNEL = "preview" # veya "stable"
-$env:ERGENEKON_DATABASE_PUBLIC_KEY_HEX = "<64-hex-karakterli-Ed25519-public-key>"
+$env:NAZAR_RELEASE_CHANNEL = "preview" # veya "stable"
+$env:NAZAR_DATABASE_PUBLIC_KEY_HEX = "<64-hex-karakterli-Ed25519-public-key>"
 npm.cmd run desktop:standalone
 ```
 
-`ERGENEKON_DATABASE_PUBLIC_KEY_HEX`, 64 hexadecimal karakterle kodlanmış 32 baytlık
+`NAZAR_DATABASE_PUBLIC_KEY_HEX`, 64 hexadecimal karakterle kodlanmış 32 baytlık
 Ed25519 public key'dir. Değer eksik/geçersizse veya development demo anahtarıyla aynıysa
 preview/stable build başarısız olur. Karşılık gelen private key'i hiçbir zaman depoya
 veya istemci build'ine koymayın.
+
+Yeniden adlandırma öncesindeki build ortamı adları, development kanalına sessizce
+düşmek yerine reddedilir. Release otomasyonu yukarıdaki `NAZAR_*` adlarını kullanmalıdır.
+
+### 1.0 öncesi kimlik sıfırlaması
+
+Yeniden adlandırma, masaüstü bundle kimliğini `com.celikbros.nazar` olarak değiştirir.
+Bu kimlik sıfırlamasından önce desteklenen production yükseltme yolu veya GitHub release'i
+yoktu; bu nedenle önceki geliştirme kurulumları ayrı uygulama kabul edilir ve app data
+otomatik kopyalanmaz. Nazar'da imzalı veritabanını yeniden seçin; eski store'u doğrulamadan
+kopyalamayın. Kayıtlı arayüz dili bulunursa bir kez taşınır.
 
 ## Doğrulama
 
@@ -102,10 +113,10 @@ npm.cmd run desktop:verify
 ```
 
 Smoke betiği yalnız development build'lerinde geçerli
-`ERGENEKON_SMOKE_DATA_ROOT` değişkenini ayarlayarak veritabanı store'unu ve zararsız
+`NAZAR_SMOKE_DATA_ROOT` değişkenini ayarlayarak veritabanı store'unu ve zararsız
 örnekleri rastgele geçici çalışma dizinine zorlar. Ayrıca `APPDATA`, `LOCALAPPDATA`,
 WebView2 verisi ve süreç geçici dosyalarını yönlendirir. Yalnız doğrulanmış smoke
-dizinini temizler; normal Ergenekon/Tauri uygulama verilerini silmez veya yeniden
+dizinini temizler; normal Nazar/Tauri uygulama verilerini silmez veya yeniden
 adlandırmaz.
 
 ## Belge standardı

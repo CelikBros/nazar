@@ -1,4 +1,4 @@
-# Initial Ergenekon architecture
+# Initial Nazar architecture
 
 [Türkçe](architecture.tr.md)
 
@@ -25,7 +25,7 @@ makes no security decisions. The Agent supplies rate-limited live counters for f
 seen, files scanned, and bytes scanned. The UI never presents those counters as a
 percentage because a directory's final size is not known before traversal completes.
 
-### Ergenekon Agent
+### Nazar Agent
 
 The future standalone service boundary for scanning, real-time protection, quarantine,
 firewall, and VPN operations. It will not be embedded in the Tauri process. In the first
@@ -44,7 +44,7 @@ coverage or active endpoint protection.
 
 ### Threat database
 
-The signed, versioned, and rollback-capable Ergenekon threat database. Raw
+The signed, versioned, and rollback-capable Nazar threat database. Raw
 third-party data will not be delivered directly to clients. The desktop interface
 activates only `.etdb` packages verified with the build-selected public key into a
 channel-scoped local store. Development builds use an exact-digest-pinned harmless
@@ -78,7 +78,7 @@ Data collection jobs that require API keys, raw malware samples, and offline sig
 keys do not. This repository may contain the networkless database-builder contracts and
 harmless synthetic fixtures, but never provider credentials, real feed snapshots,
 malware samples, or private signing operations. Clients receive only
-provenance-tracked, compiled, and cryptographically verifiable Ergenekon data packages.
+provenance-tracked, compiled, and cryptographically verifiable Nazar data packages.
 
 ## Platform direction
 

@@ -1,4 +1,4 @@
-# Ergenekon development roadmap
+# Nazar development roadmap
 
 [Türkçe](roadmap.tr.md)
 
@@ -12,7 +12,7 @@ capabilities before their security gates have passed.
 
 ## First usable vertical slice
 
-The first target is a file selected in the GUI being scanned by a separate Ergenekon
+The first target is a file selected in the GUI being scanned by a separate Nazar
 Agent process, producing a real result from a signed test database, with cancellation
 support. Real-time protection, firewall, and VPN work do not begin before this target
 is complete.
@@ -27,10 +27,10 @@ Completion gate: every trust boundary has matching meaning in Turkish and Englis
 
 ## M1 — Rust core and Agent
 
-- `ergenekon-core`: scan domain model and file-scan orchestration.
-- `ergenekon-protocol`: language-neutral, versioned IPC data types.
-- `ergenekon-agent`: the Agent process that runs separately from the GUI.
-- `ergenekon-threat-db`: threat database reading and verification layer.
+- `nazar-core`: scan domain model and file-scan orchestration.
+- `nazar-protocol`: language-neutral, versioned IPC data types.
+- `nazar-agent`: the Agent process that runs separately from the GUI.
+- `nazar-threat-db`: threat database reading and verification layer.
 
 Completion gate: the Agent answers a health request and safely rejects malformed and unknown IPC messages.
 
@@ -56,7 +56,7 @@ firewall, or VPN gates.
 
 ## M3 — Signed threat database
 
-- Create an Ergenekon package format containing a version, creation time, provenance, and signature count.
+- Create a Nazar package format containing a version, creation time, provenance, and signature count.
 - Sign packages with an Ed25519 key that remains outside client software.
 - Implement the `staging -> verification -> activation -> rollback` update flow.
 
@@ -78,7 +78,7 @@ and never substitutes a pre-scan frontend snapshot for completed-result provenan
 
 ## M5 — Detection depth
 
-- Build Ergenekon's own byte-pattern matching engine.
+- Build Nazar's own byte-pattern matching engine.
 - Add PE, ELF, and Mach-O parsing plus archive and document analysis.
 - Convert suitably licensed external inputs into an internal representation instead of executing foreign rules directly.
 - Make false-positive, miss-rate, and performance benchmarks release gates.
@@ -93,7 +93,7 @@ and never substitutes a pre-scan frontend snapshot for completed-result provenan
 
 Each platform module ships with its own threat model, privilege review, performance test, and rollback plan.
 
-## M7 — Ergenekon intelligence
+## M7 — Nazar Intelligence
 
 - Static and behavioral feature extraction.
 - Local heuristic scoring and optional cloud reputation.

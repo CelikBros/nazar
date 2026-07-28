@@ -1,4 +1,4 @@
-# Ergenekon geliştirme yol haritası
+# Nazar geliştirme yol haritası
 
 [English](roadmap.en.md)
 
@@ -12,7 +12,7 @@ ancak güvenlik kapıları geçilmeden çalışan kontrol, etkin koruma veya tam
 
 ## İlk kullanılabilir dikey dilim
 
-İlk hedef, GUI tarafından seçilen bir dosyanın ayrı Ergenekon Agent süreci
+İlk hedef, GUI tarafından seçilen bir dosyanın ayrı Nazar Agent süreci
 tarafından taranması, imzalı bir test veritabanından gerçek sonuç dönmesi ve işlemin
 iptal edilebilmesidir. Bu hedef tamamlanmadan gerçek zamanlı koruma, firewall veya
 VPN geliştirilmez.
@@ -27,10 +27,10 @@ Tamamlanma kapısı: Tüm güven sınırları Türkçe ve İngilizce belgelerde 
 
 ## M1 — Rust çekirdeği ve Agent
 
-- `ergenekon-core`: tarama alan modeli ve dosya tarama orkestrasyonu.
-- `ergenekon-protocol`: dile bağımsız, sürümlü IPC veri tipleri.
-- `ergenekon-agent`: GUI'den ayrı çalışan Agent süreci.
-- `ergenekon-threat-db`: tehdit veritabanını okuma ve doğrulama katmanı.
+- `nazar-core`: tarama alan modeli ve dosya tarama orkestrasyonu.
+- `nazar-protocol`: dile bağımsız, sürümlü IPC veri tipleri.
+- `nazar-agent`: GUI'den ayrı çalışan Agent süreci.
+- `nazar-threat-db`: tehdit veritabanını okuma ve doğrulama katmanı.
 
 Tamamlanma kapısı: Agent sağlık isteğine yanıt verir; bozuk ve bilinmeyen IPC mesajlarını güvenli biçimde reddeder.
 
@@ -56,7 +56,7 @@ firewall veya VPN kapılarını tamamlamaz.
 
 ## M3 — İmzalı tehdit veritabanı
 
-- Sürüm, oluşturma zamanı, kaynak kökeni ve imza sayısı içeren Ergenekon paket formatını oluştur.
+- Sürüm, oluşturma zamanı, kaynak kökeni ve imza sayısı içeren Nazar paket formatını oluştur.
 - Paketleri istemci dışında tutulan Ed25519 anahtarıyla imzala.
 - `staging -> verification -> activation -> rollback` güncelleme akışını uygula.
 
@@ -94,7 +94,7 @@ kullanmaz.
 
 Her platform modülü ayrı tehdit modeli, yetki incelemesi, performans testi ve geri alma planıyla yayımlanır.
 
-## M7 — Ergenekon zekâsı
+## M7 — Nazar Zekâsı
 
 - Statik ve davranışsal özellik çıkarımı.
 - Yerel sezgisel puanlama ve isteğe bağlı bulut itibarı.

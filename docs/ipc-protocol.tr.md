@@ -1,14 +1,14 @@
-# Ergenekon yerel IPC protokolü
+# Nazar yerel IPC protokolü
 
 [English](ipc-protocol.en.md)
 
-Bu belge masaüstü uygulaması ile ayrı Ergenekon Agent süreci arasındaki yerel
+Bu belge masaüstü uygulaması ile ayrı Nazar Agent süreci arasındaki yerel
 iletişim sözleşmesini tanımlar.
 
 ## Mevcut taşıma katmanı
 
 Agent, platformlar arası yerel soket soyutlaması kullanır. Windows'ta bu katman yerel
-named pipe üzerinde çalışır. Uç nokta adları `ergenekon-` öneki, küçük ASCII
+named pipe üzerinde çalışır. Uç nokta adları `nazar-` öneki, küçük ASCII
 harfleri, rakamlar ve tire ile sınırlıdır.
 
 ## Mesaj çerçevesi

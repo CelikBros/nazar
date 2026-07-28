@@ -1,4 +1,4 @@
-# Ergenekon tehdit veritabanı güncelleme güven tasarımı
+# Nazar tehdit veritabanı güncelleme güven tasarımı
 
 [English](threat-database-update-trust.en.md)
 
@@ -12,7 +12,7 @@
 
 ## Amaç ve değişmezler
 
-Ergenekon `.etdb` paketi, tarama motorunun kullandığı imzalı ve sürümlü tehdit verisi
+Nazar `.etdb` paketi, tarama motorunun kullandığı imzalı ve sürümlü tehdit verisi
 ürünü olarak kalır. Production güncelleme metadata'sı; bu ürünün çevresine repository
 kimlik doğrulaması, güncellik, anahtar rotasyonu ve kesin hedef seçimi ekler; `.etdb`
 formatının yerini almaz veya onu sessizce yeniden yazmaz.
@@ -24,22 +24,22 @@ Production tasarımının değişmezleri şunlardır:
 2. Etkinleştirmeden önce hem güncelleme metadata'sı hem `.etdb` paketi doğrulanır.
 3. Metadata; kesin paket baytlarını hedef yolu, uzunluk ve SHA-256 digest'iyle tanımlar.
    Digest, ayrıştırma veya yeniden serileştirmeden önce hesaplanır.
-4. Paketin katı kanonik şema ve Ed25519 doğrulaması zorunlu kalır. Ergenekon sürümü ve
+4. Paketin katı kanonik şema ve Ed25519 doğrulaması zorunlu kalır. Nazar sürümü ve
    `releaseSequence` için metadata değerleri doğrulanmış paketle aynı olmalıdır.
 5. İmzalama private key'leri, üçüncü taraf kimlik bilgileri ve ham toplama pipeline'ları
    istemci yazılımında hiçbir zaman bulunmaz.
 6. Güvenilen kökleri, kabul edilmiş metadata'yı, active/fallback paket kimliklerini veya
-   yayın high-watermark'ını yalnız ayrıcalıklı Ergenekon servisi değiştirebilir.
+   yayın high-watermark'ını yalnız ayrıcalıklı Nazar servisi değiştirebilir.
 7. Eksik, bozuk, süresi dolmuş, tutarsız ya da belirsiz biçimde kurtarılmış güncelleme
    durumu hiçbir pakete yetki vermez.
 
 Production repository istemcisi, uyumlu ve bağımsız olarak incelenmiş bir TUF uygulaması
-ve repository formatı kullanmalıdır. Ergenekon'a özel bir yaklaşım, ilgili specification
+ve repository formatı kullanmalıdır. Nazar'a özel bir yaklaşım, ilgili specification
 ve birlikte çalışabilirlik testlerini geçmeden TUF uyumlu olarak adlandırılmamalıdır.
 
 ## İki doğrulama katmanı
 
-### Ergenekon payload katmanı
+### Nazar payload katmanı
 
 Mevcut `.etdb` formatı ve domain-separated Ed25519 imzası içerik düzeyinde bir güvenlik
 sınırı sağlar. Katı ayrıştırma; bilinmeyen alanları, yinelenen hash'leri, kanonik olmayan
@@ -60,7 +60,7 @@ sürümlüdür ve süre sonuna sahiptir.
 | Rol | Sorumluluk | Anahtar yaklaşımı |
 | --- | --- | --- |
 | `root` | Rol anahtarlarını, threshold'ları, algoritmaları ve gelecek root sürümlerini yetkilendirir | Offline, bağımsız sahiplerde tutulan threshold anahtarları |
-| `targets` | Kesin `.etdb` yollarını, uzunluklarını, digest'lerini ve Ergenekon yayın niteliklerini yetkilendirir | Online repository'den yalıtılmış threshold politikası |
+| `targets` | Kesin `.etdb` yollarını, uzunluklarını, digest'lerini ve Nazar yayın niteliklerini yetkilendirir | Online repository'den yalıtılmış threshold politikası |
 | `snapshot` | Hedef metadata sürümleri ve digest'lerinden oluşan tek bir tutarlı kümeyi bağlar | Ayrı online imzalama yetkisi |
 | `timestamp` | En yeni snapshot'ı bağlar ve istemcilere kısa ömürlü güncellik kanıtı verir | Ayrı, sık döndürülen online anahtar ve kısa süre sonu |
 
@@ -125,7 +125,7 @@ Ayrıcalıklı servis en az şunları içeren kalıcı bir yayın durumuna sahip
 - durum şema sürümü ve generation;
 - güvenilen root sürümü ve root metadata'sının kesin digest'i;
 - kabul edilmiş en yüksek timestamp, snapshot ve targets metadata sürümleri;
-- kabul edilmiş en yüksek Ergenekon `releaseSequence` değeri;
+- kabul edilmiş en yüksek Nazar `releaseSequence` değeri;
 - kesin active ve isteğe bağlı fallback paket kimlikleri;
 - kabul edilmiş paket imzalama politikası kimliği ve digest'i; ve
 - açıksa mevcut etkinleştirme transaction kimliği ve phase'i.
@@ -232,7 +232,7 @@ kontroller etkin koruma olarak sunulmamalıdır.
 
 Production güncelleme sınırı yalnız şunlardan sonra tamamlanmış sayılır:
 
-- seçilen TUF istemcisi resmi testleri ve Ergenekon negative/birlikte çalışabilirlik
+- seçilen TUF istemcisi resmi testleri ve Nazar negative/birlikte çalışabilirlik
   testlerini geçtiğinde;
 - root, targets, snapshot, timestamp ve paket anahtarı ceremony'leri ile incident
   prosedürleri incelenip uygulandığında;
@@ -247,5 +247,5 @@ Production güncelleme sınırı yalnız şunlardan sonra tamamlanmış sayılı
 ## Kaynaklar
 
 - [The Update Framework specification](https://theupdateframework.github.io/specification/)
-- [Ergenekon tehdit veritabanı paket formatı](threat-database-format.tr.md)
-- [Ergenekon tehdit modeli](threat-model.tr.md)
+- [Nazar tehdit veritabanı paket formatı](threat-database-format.tr.md)
+- [Nazar tehdit modeli](threat-model.tr.md)

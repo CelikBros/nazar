@@ -1,7 +1,7 @@
-use ergenekon_ipc_client::{
+use nazar_ipc_client::{
     AgentClient, ClientError, RESPONSE_IDLE_TIMEOUT_MS, SCAN_OPERATION_TIMEOUT_MS,
 };
-use ergenekon_protocol::{
+use nazar_protocol::{
     AgentResponse, ErrorCode, HealthResponse, MAX_SCAN_DURATION_MS, ScanProgressResponse,
     ScanReportResponse,
 };
@@ -26,7 +26,7 @@ use crate::database_runtime::{
     trusted_database_package_sha256, trusted_database_public_key_hex,
 };
 
-const AGENT_SIDECAR_NAME: &str = "ergenekon-agent-sidecar";
+const AGENT_SIDECAR_NAME: &str = "nazar-agent-sidecar";
 const AGENT_READY_ATTEMPTS: usize = 50;
 const AGENT_READY_WAIT: Duration = Duration::from_millis(50);
 
@@ -596,7 +596,7 @@ impl AgentRuntime {
         let deadline_scan_id = scan_id.clone();
         let deadline_selected_path = selected_path.clone();
         let deadline_watchdog = thread::Builder::new()
-            .name("ergenekon-scan-deadline".to_owned())
+            .name("nazar-scan-deadline".to_owned())
             .spawn(move || {
                 watch_scan_deadline(
                     deadline_receiver,
@@ -666,7 +666,7 @@ impl AgentRuntime {
         let worker_deadline_sender = deadline_sender.clone();
         let worker_deadline_watchdog = Arc::clone(&deadline_watchdog);
         let worker = thread::Builder::new()
-            .name("ergenekon-desktop-scan".to_owned())
+            .name("nazar-desktop-scan".to_owned())
             .spawn(move || {
                 let remaining_scan_duration_ms = {
                     let mut state = state.lock().expect("Agent runtime lock poisoned");
@@ -1186,7 +1186,7 @@ impl ScanJob {
 }
 
 fn scan_command_result(
-    response: ergenekon_protocol::ResponseEnvelope,
+    response: nazar_protocol::ResponseEnvelope,
     selected_path: String,
 ) -> ScanCommandResult {
     match response.response {
@@ -1624,7 +1624,7 @@ fn cleanup_failed_spawn(
 }
 
 fn spawn_agent(app: &AppHandle) -> Result<AgentProcess, AgentSpawnError> {
-    let endpoint = format!("ergenekon-agent-{}-{}", std::process::id(), random_hex(8)?);
+    let endpoint = format!("nazar-agent-{}-{}", std::process::id(), random_hex(8)?);
     let token = random_hex(32)?;
     let database_root = database_store_root(app)?
         .into_os_string()
@@ -1707,7 +1707,7 @@ mod tests {
         remaining_duration_millis, scan_command_result, settle_scan_worker_outcome,
         timed_out_scan_result, watch_scan_deadline,
     };
-    use ergenekon_protocol::{
+    use nazar_protocol::{
         AgentResponse, ErrorCode, ErrorResponse, MAX_SCAN_DURATION_MS, PROTOCOL_VERSION,
         ResponseEnvelope, ScanReportResponse,
     };
@@ -1752,9 +1752,9 @@ mod tests {
         }
     }
 
-    fn test_client(pid: u32) -> ergenekon_ipc_client::AgentClient {
-        ergenekon_ipc_client::AgentClient::new(
-            format!("ergenekon-runtime-test-{pid}"),
+    fn test_client(pid: u32) -> nazar_ipc_client::AgentClient {
+        nazar_ipc_client::AgentClient::new(
+            format!("nazar-runtime-test-{pid}"),
             "00".repeat(32),
             Some(pid),
         )
@@ -1828,7 +1828,7 @@ mod tests {
                 state: super::ScanCommandState::CancelledByUser,
                 selected_path: Some("C:\\fixture.txt".to_owned()),
                 report: None,
-                error_code: Some(ergenekon_protocol::ErrorCode::ScanCancelled),
+                error_code: Some(nazar_protocol::ErrorCode::ScanCancelled),
                 database_trust_mode: None,
             }),
         );
@@ -2965,7 +2965,7 @@ mod tests {
             ScanJobState::CancellationPendingRegistration
         ));
 
-        let should_forward = job.record_progress(ergenekon_protocol::ScanProgressResponse {
+        let should_forward = job.record_progress(nazar_protocol::ScanProgressResponse {
             scan_id: "ui-scan-starting".to_owned(),
             target: "C:\\fixture.txt".to_owned(),
             current_path: None,
@@ -3070,8 +3070,8 @@ mod tests {
     #[test]
     fn shutdown_detaches_the_agent_and_is_idempotent() {
         let runtime = AgentRuntime::default();
-        let client = ergenekon_ipc_client::AgentClient::new(
-            "ergenekon-shutdown-test".to_owned(),
+        let client = nazar_ipc_client::AgentClient::new(
+            "nazar-shutdown-test".to_owned(),
             "00".repeat(32),
             Some(42),
         )

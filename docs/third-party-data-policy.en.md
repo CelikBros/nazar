@@ -2,7 +2,7 @@
 
 [Türkçe](third-party-data-policy.tr.md)
 
-Ergenekon does not use third-party engines as its product engine. Hashes, rules,
+Nazar does not use third-party engines as its product engine. Hashes, rules,
 metadata, and classifications from suitable sources are inputs to our own validation
 and compilation pipeline.
 
@@ -25,7 +25,7 @@ No record enters the release database without these fields:
 1. `raw`: The source response without modification; never distributed to clients.
 2. `staged`: Normalized records that pass schema and license checks.
 3. `verified`: Records that pass automated and, when required, human review.
-4. `release`: Package compiled to the Ergenekon format and signed offline.
+4. `release`: Package compiled to the Nazar format and signed offline.
 
 ## Source rules
 

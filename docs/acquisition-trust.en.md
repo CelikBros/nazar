@@ -4,7 +4,7 @@
 
 ## Scope
 
-This contract authenticates the hand-off from a private collector to Ergenekon's
+This contract authenticates the hand-off from a private collector to Nazar's
 isolated threat-data infrastructure. It does not download provider data, expose an API
 credential field, execute a provider engine or rule, classify an artifact as malicious,
 or authorize a client release. Real collectors, raw provider data, samples,
@@ -46,10 +46,19 @@ The collector registry has its own monotonically increasing sequence, previous-r
 digest, validity window, and pinned-root checkpoint. A stale, expired, incorrectly
 signed, or rollback registry fails closed.
 
+Acquisition wire v1 also freezes the exact collector-registry domain
+`ergenekon-collector-key-registry-v1` and acquisition-envelope domain
+`ergenekon-acquisition-envelope-v1`. Each ASCII domain is followed by one NUL byte
+(`0x00`) before the canonical fields. They are compatibility identities rather than
+current product branding; altering either requires a new acquisition wire version and
+newly signed artifacts.
+
 ### Source-policy canonical v1
 
-The exact v1 byte order is: the NUL-terminated domain
-`ergenekon-source-registry-v1`, schema `u16`, source count `u32`, every canonicalized
+The exact v1 byte order uses the frozen legacy domain
+`ergenekon-source-registry-v1`. The Nazar rename intentionally preserves these signed
+bytes; changing the domain requires a new schema version. It is followed by schema
+`u16`, source count `u32`, every canonicalized
 source, license-decision count `u32`, then every canonicalized license decision. A
 source is `source_id`, `display_name`, state `u8`, priority `u16`, adapter count and
 each `(tool_id, version)`, then data-class count and each class `u8`. A decision is

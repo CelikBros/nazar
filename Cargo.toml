@@ -1,12 +1,12 @@
 [workspace]
 members = [
-    "crates/ergenekon-agent",
-    "crates/ergenekon-core",
-    "crates/ergenekon-ipc-client",
-    "crates/ergenekon-protocol",
-    "crates/ergenekon-threat-db",
+    "crates/nazar-agent",
+    "crates/nazar-core",
+    "crates/nazar-ipc-client",
+    "crates/nazar-protocol",
+    "crates/nazar-threat-db",
     "src-tauri",
-    "tools/ergenekon-db-builder",
+    "tools/nazar-db-builder",
 ]
 resolver = "3"
 
@@ -15,7 +15,7 @@ version = "0.1.0"
 authors = ["CELIKBROS"]
 edition = "2024"
 license = "MPL-2.0"
-repository = "https://github.com/celikbros/ergenekon"
+repository = "https://github.com/celikbros/nazar"
 
 [workspace.dependencies]
 ed25519-dalek = "2.2"

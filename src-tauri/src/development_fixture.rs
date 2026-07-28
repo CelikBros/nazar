@@ -13,13 +13,13 @@ pub const DATABASE_PACKAGE: &[u8] =
     include_bytes!("../../examples/development/development-sample-1.etdb");
 pub const SAMPLE_FILE: &[u8] = include_bytes!("../../examples/development/sample-scan-file.txt");
 pub const SAMPLE_FILE_SHA256: &str =
-    "6ded1c6164e7a9e0e02f61475100602cfffb2a5b857f10f40f44469fb6dd709b";
+    "92e333f0e1039c7a8b08139b254a47c28d044bb0654d438dd3435c68d62a9ea7";
 const SAMPLE_FILE_PREFIX: &str = "harmless-scan-";
 const SAMPLE_FILE_SUFFIX: &str = ".txt";
 const MAX_CACHED_SAMPLES: usize = 8;
 
 pub fn is_available() -> bool {
-    env!("ERGENEKON_RELEASE_CHANNEL") == "development"
+    env!("NAZAR_RELEASE_CHANNEL") == "development"
 }
 
 pub fn materialize_sample_file(app: &AppHandle) -> Result<PathBuf, String> {
@@ -218,10 +218,9 @@ mod tests {
     fn cache_cleanup_leaves_room_for_one_new_sample_and_preserves_other_files() {
         let mut random = [0_u8; 12];
         getrandom::fill(&mut random).expect("test directory identity should be random");
-        let directory = TestDirectory(env::temp_dir().join(format!(
-            "ergenekon-fixture-prune-test-{}",
-            hex::encode(random)
-        )));
+        let directory = TestDirectory(
+            env::temp_dir().join(format!("nazar-fixture-prune-test-{}", hex::encode(random))),
+        );
         fs::create_dir(&directory.0).expect("test directory should be created");
 
         for index in 0..(MAX_CACHED_SAMPLES + 2) {

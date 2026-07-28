@@ -1,4 +1,4 @@
-# Ergenekon güncel geliştirme durumu
+# Nazar güncel geliştirme durumu
 
 [English](status.en.md)
 
@@ -18,7 +18,7 @@ Son güncelleme: 17 Temmuz 2026
   baytları üzerinde SHA-256 kimliği sağlayan imzalı paket okuyucusu.
 - Katı kaynak/lisans ve normalize-gösterge sözleşmeleri, deterministik yayın hazırlığı ve
   özel anahtar kabul etmeyen harici imzalama arayüzü bulunan ağ erişimsiz
-  `ergenekon-db-builder` sınırı. Bu bir build altyapısıdır; production feed veya imzalama
+  `nazar-db-builder` sınırı. Bu bir build altyapısıdır; production feed veya imzalama
   servisi değildir. Ayrıntılar için
   [tehdit verisi üretim hattına](threat-data-pipeline.tr.md) bakın.
 - Kesin artifact kökenini koruyan ve yalnızca inceleme-gerekli adaylar üreten, sınırlı ve
@@ -48,7 +48,7 @@ Son güncelleme: 17 Temmuz 2026
   ve store düzeyinde son-bilinen-iyi rollback primitive'i. Agent yeniden başlatma hatası
   henüz uçtan uca otomatik rollback transaction'ı değildir.
 - Windows named pipe için korumalı sahip DACL'i, eş süreç PID sorgusu ve kullanıcı SID eşleştirmesi.
-- Ayrı `ergenekon-ipc-client` crate'i ve Tauri tarafında beklenen Agent PID doğrulaması.
+- Ayrı `nazar-ipc-client` crate'i ve Tauri tarafında beklenen Agent PID doğrulaması.
 - Tauri sidecar hazırlama akışı; geliştirme ve paketleme öncesinde Agent binary'si hedef triple adına kopyalanır.
 - Masaüstü arayüzünde Agent durum okuma ile native dosya ve klasör seçimi.
 - Masaüstünün yönettiği kuyrukta, çalışıyor, tamamlandı, iptal edildi, zaman aşımına
@@ -91,9 +91,9 @@ Son güncelleme: 17 Temmuz 2026
   tarama, veritabanı/Agent kimliği, sabit kabuk overflow'u ve temiz masaüstü/Agent
   kapanışını doğrulayan paketli Windows GUI smoke betiği.
 - Ana Sayfa ve Tarama çalışma alanları sabit; mevcut duruma göre tek ana eylem sunan,
-  Güvenlik, Ağ ve Gizlilik, Ergenekon Zekâsı, Etkinlik Merkezi ve Yol Haritası katalog
+  Güvenlik, Ağ ve Gizlilik, Nazar Zekâsı, Etkinlik Merkezi ve Yol Haritası katalog
   sayfalarına sahip yumuşak masaüstü komuta merkezi.
-- M0–M7 güvenlik kapıları ile tehdit veritabanı, algılama derinliği, gerçek zamanlı koruma, karantina, firewall, VPN, etkinlik kapsamı ve Ergenekon zekâsını görünür tutan; planlanan hiçbir modülü etkin koruma gibi sunmayan sürümlü ürün kataloğu.
+- M0–M7 güvenlik kapıları ile tehdit veritabanı, algılama derinliği, gerçek zamanlı koruma, karantina, firewall, VPN, etkinlik kapsamı ve Nazar Zekâsı'nı görünür tutan; planlanan hiçbir modülü etkin koruma gibi sunmayan sürümlü ürün kataloğu.
 - Kullanıcıya dönük bütün yetenekleri dört görünür ürün alanından birine bağlayan derleme
   zamanı tamlık koruması; vaat edilen bir yeteneğin arayüzden çıkarılması TypeScript
   derlemesini başarısız yapar.

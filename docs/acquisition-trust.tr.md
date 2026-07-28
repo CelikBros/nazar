@@ -4,7 +4,7 @@
 
 ## Kapsam
 
-Bu sözleşme, özel bir collector'dan Ergenekon'un izole tehdit-verisi altyapısına yapılan
+Bu sözleşme, özel bir collector'dan Nazar'ın izole tehdit-verisi altyapısına yapılan
 teslimi doğrular. Sağlayıcı verisi indirmez, API kimlik bilgisi alanı açmaz, sağlayıcı
 motoru veya kuralı çalıştırmaz, bir artifact'i zararlı olarak sınıflandırmaz ve istemci
 yayınına yetki vermez. Gerçek collector'lar, ham sağlayıcı verileri, örnekler,
@@ -44,10 +44,19 @@ Collector registry'si ayrıca monoton artan sıra, önceki-registry digest'i, ge
 aralığı ve pinned-root checkpoint'i taşır. Eski, süresi dolmuş, yanlış imzalı veya geri
 alınmış registry varsayılan-red ile reddedilir.
 
+Edinim wire v1 ayrıca kesin collector-registry domain'i
+`ergenekon-collector-key-registry-v1` ile edinim-zarfı domain'i
+`ergenekon-acquisition-envelope-v1` değerlerini dondurur. Her ASCII domain'i kanonik
+alanlardan önce tek NUL baytı (`0x00`) ile sonlanır. Bunlar güncel ürün markası değil
+uyumluluk kimlikleridir; herhangi birinin değiştirilmesi yeni edinim wire sürümü ve
+yeniden imzalanmış artifact'ler gerektirir.
+
 ### Kaynak-policy kanonik v1
 
-Kesin v1 bayt sırası şöyledir: NUL ile biten `ergenekon-source-registry-v1` domain'i,
-şema `u16`, kaynak sayısı `u32`, kanonikleştirilmiş her kaynak, lisans-kararı sayısı
+Kesin v1 bayt sırası, dondurulmuş legacy `ergenekon-source-registry-v1` domain'ini
+kullanır. Nazar yeniden adlandırması imzalanmış bu baytları bilinçli olarak korur;
+domain değişikliği yeni şema sürümü gerektirir. Ardından şema `u16`, kaynak sayısı
+`u32`, kanonikleştirilmiş her kaynak, lisans-kararı sayısı
 `u32`, ardından kanonikleştirilmiş her lisans kararı. Bir kaynak; `source_id`,
 `display_name`, durum `u8`, öncelik `u16`, adapter sayısı ve her `(tool_id, version)`,
 sonra veri-sınıfı sayısı ve her sınıf `u8` alanlarından oluşur. Bir karar;

@@ -1,4 +1,4 @@
-# Ergenekon
+# Nazar
 
 [Türkçe](README.tr.md) | [English](README.en.md)
 

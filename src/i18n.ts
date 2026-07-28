@@ -12,7 +12,7 @@ const tr = {
   navActivity: "Etkinlik Merkezi",
   navSecurity: "Güvenlik",
   navNetwork: "Ağ ve Gizlilik",
-  navIntelligence: "Ergenekon Zekâsı",
+  navIntelligence: "Nazar Zekâsı",
   productNavigationGroup: "Koruma alanları",
   roadmapNavigationGroup: "Ürün planı",
   unprivilegedInterface: "Yerel ve kullanıcı kontrollü",
@@ -59,11 +59,11 @@ const tr = {
   statusSetupRequired: "Kurulum gerekli",
   statusDatabaseRequiredTitle: "Taramaya başlamak için veritabanı gerekli",
   statusDatabaseRequiredDescription:
-    "Ergenekon, seçilen dosyaları bilinen zararlı dosyaların SHA-256 değerleriyle karşılaştırmak için imzalı bir hash veritabanı gerektirir. Bu, gerçek zamanlı koruma sağlamaz.",
+    "Nazar, seçilen dosyaları bilinen zararlı dosyaların SHA-256 değerleriyle karşılaştırmak için imzalı bir hash veritabanı gerektirir. Bu, gerçek zamanlı koruma sağlamaz.",
   statusScanReady: "Sınırlı hash taraması açık",
   statusScanReadyTitle: "Dosyaları bilinen hashlerle karşılaştırın",
   statusScanReadyDescription:
-    "Bir dosya veya klasör seçin. Ergenekon, her uygun dosyanın SHA-256 değerini etkin veritabanında arar.",
+    "Bir dosya veya klasör seçin. Nazar, her uygun dosyanın SHA-256 değerini etkin veritabanında arar.",
   statusDemoReady: "Motor demosu hazır",
   statusDemoReadyTitle: "Zararsız motor testi kullanıma hazır",
   statusDemoReadyDescription:
@@ -71,7 +71,7 @@ const tr = {
   statusAttention: "Dikkat gerekiyor",
   statusOfflineTitle: "Tarama hizmeti kullanılamıyor",
   statusOfflineDescription:
-    "Şu anda tarama başlatılamıyor. Yeniden deneyin; sorun sürerse Ergenekon'u kapatıp açın.",
+    "Şu anda tarama başlatılamıyor. Yeniden deneyin; sorun sürerse Nazar'ı kapatıp açın.",
   statusOfflineHint: "Tarama hizmetini yeniden kontrol edin",
   statusDatabaseErrorTitle: "Tehdit veritabanı kullanılamıyor",
   statusDatabaseErrorDescription:
@@ -101,7 +101,7 @@ const tr = {
   scanWorkspace: "Dosya taraması",
   scanWorkspaceTitle: "Dosya ve klasör taraması",
   scanWorkspaceIntro:
-    "Ergenekon, seçtiğiniz dosyaların SHA-256 hashlerini yerel olarak hesaplar ve etkin veritabanındaki bilinen hashlerle karşılaştırır.",
+    "Nazar, seçtiğiniz dosyaların SHA-256 hashlerini yerel olarak hesaplar ve etkin veritabanındaki bilinen hashlerle karşılaştırır.",
   scanControlEyebrow: "Tarama hedefi",
   scanControlTitle: "Ne taramak istiyorsunuz?",
   agentVersion: "Tarama hizmeti sürümü",
@@ -162,7 +162,7 @@ const tr = {
   viewRoadmapDetail: "Yol haritası ayrıntısı",
   intelligenceBoundaryTitle: "AI destekli; AI'ya bağımlı değil",
   intelligenceBoundaryDescription:
-    "Ergenekon Zekâsı M7 için planlanmıştır. İmza, kural ve davranış kanıtlarını açıklanabilir bir risk puanında birleştirecek; tek başına dosya silme kararı vermeyecektir.",
+    "Nazar Zekâsı M7 için planlanmıştır. İmza, kural ve davranış kanıtlarını açıklanabilir bir risk puanında birleştirecek; tek başına dosya silme kararı vermeyecektir.",
   moduleCount: "{count} modül",
   moduleScannerName: "Tarama Motoru",
   moduleScannerDescription: "İsteğe bağlı tam SHA-256 eşleştirmesi",
@@ -174,7 +174,7 @@ const tr = {
   moduleVpnDescription: "Güvenli bağlantı ve ağ gizliliği",
   openRoadmap: "Tüm yol haritası",
   roadmapEyebrow: "M0 → M7 güvenlik kapıları",
-  roadmapTitle: "Ergenekon ürün yol haritası",
+  roadmapTitle: "Nazar ürün yol haritası",
   roadmapIntro:
     "Çalışan temeli, sıradaki algılama işlerini ve planlanan koruma katmanlarını aynı güvenlik sırasıyla gösterir.",
   roadmapTruthNote:
@@ -216,13 +216,13 @@ const tr = {
   roadmapM4Gate: "Arayüz başarılı ve başarısız bütün Agent durumlarını doğru gösterir.",
   roadmapM5Title: "Algılama derinliği",
   roadmapM5Summary:
-    "Ergenekon byte-pattern motoru, PE/ELF/Mach-O, arşiv ve belge analizi ile doğruluk ve performans kapıları.",
+    "Nazar byte-pattern motoru, PE/ELF/Mach-O, arşiv ve belge analizi ile doğruluk ve performans kapıları.",
   roadmapM5Gate: "Yanlış pozitif, kaçırma ve performans kıyasları sürüm kapısını geçer.",
   roadmapM6Title: "Platform koruması",
   roadmapM6Summary:
     "Windows ile başlayan gerçek zamanlı koruma ve karantina; ortak politika motoru, firewall adaptörleri ve denetlenmiş protokol tabanlı VPN.",
   roadmapM6Gate: "Her platform modülü tehdit modeli, yetki, performans ve geri alma incelemesini geçer.",
-  roadmapM7Title: "Ergenekon zekâsı",
+  roadmapM7Title: "Nazar Zekâsı",
   roadmapM7Summary:
     "Statik ve davranışsal özellikler, yerel sezgisel puanlama, isteğe bağlı bulut itibarı ve ölçülebilir model kapıları.",
   roadmapM7Gate: "Model, sabit benign ve malicious doğrulama setinde ölçülmeden koruma katmanı sayılmaz.",
@@ -252,7 +252,7 @@ const tr = {
   roadmapQuarantineDescription: "Güvenli nesne izolasyonu ve denetlenebilir karantina kayıtları",
   roadmapFirewallDescription: "Ortak politika motoru ve Windows WFP ile başlayan adaptörler",
   roadmapVpnDescription: "Yeni protokol tasarlamadan denetlenmiş VPN protokolü yönetimi",
-  roadmapIntelligenceName: "Ergenekon Zekâsı",
+  roadmapIntelligenceName: "Nazar Zekâsı",
   roadmapIntelligenceDescription: "Sezgisel ve davranışsal analiz ile isteğe bağlı bulut itibarı",
   stateFoundation: "Geliştiriliyor",
   statePlanned: "Yol haritası",
@@ -280,10 +280,10 @@ const tr = {
   releaseSequence: "Yayın sırası",
   activeSignatures: "Bilinen hash",
   databaseVersion: "Veritabanı sürümü",
-  loading: "Ergenekon hazırlanıyor",
-  startupErrorTitle: "Ergenekon başlatılamadı",
+  loading: "Nazar hazırlanıyor",
+  startupErrorTitle: "Nazar başlatılamadı",
   startupError: "Yerel tarama bileşenleri başlatılamadı.",
-  startupErrorHint: "Ergenekon'u kapatıp yeniden açın.",
+  startupErrorHint: "Nazar'ı kapatıp yeniden açın.",
   technicalError: "Teknik hata",
   databaseOperationFailed: "Veritabanı işlemi tamamlanamadı.",
   scanOperationFailed: "Tarama tamamlanamadı.",
@@ -325,7 +325,7 @@ const en: Record<keyof typeof tr, string> = {
   navActivity: "Activity Center",
   navSecurity: "Security",
   navNetwork: "Network & Privacy",
-  navIntelligence: "Ergenekon Intelligence",
+  navIntelligence: "Nazar Intelligence",
   productNavigationGroup: "Protection areas",
   roadmapNavigationGroup: "Product plan",
   unprivilegedInterface: "Local and user-controlled",
@@ -372,11 +372,11 @@ const en: Record<keyof typeof tr, string> = {
   statusSetupRequired: "Setup required",
   statusDatabaseRequiredTitle: "A database is required before scanning",
   statusDatabaseRequiredDescription:
-    "Ergenekon requires a signed hash database to compare selected files with SHA-256 hashes of known malicious files. This does not provide real-time protection.",
+    "Nazar requires a signed hash database to compare selected files with SHA-256 hashes of known malicious files. This does not provide real-time protection.",
   statusScanReady: "Limited hash scan available",
   statusScanReadyTitle: "Check files against known hashes",
   statusScanReadyDescription:
-    "Select a file or folder. Ergenekon looks up each eligible file's SHA-256 hash in the active database.",
+    "Select a file or folder. Nazar looks up each eligible file's SHA-256 hash in the active database.",
   statusDemoReady: "Engine demo ready",
   statusDemoReadyTitle: "Harmless engine test is ready",
   statusDemoReadyDescription:
@@ -384,7 +384,7 @@ const en: Record<keyof typeof tr, string> = {
   statusAttention: "Needs attention",
   statusOfflineTitle: "Scanning service is unavailable",
   statusOfflineDescription:
-    "A scan cannot be started right now. Try again; if the problem continues, restart Ergenekon.",
+    "A scan cannot be started right now. Try again; if the problem continues, restart Nazar.",
   statusOfflineHint: "Check the scanning service again",
   statusDatabaseErrorTitle: "Threat database is unavailable",
   statusDatabaseErrorDescription:
@@ -414,7 +414,7 @@ const en: Record<keyof typeof tr, string> = {
   scanWorkspace: "File Scan",
   scanWorkspaceTitle: "File and folder scan",
   scanWorkspaceIntro:
-    "Ergenekon calculates SHA-256 hashes locally for the files you select and compares them with known hashes in the active database.",
+    "Nazar calculates SHA-256 hashes locally for the files you select and compares them with known hashes in the active database.",
   scanControlEyebrow: "Scan target",
   scanControlTitle: "What do you want to scan?",
   agentVersion: "Scanning service version",
@@ -476,7 +476,7 @@ const en: Record<keyof typeof tr, string> = {
   viewRoadmapDetail: "Roadmap details",
   intelligenceBoundaryTitle: "AI-assisted, not AI-dependent",
   intelligenceBoundaryDescription:
-    "Ergenekon Intelligence is planned for M7. It will combine signature, rule, and behavior evidence into an explainable risk score and will not decide to delete files on its own.",
+    "Nazar Intelligence is planned for M7. It will combine signature, rule, and behavior evidence into an explainable risk score and will not decide to delete files on its own.",
   moduleCount: "{count} modules",
   moduleScannerName: "Scanning Engine",
   moduleScannerDescription: "On-demand exact SHA-256 matching",
@@ -488,7 +488,7 @@ const en: Record<keyof typeof tr, string> = {
   moduleVpnDescription: "Secure connectivity and network privacy",
   openRoadmap: "View full roadmap",
   roadmapEyebrow: "M0 → M7 security gates",
-  roadmapTitle: "Ergenekon product roadmap",
+  roadmapTitle: "Nazar product roadmap",
   roadmapIntro:
     "Shows the working foundation, next detection work, and planned protection layers in the same security-gated order.",
   roadmapTruthNote:
@@ -530,13 +530,13 @@ const en: Record<keyof typeof tr, string> = {
   roadmapM4Gate: "The interface reports every successful and failed Agent state accurately.",
   roadmapM5Title: "Detection depth",
   roadmapM5Summary:
-    "Ergenekon's byte-pattern engine, PE/ELF/Mach-O, archive and document analysis, with accuracy and performance gates.",
+    "Nazar's byte-pattern engine, PE/ELF/Mach-O, archive and document analysis, with accuracy and performance gates.",
   roadmapM5Gate: "False-positive, miss-rate, and performance benchmarks pass the release gate.",
   roadmapM6Title: "Platform protection",
   roadmapM6Summary:
     "Windows-first real-time protection and quarantine; shared policy engine, firewall adapters, and VPN management over an audited protocol.",
   roadmapM6Gate: "Every platform module passes threat-model, privilege, performance, and rollback reviews.",
-  roadmapM7Title: "Ergenekon intelligence",
+  roadmapM7Title: "Nazar Intelligence",
   roadmapM7Summary:
     "Static and behavioral features, local heuristic scoring, optional cloud reputation, and measurable model gates.",
   roadmapM7Gate: "A model is not a protection layer until measured against fixed benign and malicious validation sets.",
@@ -566,7 +566,7 @@ const en: Record<keyof typeof tr, string> = {
   roadmapQuarantineDescription: "Safe object isolation and auditable quarantine records",
   roadmapFirewallDescription: "Shared policy engine and adapters beginning with Windows WFP",
   roadmapVpnDescription: "Audited VPN protocol management without inventing a new protocol",
-  roadmapIntelligenceName: "Ergenekon Intelligence",
+  roadmapIntelligenceName: "Nazar Intelligence",
   roadmapIntelligenceDescription: "Heuristic and behavioral analysis with optional cloud reputation",
   stateFoundation: "In development",
   statePlanned: "Roadmap",
@@ -594,10 +594,10 @@ const en: Record<keyof typeof tr, string> = {
   releaseSequence: "Release sequence",
   activeSignatures: "Known hashes",
   databaseVersion: "Database version",
-  loading: "Preparing Ergenekon",
-  startupErrorTitle: "Ergenekon could not start",
+  loading: "Preparing Nazar",
+  startupErrorTitle: "Nazar could not start",
   startupError: "Local scanning components could not initialize.",
-  startupErrorHint: "Close and reopen Ergenekon.",
+  startupErrorHint: "Close and reopen Nazar.",
   technicalError: "Technical error",
   databaseOperationFailed: "The database operation could not be completed.",
   scanOperationFailed: "The scan could not be completed.",
@@ -630,10 +630,21 @@ const en: Record<keyof typeof tr, string> = {
 const translations = { tr, en };
 
 export type TranslationKey = keyof typeof tr;
+export const LANGUAGE_STORAGE_KEY = "nazar.language";
+const LEGACY_LANGUAGE_STORAGE_KEY = "ergenekon.language";
 
 export function detectLanguage(): Language {
-  const savedLanguage = window.localStorage.getItem("ergenekon.language");
+  const savedLanguage = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
   if (savedLanguage === "tr" || savedLanguage === "en") return savedLanguage;
+
+  // Migrate the pre-rename preference once, then keep only the Nazar key.
+  // Yeniden adlandırma öncesindeki tercihi bir kez taşı, ardından yalnız Nazar anahtarını tut.
+  const legacyLanguage = window.localStorage.getItem(LEGACY_LANGUAGE_STORAGE_KEY);
+  if (legacyLanguage === "tr" || legacyLanguage === "en") {
+    window.localStorage.setItem(LANGUAGE_STORAGE_KEY, legacyLanguage);
+    window.localStorage.removeItem(LEGACY_LANGUAGE_STORAGE_KEY);
+    return legacyLanguage;
+  }
   return window.navigator.language.toLowerCase().startsWith("tr") ? "tr" : "en";
 }
 

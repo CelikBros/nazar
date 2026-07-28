@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "releaseSequence": 1,
+  "version": "synthetic-v1",
+  "createdAtUnix": 200,
+  "compiler": {
+    "toolId": "nazar-db-builder",
+    "version": "v1"
+  },
+  "sourceCommit": "synthetic-example"
+}

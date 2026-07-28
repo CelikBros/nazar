@@ -3,7 +3,7 @@
 [Türkçe](README.tr.md)
 
 This directory contains a harmless, reproducible end-to-end test fixture for the
-Ergenekon development preview. It is not malware, a threat feed, or a production
+Nazar development preview. It is not malware, a threat feed, or a production
 signature package.
 
 ## Contents

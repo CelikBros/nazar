@@ -1,4 +1,4 @@
-use ergenekon_threat_db::{
+use nazar_threat_db::{
     DatabaseReleaseSummary, PackageVerifier, StoreError, ThreatDatabaseStore, VerifiedDatabase,
 };
 use serde::Serialize;
@@ -13,11 +13,11 @@ use tauri::{AppHandle, Manager, async_runtime};
 use tauri_plugin_dialog::DialogExt;
 
 const MAX_SELECTED_PACKAGE_BYTES: u64 = 256 * 1024 * 1024;
-const DATABASE_PUBLIC_KEY_HEX: &str = env!("ERGENEKON_DATABASE_PUBLIC_KEY_HEX");
-const DATABASE_TRUST_CHANNEL: &str = env!("ERGENEKON_RELEASE_CHANNEL");
-const SMOKE_DATA_ROOT_ENV: &str = "ERGENEKON_SMOKE_DATA_ROOT";
+const DATABASE_PUBLIC_KEY_HEX: &str = env!("NAZAR_DATABASE_PUBLIC_KEY_HEX");
+const DATABASE_TRUST_CHANNEL: &str = env!("NAZAR_RELEASE_CHANNEL");
+const SMOKE_DATA_ROOT_ENV: &str = "NAZAR_SMOKE_DATA_ROOT";
 const DEVELOPMENT_FIXTURE_PACKAGE_SHA256: &str =
-    "f898988a156910b8df9cb46ccfdd008682095231031e0c29a3c4dcadff7972ad";
+    "ca95dd1b0d2bd7778ee44a8b5cb28f6ded8ac7a1cd4be8fe6ca7bff7ee0b312e";
 
 #[derive(Debug, Default)]
 pub struct DatabaseRuntime {
@@ -268,8 +268,8 @@ pub async fn pick_database_package(app: AppHandle) -> Result<Option<PathBuf>, St
     let (tx, mut rx) = async_runtime::channel(1);
     app.dialog()
         .file()
-        .set_title("Select Ergenekon threat database / Ergenekon tehdit veritabanı seçin")
-        .add_filter("Ergenekon Threat Database", &["etdb", "json"])
+        .set_title("Select Nazar threat database / Nazar tehdit veritabanı seçin")
+        .add_filter("Nazar Threat Database", &["etdb", "json"])
         .pick_file(move |selection| {
             let _ = tx.blocking_send(selection);
         });
@@ -561,10 +561,10 @@ mod tests {
         #[cfg(windows)]
         {
             assert!(smoke_root_path_is_allowed(std::path::Path::new(
-                r"C:\tmp\ergenekon-smoke"
+                r"C:\tmp\nazar-smoke"
             )));
             assert!(!smoke_root_path_is_allowed(std::path::Path::new(
-                r"\\server\share\ergenekon-smoke"
+                r"\\server\share\nazar-smoke"
             )));
             assert!(!smoke_root_path_is_allowed(std::path::Path::new(
                 r"C:\tmp\..\normal-data"
@@ -573,7 +573,7 @@ mod tests {
         #[cfg(not(windows))]
         {
             assert!(smoke_root_path_is_allowed(std::path::Path::new(
-                "/tmp/ergenekon-smoke"
+                "/tmp/nazar-smoke"
             )));
             assert!(!smoke_root_path_is_allowed(std::path::Path::new(
                 "/tmp/../normal-data"

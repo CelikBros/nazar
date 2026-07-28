@@ -10,7 +10,7 @@ const targetDirName = mode === "release" ? "release" : "debug";
 const cargoTargetRoot = process.env.CARGO_TARGET_DIR
   ? resolve(rootDir, process.env.CARGO_TARGET_DIR)
   : join(rootDir, "target");
-const cargoArgs = ["build", "-p", "ergenekon-agent"];
+const cargoArgs = ["build", "-p", "nazar-agent"];
 
 if (mode === "release") {
   cargoArgs.push("--release");
@@ -20,7 +20,6 @@ function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
     cwd: rootDir,
     stdio: "inherit",
-    shell: process.platform === "win32",
     ...options,
   });
 
@@ -35,7 +34,6 @@ function readOutput(command, args) {
   const result = spawnSync(command, args, {
     cwd: rootDir,
     encoding: "utf8",
-    shell: process.platform === "win32",
   });
 
   if (result.status !== 0) {
@@ -58,7 +56,7 @@ if (!hostLine) {
 }
 
 const hostTriple = hostLine.slice("host: ".length).trim();
-const executableName = process.platform === "win32" ? "ergenekon-agent.exe" : "ergenekon-agent";
+const executableName = process.platform === "win32" ? "nazar-agent.exe" : "nazar-agent";
 const sourcePath = join(cargoTargetRoot, targetDirName, executableName);
 
 if (!existsSync(sourcePath)) {
@@ -70,8 +68,8 @@ mkdirSync(binaryDir, { recursive: true });
 
 const sidecarName =
   process.platform === "win32"
-    ? `ergenekon-agent-sidecar-${hostTriple}.exe`
-    : `ergenekon-agent-sidecar-${hostTriple}`;
+    ? `nazar-agent-sidecar-${hostTriple}.exe`
+    : `nazar-agent-sidecar-${hostTriple}`;
 const destinationPath = join(binaryDir, sidecarName);
 
 copyFileSync(sourcePath, destinationPath);

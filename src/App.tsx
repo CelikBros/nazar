@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { detectLanguage, translate, type Language, type TranslationKey } from "./i18n";
+import {
+  detectLanguage,
+  LANGUAGE_STORAGE_KEY,
+  translate,
+  type Language,
+  type TranslationKey,
+} from "./i18n";
 import {
   productAreas,
   roadmapModules,
@@ -610,7 +616,7 @@ function App() {
 
   useEffect(() => {
     document.documentElement.lang = language;
-    window.localStorage.setItem("ergenekon.language", language);
+    window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
   }, [language]);
 
   useEffect(() => {

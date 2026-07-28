@@ -1,8 +1,8 @@
-# Ergenekon
+# Nazar
 
 [Türkçe](README.tr.md)
 
-Ergenekon is an open-core cybersecurity platform for Windows, macOS, and Linux.
+Nazar is an open-core cybersecurity platform for Windows, macOS, and Linux.
 This repository currently contains the first desktop foundation of the product.
 
 ## Current foundation
@@ -10,14 +10,14 @@ This repository currently contains the first desktop foundation of the product.
 - Tauri 2 desktop shell
 - Unprivileged React and TypeScript user interface
 - Built-in Turkish and English interface infrastructure
-- Fixed desktop command center with Security, Network & Privacy, Ergenekon
+- Fixed desktop command center with Security, Network & Privacy, Nazar
   Intelligence, and Activity Center product areas
 - A single typed catalog that prevents promised user capabilities from disappearing
   from the interface
 - Persistent development-preview/no-active-protection disclosure and traceable
   version, build, channel, profile, and platform metadata
 - Language-neutral, typed status model provided by Rust
-- Separate Ergenekon Agent process and versioned local IPC protocol
+- Separate Nazar Agent process and versioned local IPC protocol
 - First bounded file/directory scan core with SHA-256 matching
 - Development-only one-click harmless detection through the real signed-database and
   Agent chain; this is an engine test, not malware protection
@@ -48,7 +48,7 @@ This repository currently contains the first desktop foundation of the product.
 
 The Tauri process is only the user interface. Privileged operations such as the
 scanning engine, real-time protection, firewall, and VPN will run in a separate
-Ergenekon Agent process in later phases. The interface will reach that service
+Nazar Agent process in later phases. The interface will reach that service
 through narrow and validated local IPC messages.
 
 ## Development
@@ -65,26 +65,37 @@ To build a standalone desktop executable with the interface embedded:
 
 ```powershell
 npm.cmd run desktop:standalone
-.\target\release\ergenekon.exe
+.\target\release\nazar.exe
 ```
 
 ### Release-channel database trust
 
-Development builds default to `ERGENEKON_RELEASE_CHANNEL=development` and the
+Development builds default to `NAZAR_RELEASE_CHANNEL=development` and the
 demo-only key/package pin, so both variables may remain unset for local development.
 For a preview or stable release build, select the channel and its public key before
 building:
 
 ```powershell
-$env:ERGENEKON_RELEASE_CHANNEL = "preview" # or "stable"
-$env:ERGENEKON_DATABASE_PUBLIC_KEY_HEX = "<64-hex-character-Ed25519-public-key>"
+$env:NAZAR_RELEASE_CHANNEL = "preview" # or "stable"
+$env:NAZAR_DATABASE_PUBLIC_KEY_HEX = "<64-hex-character-Ed25519-public-key>"
 npm.cmd run desktop:standalone
 ```
 
-`ERGENEKON_DATABASE_PUBLIC_KEY_HEX` is a 32-byte Ed25519 public key encoded as
+`NAZAR_DATABASE_PUBLIC_KEY_HEX` is a 32-byte Ed25519 public key encoded as
 64 hexadecimal characters. Preview/stable builds fail when it is missing, invalid, or
 equal to the development demo key. Never place the corresponding private key in the
 repository or client build.
+
+Pre-rename build environment names are rejected rather than silently falling back to
+the development channel. Release automation must use the `NAZAR_*` names above.
+
+### Pre-1.0 identity reset
+
+The rename changes the desktop bundle identifier to `com.celikbros.nazar`. There was
+no supported production upgrade path or GitHub release before this identity reset, so
+earlier development installations are treated as a separate application and their app
+data is not copied automatically. Re-select a signed database in Nazar; do not copy an
+old store without verification. The saved UI language is migrated once when available.
 
 ## Verification
 
@@ -101,11 +112,11 @@ through the real GUI and Agent chain with:
 npm.cmd run desktop:verify
 ```
 
-The smoke harness sets the development-only `ERGENEKON_SMOKE_DATA_ROOT` so the
+The smoke harness sets the development-only `NAZAR_SMOKE_DATA_ROOT` so the
 database store and harmless samples are forced under its random temporary run
 directory. It also redirects `APPDATA`, `LOCALAPPDATA`, WebView2 data, and process
 temporary files. It removes only the validated smoke directory and never deletes or
-renames normal Ergenekon/Tauri application data.
+renames normal Nazar/Tauri application data.
 
 ## Documentation standard
 

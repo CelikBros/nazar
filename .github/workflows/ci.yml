@@ -21,7 +21,7 @@ jobs:
       postgres:
         image: postgres:17.10-alpine3.23@sha256:8189a1f6e40904781fc9e2612687877791d21679866db58b1de996b31fc312e4
         env:
-          POSTGRES_DB: ergenekon_contract
+          POSTGRES_DB: nazar_contract
           POSTGRES_PASSWORD: postgres
         ports:
           - 5432:5432
@@ -36,7 +36,7 @@ jobs:
       PGPORT: 5432
       PGUSER: postgres
       PGPASSWORD: postgres
-      PGDATABASE: ergenekon_contract
+      PGDATABASE: nazar_contract
 
     steps:
       - name: Check out source / Kaynağı al
@@ -52,17 +52,17 @@ jobs:
       - name: Apply acquisition ledger migration / Edinme ledger migration'ını uygula
         run: >-
           psql -X -v ON_ERROR_STOP=1
-          --file tools/ergenekon-db-builder/postgres/migrations/0001_acquisition_ledger.sql
+          --file tools/nazar-db-builder/postgres/migrations/0001_acquisition_ledger.sql
 
       - name: Verify acquisition ledger invariants / Edinme ledger değişmezlerini doğrula
         run: >-
           psql -X -v ON_ERROR_STOP=1
-          --file tools/ergenekon-db-builder/postgres/tests/0001_acquisition_ledger_test.sql
+          --file tools/nazar-db-builder/postgres/tests/0001_acquisition_ledger_test.sql
 
   verify:
     name: Verify ${{ matrix.name }} / ${{ matrix.name }} doğrulaması
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -116,7 +116,7 @@ jobs:
 
       - name: Prepare Agent sidecar / Agent sidecar'ını hazırla
         run: |
-          cargo build -p ergenekon-agent --locked
+          cargo build -p nazar-agent --locked
           npm run prepare:agent:dev
 
       - name: Verify native Agent sidecar / Yerel Agent sidecar'ını doğrula
@@ -128,7 +128,7 @@ jobs:
           Error('Could not determine the Rust host target triple.'); const host =
           hostLine.slice(6).trim(); const extension = process.platform === 'win32'
           ? '.exe' : ''; const sidecar = path.join('src-tauri', 'binaries',
-          'ergenekon-agent-sidecar-' + host + extension); fs.accessSync(sidecar,
+          'nazar-agent-sidecar-' + host + extension); fs.accessSync(sidecar,
           process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK);
           console.log('Verified native sidecar: ' + sidecar);"
 
@@ -138,8 +138,15 @@ jobs:
       - name: Run Rust lints / Rust lintlerini çalıştır
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Verify brand contract / Marka sözleşmesini doğrula
+        run: npm run test:brand-contract
+
       - name: Verify interface contract / Arayüz sözleşmesini doğrula
         run: npm run test:interface-contract
 
       - name: Build frontend / Arayüzü derle
         run: npm run build
+
+      - name: Verify packaged Windows desktop / Paketlenmiş Windows masaüstünü doğrula
+        if: runner.os == 'Windows'
+        run: npm run desktop:verify

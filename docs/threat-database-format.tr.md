@@ -1,4 +1,4 @@
-# Ergenekon tehdit veritabanı paket formatı
+# Nazar tehdit veritabanı paket formatı
 
 [English](threat-database-format.en.md)
 
@@ -7,6 +7,11 @@
 İstemci, indirilen veya yerel diskte bulunan hiçbir tehdit verisini imza doğrulaması
 yapmadan tarama motoruna yüklemez. JSON yalnızca taşıma kabıdır; imza, alanların
 tanımlı ikili kanonik gösterimi üzerinde hesaplanır.
+
+`.etdb` uzantısı, marka bağımsız ve dondurulmuş v1 **Endpoint Threat Database** taşıma
+kimliğidir. Nazar; imzalı update hedefleri, active/previous store yolları ve rollback
+kanıtları uyumlu kalsın diye bu uzantıyı korur. Farklı bir uzantı yeni format sürümü ve
+açık bir çift-okuma migration'ı gerektirir.
 
 ## Paket alanları
 
@@ -18,16 +23,23 @@ tanımlı ikili kanonik gösterimi üzerinde hesaplanır.
 - `records`: SHA-256 değerine göre kesin artan sırada imza kayıtları.
 - `signature`: 64 baytlık Ed25519 imzasının 128 karakterlik küçük harfli hexadecimal gösterimi.
 
-Her kayıt SHA-256, Ergenekon imza kimliği, tehdit adı, kaynak kimliği ve kaynak
+Her kayıt SHA-256, Nazar imza kimliği, tehdit adı, kaynak kimliği ve kaynak
 kayıt kimliği taşır. Bilinmeyen JSON alanları, yinelenen hash'ler, sırası bozuk
 kayıtlar ve sınırı aşan paketler reddedilir.
 
 ## İmza doğrulama
 
-Kanonik veri `ergenekon-threat-database-v1` alan ayırıcısıyla başlar. Sayılar
-big-endian, metinler uzunluk önekli UTF-8 olarak kodlanır. İstemci yalnızca sabitlenmiş
+Kanonik veri, dondurulmuş legacy-v1 `ergenekon-threat-database-v1` alan ayırıcısıyla
+başlar. Nazar yeniden adlandırması imzalanmış bu baytları bilinçli olarak değiştirmez;
+yeni bir domain yeni format sürümü gerektirir. Sayılar big-endian, metinler uzunluk
+önekli UTF-8 olarak kodlanır. İstemci yalnızca sabitlenmiş
 release build'ine seçilmiş açık anahtarla katı Ed25519 doğrulaması yapar. Özel anahtar
 ve imzalama işlemi istemci deposunun dışında kalır.
+
+Çevrimdışı builder'ın kanonik build kimliği bağımsız olarak dondurulmuş legacy-v1
+`ergenekon-database-build-v1` ASCII domain'i ve ardından tek NUL baytı (`0x00`) ile
+başlar. Bu kimlik deterministik build kanıtını bağlar; değiştirilmesi yeni model/kanonik
+format sürümü ile yeniden üretilmiş kanıt gerektirir.
 
 ## Yerel paket yaşam döngüsü
 

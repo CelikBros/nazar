@@ -1,4 +1,4 @@
-# Ergenekon threat database package format
+# Nazar threat database package format
 
 [Türkçe](threat-database-format.tr.md)
 
@@ -7,6 +7,11 @@
 The client never loads downloaded or locally stored threat data into the scan engine
 without signature verification. JSON is only the transport container; the signature is
 calculated over a defined binary canonical representation of the fields.
+
+The `.etdb` suffix is the frozen, brand-neutral v1 **Endpoint Threat Database**
+container identifier. Nazar retains it so signed update targets, active/previous store
+paths, and rollback evidence remain compatible. A different suffix requires a new
+format version and an explicit dual-read migration.
 
 ## Package fields
 
@@ -18,16 +23,23 @@ calculated over a defined binary canonical representation of the fields.
 - `records`: signature records in strictly increasing SHA-256 order.
 - `signature`: the 128-character lowercase hexadecimal form of a 64-byte Ed25519 signature.
 
-Every record carries a SHA-256 value, Ergenekon signature identifier, threat name,
+Every record carries a SHA-256 value, Nazar signature identifier, threat name,
 source identifier, and source record identifier. Unknown JSON fields, duplicate hashes,
 noncanonical record order, and oversized packages are rejected.
 
 ## Signature verification
 
-Canonical data begins with the `ergenekon-threat-database-v1` domain separator.
-Numbers are big-endian and strings are length-prefixed UTF-8. The client performs strict
+Canonical data begins with the frozen legacy-v1
+`ergenekon-threat-database-v1` domain separator. The Nazar rename intentionally does
+not alter these signed bytes; a new domain requires a new format version. Numbers are
+big-endian and strings are length-prefixed UTF-8. The client performs strict
 Ed25519 verification using only the public key pinned into the selected release build.
 The private key and signing operation remain outside the client repository.
+
+The offline builder's canonical build identity independently begins with the frozen
+legacy-v1 `ergenekon-database-build-v1` ASCII domain followed by one NUL byte (`0x00`).
+It binds deterministic build evidence; changing it requires a new model/canonical
+format version and regenerated evidence.
 
 ## Local package lifecycle
 

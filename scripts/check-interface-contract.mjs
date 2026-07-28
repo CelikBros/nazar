@@ -13,17 +13,18 @@ const packageVersion = packageManifest.version;
 const packageLock = JSON.parse(read("package-lock.json"));
 const tauriVersion = JSON.parse(read("src-tauri/tauri.conf.json")).version;
 const cargoVersion = read("Cargo.toml").match(/version\s*=\s*"([^"]+)"/)?.[1];
-const databaseBuilderManifest = read("tools/ergenekon-db-builder/Cargo.toml");
+const databaseBuilderManifest = read("tools/nazar-db-builder/Cargo.toml");
 const tauriLibrary = read("src-tauri/src/lib.rs");
 const databaseRuntime = read("src-tauri/src/database_runtime.rs");
 const agentRuntime = read("src-tauri/src/agent_runtime.rs");
-const agentLibrary = read("crates/ergenekon-agent/src/lib.rs");
-const ipcClientLibrary = read("crates/ergenekon-ipc-client/src/lib.rs");
-const protocolLibrary = read("crates/ergenekon-protocol/src/lib.rs");
+const agentLibrary = read("crates/nazar-agent/src/lib.rs");
+const ipcClientLibrary = read("crates/nazar-ipc-client/src/lib.rs");
+const protocolLibrary = read("crates/nazar-protocol/src/lib.rs");
 const tauriBuildScript = read("src-tauri/build.rs");
 const tauriManifest = read("src-tauri/Cargo.toml");
 const defaultCapability = read("src-tauri/capabilities/default.json");
 const packagedDesktopSmoke = read("scripts/smoke-packaged-desktop.mjs");
+const ciWorkflow = read(".github/workflows/ci.yml");
 
 const expectedUserCapabilities = [
   "activity",
@@ -133,7 +134,7 @@ assertContract(
     app.includes('data-testid="scan-result-release-sequence"') &&
     app.includes('data-testid="scan-result-signature-count"') &&
     app.includes('data-testid="scan-result-package-sha256"') &&
-    packagedDesktopSmoke.includes("ERGENEKON_SMOKE_DATA_ROOT") &&
+    packagedDesktopSmoke.includes("NAZAR_SMOKE_DATA_ROOT") &&
     packagedDesktopSmoke.includes('tauriInvoke(cdp, "get_dashboard_snapshot")') &&
     packagedDesktopSmoke.includes("visibleBuildMetadata.includes") &&
     packagedDesktopSmoke.includes("dashboard.buildId") &&
@@ -149,6 +150,12 @@ assertContract(
   "Paketlenmiş GUI smoke betiği veya kararlı seçicileri kayboldu.",
 );
 assertContract(
+  ciWorkflow.includes("if: runner.os == 'Windows'") &&
+    ciWorkflow.includes("run: npm run desktop:verify"),
+  "The packaged Windows GUI smoke test disappeared from CI.",
+  "Paketlenmiş Windows GUI smoke testi CI kapısından kayboldu.",
+);
+assertContract(
     tauriLibrary.includes("start_development_fixture_scan") &&
     tauriLibrary.includes("ensure_general_scan_allowed(database_trust_mode())") &&
     tauriLibrary.includes("start_scan_path_after_database_update") &&
@@ -161,7 +168,7 @@ assertContract(
     databaseRuntime.includes('join(database_store_namespace())') &&
     databaseRuntime.includes("verify_verified_trust_policy(&active)") &&
     databaseRuntime.includes("trusted_database_package_sha256") &&
-    databaseRuntime.includes("ERGENEKON_SMOKE_DATA_ROOT") &&
+    databaseRuntime.includes("NAZAR_SMOKE_DATA_ROOT") &&
     databaseRuntime.includes("development_fixture_cache_root") &&
     databaseRuntime.includes('DATABASE_TRUST_CHANNEL != "development"') &&
     agentRuntime.includes("trusted_database_package_sha256") &&
@@ -192,7 +199,7 @@ assertContract(
     app.includes('result.state === "timed_out"') &&
     i18n.includes("scanTimedOutDescription") &&
     protocolLibrary.includes("database_package_sha256: Option<String>") &&
-    tauriBuildScript.includes("ERGENEKON_DATABASE_PUBLIC_KEY_HEX") &&
+    tauriBuildScript.includes("NAZAR_DATABASE_PUBLIC_KEY_HEX") &&
     tauriBuildScript.includes("preview and stable builds cannot trust") &&
     tauriBuildScript.includes("VerifyingKey::from_bytes") &&
     tauriBuildScript.includes("verifying_key.is_weak()") &&

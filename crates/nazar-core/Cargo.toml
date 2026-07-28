@@ -1,0 +1,16 @@
+[package]
+name = "nazar-core"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Platform-independent Nazar scan core / Platformdan bağımsız Nazar tarama çekirdeği"
+
+[dependencies]
+serde.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

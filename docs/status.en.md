@@ -1,4 +1,4 @@
-# Current Ergenekon development status
+# Current Nazar development status
 
 [Türkçe](status.tr.md)
 
@@ -16,7 +16,7 @@ Last updated: July 17, 2026
 - In-memory threat index using exact SHA-256 matching.
 - Signed package reader with canonical data representation, provenance, Ed25519
   `verify_strict` validation, and SHA-256 identity over the exact package bytes.
-- A networkless `ergenekon-db-builder` boundary with strict source/license and
+- A networkless `nazar-db-builder` boundary with strict source/license and
   normalized-indicator contracts, deterministic release preparation, and an external
   signing interface that accepts no private key. This is build infrastructure, not a
   production feed or signing service; see the
@@ -48,7 +48,7 @@ Last updated: July 17, 2026
   store-level last-known-good rollback primitive for verified packages. Agent restart
   failure is not yet an end-to-end automatic rollback transaction.
 - Protected owner DACL, peer-process PID query, and user-SID matching for the Windows named pipe.
-- A separate `ergenekon-ipc-client` crate and expected Agent PID validation from the Tauri side.
+- A separate `nazar-ipc-client` crate and expected Agent PID validation from the Tauri side.
 - Tauri sidecar preparation; before development and packaging, the Agent binary is copied under the target-triple sidecar name.
 - Desktop Agent status plus native file and folder selection.
 - Desktop-managed queued, running, completed, cancelled, timed-out, and failed scan
@@ -92,8 +92,8 @@ Last updated: July 17, 2026
   fixed-shell overflow, then verifies clean desktop and Agent shutdown.
 - A soft, fixed desktop command center with Home and Scan workspaces, one primary
   action contextual to the current state, and functional Security, Network & Privacy,
-  Ergenekon Intelligence, Activity Center, and Roadmap catalog pages.
-- A versioned product catalog that keeps the M0–M7 security gates, threat database, detection depth, real-time protection, quarantine, firewall, VPN, activity scope, and Ergenekon intelligence visible without presenting any planned module as active protection.
+  Nazar Intelligence, Activity Center, and Roadmap catalog pages.
+- A versioned product catalog that keeps the M0–M7 security gates, threat database, detection depth, real-time protection, quarantine, firewall, VPN, activity scope, and Nazar Intelligence visible without presenting any planned module as active protection.
 - A build-time-complete mapping of every user-facing capability into one of four visible
   product areas; removing a promised capability from the interface fails TypeScript.
 - No page-level scrolling on Home, Scan, product-area catalogs, or Roadmap at the

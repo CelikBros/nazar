@@ -1,4 +1,4 @@
-# Ergenekon desktop interface contract
+# Nazar desktop interface contract
 
 [Türkçe](interface-design.tr.md)
 
@@ -6,10 +6,10 @@ Status: implemented foundation, July 17, 2026
 
 ## Objective
 
-Ergenekon should feel like a calm native security console, not a vertically stacked
+Nazar should feel like a calm native security console, not a vertically stacked
 website. Competitive products may inform usability research, but their trade dress,
 illustrations, icons, wording, and screen composition are not copied. The interface
-uses Ergenekon's own dark ink surfaces, turquoise protection signal, and a restrained
+uses Nazar's own dark ink surfaces, turquoise protection signal, and a restrained
 violet signal for the planned intelligence layer.
 
 The interface must communicate product truth before marketing:
@@ -19,7 +19,7 @@ The interface must communicate product truth before marketing:
 - a visible capability is not necessarily active protection;
 - working, in-development, next, planned, and unscoped states are distinct;
 - a known-hash miss is never described as proof that a file is safe;
-- Ergenekon Intelligence remains an M7 plan until its measurement gate passes.
+- Nazar Intelligence remains an M7 plan until its measurement gate passes.
 
 The running local Agent is described as running, not as proof that the product is
 protecting the device. A signed database may unlock the limited, user-initiated exact
@@ -49,7 +49,7 @@ presented as real-malware coverage, a safety verdict, or active protection.
 | Home | Overall readiness, primary action, product-area overview, system health | Fixed overview |
 | Security | On-demand scan, threat database, detection depth, real-time protection, quarantine | One catalog page with a truthful state per capability |
 | Network & Privacy | Firewall and VPN | Planned capabilities, linked to their roadmap evidence |
-| Ergenekon Intelligence | Signature, static, behavior, reputation, and measured ML correlation | M7 planned; never shown as active AI protection |
+| Nazar Intelligence | Signature, static, behavior, reputation, and measured ML correlation | M7 planned; never shown as active AI protection |
 | Activity Center | Local events, scan history, and auditable decisions | Scope not yet complete |
 | Roadmap | M0 through M7 gates and technical foundations | Complete catalog and dependencies |
 
@@ -60,7 +60,7 @@ product promise.
 
 ## AI boundary
 
-Ergenekon is designed to become AI-assisted, not AI-dependent. The planned decision
+Nazar is designed to become AI-assisted, not AI-dependent. The planned decision
 stack combines deterministic signatures and rules, static features, behavior signals,
 optional reputation, and measured machine-learning output. A model must expose its
 evidence and confidence and must not autonomously delete a file. Early response policy
