@@ -96,21 +96,25 @@ try {
   }
 
   const debuggingPort = await reservePort();
-  const browserArguments = removeRemoteDebuggingPort(
-    process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS ?? "",
-  );
   const environment = {
     ...process.env,
     APPDATA: appDataRoot,
     NAZAR_SMOKE_DATA_ROOT: runtimeDataRoot,
+    NAZAR_SMOKE_WEBVIEW2_DATA_ROOT: webViewDataRoot,
+    NAZAR_SMOKE_WEBVIEW2_PORT: String(debuggingPort),
     TEMP: processTempRoot,
     TMP: processTempRoot,
     // Keep LOCALAPPDATA unchanged: GitHub runners can install WebView2 per user there.
     // LOCALAPPDATA'yı koru: GitHub runner'ları WebView2'yi kullanıcı kapsamında buraya kurabilir.
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
-      (browserArguments + " --remote-debugging-port=" + debuggingPort).trim(),
-    WEBVIEW2_USER_DATA_FOLDER: webViewDataRoot,
   };
+  for (const override of [
+    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+    "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
+    "WEBVIEW2_RELEASE_CHANNEL_PREFERENCE",
+    "WEBVIEW2_USER_DATA_FOLDER",
+  ]) {
+    delete environment[override];
+  }
 
   desktop = spawn(desktopPath, [], {
     cwd: releaseDir,
@@ -317,13 +321,6 @@ function collectProcessOutput(child) {
   child.stderr?.setEncoding("utf8");
   child.stdout?.on("data", append);
   child.stderr?.on("data", append);
-}
-
-function removeRemoteDebuggingPort(argumentsText) {
-  return argumentsText
-    .replace(/--remote-debugging-port(?:=|\s+)\S+/gi, "")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 async function reservePort() {

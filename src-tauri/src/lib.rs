@@ -162,14 +162,125 @@ fn start_development_fixture_scan(
     })
 }
 
+#[cfg(all(target_os = "windows", feature = "desktop-smoke"))]
+const SMOKE_WEBVIEW2_PORT_ENV: &str = "NAZAR_SMOKE_WEBVIEW2_PORT";
+#[cfg(all(target_os = "windows", feature = "desktop-smoke"))]
+const SMOKE_WEBVIEW2_DATA_ROOT_ENV: &str = "NAZAR_SMOKE_WEBVIEW2_DATA_ROOT";
+#[cfg(all(target_os = "windows", feature = "desktop-smoke"))]
+const WRY_DEFAULT_BROWSER_ARGUMENTS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+
+#[cfg(all(target_os = "windows", feature = "desktop-smoke"))]
+fn parse_desktop_smoke_port(value: &str) -> Result<u16, String> {
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(format!(
+            "{SMOKE_WEBVIEW2_PORT_ENV} must contain only decimal digits / {SMOKE_WEBVIEW2_PORT_ENV} yalnızca ondalık rakamlar içermelidir"
+        ));
+    }
+
+    let port = value.parse::<u16>().map_err(|_| {
+        format!(
+            "{SMOKE_WEBVIEW2_PORT_ENV} must be between 1 and 65535 / {SMOKE_WEBVIEW2_PORT_ENV} 1 ile 65535 arasında olmalıdır"
+        )
+    })?;
+    if port == 0 {
+        return Err(format!(
+            "{SMOKE_WEBVIEW2_PORT_ENV} must be between 1 and 65535 / {SMOKE_WEBVIEW2_PORT_ENV} 1 ile 65535 arasında olmalıdır"
+        ));
+    }
+    Ok(port)
+}
+
+#[cfg(all(target_os = "windows", feature = "desktop-smoke"))]
+fn configure_desktop_smoke_context(
+    context: &mut tauri::Context<tauri::Wry>,
+) -> Result<std::path::PathBuf, String> {
+    let port_value = std::env::var(SMOKE_WEBVIEW2_PORT_ENV).map_err(|_| {
+        format!(
+            "{SMOKE_WEBVIEW2_PORT_ENV} is required for desktop-smoke builds / desktop-smoke derlemelerinde {SMOKE_WEBVIEW2_PORT_ENV} zorunludur"
+        )
+    })?;
+    let port = parse_desktop_smoke_port(&port_value)?;
+
+    let data_directory = std::env::var_os(SMOKE_WEBVIEW2_DATA_ROOT_ENV)
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| {
+            format!(
+                "{SMOKE_WEBVIEW2_DATA_ROOT_ENV} is required for desktop-smoke builds / desktop-smoke derlemelerinde {SMOKE_WEBVIEW2_DATA_ROOT_ENV} zorunludur"
+            )
+        })?;
+    if !data_directory.is_absolute() || !data_directory.is_dir() {
+        return Err(format!(
+            "{SMOKE_WEBVIEW2_DATA_ROOT_ENV} must be an existing absolute directory / {SMOKE_WEBVIEW2_DATA_ROOT_ENV} mevcut bir mutlak dizin olmalıdır"
+        ));
+    }
+
+    let main_window = context
+        .config_mut()
+        .app
+        .windows
+        .iter_mut()
+        .find(|window| window.label == "main")
+        .ok_or_else(|| {
+            "the desktop-smoke build requires the main window / desktop-smoke derlemesi main penceresini gerektirir"
+                .to_owned()
+        })?;
+    let browser_arguments = main_window
+        .additional_browser_args
+        .take()
+        .unwrap_or_else(|| WRY_DEFAULT_BROWSER_ARGUMENTS.to_owned());
+    let normalized_arguments = browser_arguments.to_ascii_lowercase();
+    if normalized_arguments.contains("--remote-debugging-port")
+        || normalized_arguments.contains("--remote-debugging-address")
+    {
+        return Err(
+            "the main window already defines remote-debugging arguments / main penceresi zaten remote-debugging argümanları tanımlıyor"
+                .to_owned(),
+        );
+    }
+
+    // GitHub-hosted Windows runners are elevated, so WebView2 ignores WEBVIEW2_* overrides.
+    // GitHub-hosted Windows runner'ları yükseltilmiştir; WebView2 bu yüzden WEBVIEW2_* geçersiz kılmalarını yok sayar.
+    main_window.additional_browser_args = Some(format!(
+        "{browser_arguments} --remote-debugging-address=127.0.0.1 --remote-debugging-port={port}"
+    ));
+    // The absolute smoke profile must be supplied through WebviewWindowBuilder.
+    // Mutlak smoke profili WebviewWindowBuilder üzerinden verilmelidir.
+    main_window.create = false;
+    Ok(data_directory)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    #[cfg(all(target_os = "windows", feature = "desktop-smoke"))]
+    let (context, desktop_smoke_data_directory) = {
+        let mut context = context;
+        let data_directory = configure_desktop_smoke_context(&mut context)
+            .expect("invalid desktop-smoke WebView2 configuration / geçersiz desktop-smoke WebView2 yapılandırması");
+        (context, data_directory)
+    };
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(AgentRuntime::default())
         .manage(DatabaseRuntime::default())
-        .setup(|app| {
+        .setup(move |app| {
+            #[cfg(all(target_os = "windows", feature = "desktop-smoke"))]
+            {
+                let main_window = app
+                    .config()
+                    .app
+                    .windows
+                    .iter()
+                    .find(|window| window.label == "main")
+                    .expect("validated desktop-smoke main window is missing");
+                tauri::WebviewWindowBuilder::from_config(app.handle(), main_window)?
+                    .data_directory(desktop_smoke_data_directory.clone())
+                    .build()?;
+            }
+
             let runtime = app.state::<AgentRuntime>();
             if let Err(error) = runtime.start(app.handle()) {
                 runtime.record_start_error(error);
@@ -187,7 +298,7 @@ pub fn run() {
             pick_database_package_and_activate,
             start_development_fixture_scan
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application");
 
     app.run(|app, event| match event {
@@ -215,6 +326,8 @@ fn shutdown_agent(app: &tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::ensure_general_scan_allowed;
+    #[cfg(all(target_os = "windows", feature = "desktop-smoke"))]
+    use super::parse_desktop_smoke_port;
     use crate::database_runtime::DatabaseTrustModeDto;
 
     #[test]
@@ -222,5 +335,18 @@ mod tests {
         assert!(ensure_general_scan_allowed(DatabaseTrustModeDto::DevelopmentDemo).is_err());
         assert!(ensure_general_scan_allowed(DatabaseTrustModeDto::Preview).is_ok());
         assert!(ensure_general_scan_allowed(DatabaseTrustModeDto::Stable).is_ok());
+    }
+
+    #[cfg(all(target_os = "windows", feature = "desktop-smoke"))]
+    #[test]
+    fn desktop_smoke_port_is_strictly_bounded() {
+        assert_eq!(parse_desktop_smoke_port("1"), Ok(1));
+        assert_eq!(parse_desktop_smoke_port("65535"), Ok(65535));
+        for invalid in ["", "0", "65536", " 42", "42 ", "+42", "42x"] {
+            assert!(
+                parse_desktop_smoke_port(invalid).is_err(),
+                "unexpectedly accepted {invalid:?}"
+            );
+        }
     }
 }

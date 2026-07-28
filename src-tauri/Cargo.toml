@@ -11,6 +11,9 @@ repository.workspace = true
 name = "nazar_lib"
 crate-type = ["rlib"]
 
+[features]
+desktop-smoke = []
+
 [build-dependencies]
 ed25519-dalek.workspace = true
 tauri-build = { version = "2", features = [] }

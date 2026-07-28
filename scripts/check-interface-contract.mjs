@@ -11,7 +11,8 @@ const i18n = read("src/i18n.ts");
 const packageManifest = JSON.parse(read("package.json"));
 const packageVersion = packageManifest.version;
 const packageLock = JSON.parse(read("package-lock.json"));
-const tauriVersion = JSON.parse(read("src-tauri/tauri.conf.json")).version;
+const tauriConfigText = read("src-tauri/tauri.conf.json");
+const tauriVersion = JSON.parse(tauriConfigText).version;
 const cargoVersion = read("Cargo.toml").match(/version\s*=\s*"([^"]+)"/)?.[1];
 const databaseBuilderManifest = read("tools/nazar-db-builder/Cargo.toml");
 const tauriLibrary = read("src-tauri/src/lib.rs");
@@ -124,8 +125,10 @@ assertContract(
 assertContract(
   packageManifest.scripts?.["desktop:smoke"] ===
     "node scripts/smoke-packaged-desktop.mjs" &&
+    packageManifest.scripts?.["desktop:smoke:build"] ===
+      "tauri build --no-bundle --features desktop-smoke" &&
     packageManifest.scripts?.["desktop:verify"] ===
-      "npm run desktop:standalone && npm run desktop:smoke" &&
+      "npm run desktop:smoke:build && npm run desktop:smoke" &&
     app.includes('data-testid="home-primary-action"') &&
     app.includes('data-testid="development-demo-scan"') &&
     app.includes('data-testid="development-result-boundary"') &&
@@ -135,6 +138,20 @@ assertContract(
     app.includes('data-testid="scan-result-signature-count"') &&
     app.includes('data-testid="scan-result-package-sha256"') &&
     packagedDesktopSmoke.includes("NAZAR_SMOKE_DATA_ROOT") &&
+    packagedDesktopSmoke.includes("NAZAR_SMOKE_WEBVIEW2_DATA_ROOT") &&
+    packagedDesktopSmoke.includes("NAZAR_SMOKE_WEBVIEW2_PORT") &&
+    packagedDesktopSmoke.includes('delete environment[override]') &&
+    packagedDesktopSmoke.includes('"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"') &&
+    packagedDesktopSmoke.includes('"WEBVIEW2_USER_DATA_FOLDER"') &&
+    tauriManifest.includes("desktop-smoke = []") &&
+    tauriLibrary.includes('feature = "desktop-smoke"') &&
+    tauriLibrary.includes("configure_desktop_smoke_context(&mut context)") &&
+    tauriLibrary.includes("main_window.additional_browser_args") &&
+    tauriLibrary.includes("main_window.create = false") &&
+    tauriLibrary.includes(".data_directory(desktop_smoke_data_directory.clone())") &&
+    tauriLibrary.includes("--remote-debugging-address=127.0.0.1") &&
+    tauriLibrary.includes("--remote-debugging-port={port}") &&
+    !tauriConfigText.includes("remote-debugging") &&
     packagedDesktopSmoke.includes('tauriInvoke(cdp, "get_dashboard_snapshot")') &&
     packagedDesktopSmoke.includes("visibleBuildMetadata.includes") &&
     packagedDesktopSmoke.includes("dashboard.buildId") &&
