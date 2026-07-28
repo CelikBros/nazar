@@ -2,7 +2,7 @@
 
 [Türkçe](interface-design.tr.md)
 
-Status: implemented foundation, July 17, 2026
+Status: implemented foundation, July 28, 2026
 
 ## Objective
 
@@ -78,6 +78,11 @@ only a roadmap signal; it must not imply that an AI protection engine is running
   scrolling. The height fallback begins only below the supported desktop envelope.
 - Long scan results, technical diagnostics, roadmap modules, and large capability
   collections may scroll inside their bounded panel.
+- Detection and unscanned-item lists in completed scans start with eight entries and
+  reveal independently in controlled, progressively larger batches, adding no more
+  than 512 entries per action. Each list announces its visible, total, and remaining
+  counts live, keeps the reveal control visible, and transfers keyboard focus to
+  visible completion status when the final button is removed.
 - Sidebar navigation remains fixed and exposes every product area without a long list
   of disabled pseudo-controls.
 - Narrow browser previews use an off-canvas sidebar and a one-column fallback.
@@ -97,9 +102,15 @@ reduced-motion behavior, forced-color markers, local-only assets, and the strict
 content security policy remain required. Planned cards navigate to evidence or roadmap
 details instead of presenting a nonfunctional toggle.
 
+The visible scan-button state is guidance only; the trust boundary is the native
+command. It compares the active package and Agent identity before opening the picker
+and again under a guard after selection, pins the verified Agent generation through
+dispatch, and requires the completed report to carry the same database identity.
+
 ## Verification
 
-The current gate includes the strict TypeScript/Vite production build and a standalone
-Tauri smoke test at the default window size. A future frontend test milestone should
+The current gate includes the strict TypeScript/Vite production build, the pure result
+pagination boundary test, and a standalone Tauri smoke test at the default window
+size. A future frontend test milestone should
 add mocked-IPC unit tests, role-based keyboard tests, and screenshot/overflow checks at
 1180x760 and 980x680.

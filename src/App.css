@@ -1565,6 +1565,29 @@ h1[tabindex="-1"]:focus-visible {
 .result-list article span { color: #d0dcde; font-size: 11.5px; font-weight: 650; }
 .result-list--danger article { border-color: rgba(239, 115, 115, 0.24); background: rgba(239, 115, 115, 0.06); }
 .result-list > .inline-warning { margin: 0; }
+.result-list__entries { display: grid; gap: 7px; }
+.result-pagination {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+.result-pagination__status { margin: 0; color: #8fa4a8; font-size: 10.5px; line-height: 1.4; }
+.result-pagination__status:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 3px;
+}
+.result-pagination__action {
+  min-height: 34px;
+  max-width: 100%;
+  padding: 0 10px;
+  font-size: 10.5px;
+  white-space: normal;
+}
 .activation-summary { margin-top: 8px; }
 
 .inline-error, .inline-warning, .inline-success, .inline-note {

@@ -2,7 +2,7 @@
 
 [English](status.en.md)
 
-Son güncelleme: 17 Temmuz 2026
+Son güncelleme: 28 Temmuz 2026
 
 ## Tamamlanan temel
 
@@ -111,6 +111,16 @@ Son güncelleme: 17 Temmuz 2026
 - Kullanıcı arayüzü mevcut yöntemi açıkça kesin SHA-256 bilinen-hash eşleştirmesi olarak tanımlar; eşleşme bulunmaması dosyanın güvenli olduğu iddiasına dönüştürülmez.
 - Tarama sorunları ve hataları için kararlı, yerelleştirilmiş özet etiketleri; etkilenen yollar sonuçlarda kalırken ham hata kodları ve alt katman mesajları yalnızca Teknik ayrıntılar altında gösterilir. Eksik, iptal edilmiş veya sınır nedeniyle kesilmiş taramalar yeşil başarı durumu olarak gösterilmez.
 - Durum denetimi, eksik veritabanı kurulumu, isteğe bağlı tarama hazırlığı, bozulmuş durum ve kullanılamayan Agent'ı ayıran dürüst kullanıcı hazırlık modeli; çalışan Agent etkin yerel paketle aynı sıfırdan büyük veritabanı sürümünü, imza sayısını, `releaseSequence` değerini ve kesin paket SHA-256 kimliğini bildirmeden tarama eylemleri açılmaz.
+- Native dosya/klasör tarama komutları bu hazırlık kuralını frontend'den bağımsız olarak
+  uygular. Eksik kimlik native seçici açılmadan reddedilir; seçimden sonra veritabanı
+  değişikliği kilidi altında tekrar doğrulanan Agent nesli tarama rezervasyonuna ve IPC
+  gönderimine sabitlenir. Tamamlanan rapor aynı sürüm, yayın sırası, paket SHA-256 değeri
+  ve imza sayısını taşımazsa sonuç reddedilir ve yalnızca bağlı Agent nesli durdurulur.
+- Tamamlanmış taramalardaki tespit ve taranamayan-öğe listeleri ilk sekiz kaydı
+  gösterir; iki liste birbirinden bağımsız ve kontrollü büyüyen dilimler açar, kalan kayıt
+  sayısını canlı bildirir ve son düğme kaybolduğunda klavye odağını tamamlanma durumuna
+  taşır. 4.096 kayıtlık rapor sınırına 13 açma adımında ulaşılır ve tek adım 512 kayıtla
+  sınırlıdır.
 - Satır içi stil izni kaldırılmış; nesne, çerçeve, form ve base URI kısıtları eklenmiş sıkılaştırılmış masaüstü içerik güvenlik politikası.
 - Tauri uygulaması kapanırken açık ve idempotent Agent yan süreç sonlandırması.
 - Gömülü production arayüzünü kullanan, Vite'tan bağımsız standalone masaüstü derleme komutu.
@@ -129,7 +139,7 @@ sonucunun aynı paket kimliğini bildirdiğini, masaüstünün 0 koduyla kapand�
 Agent'ın sonlandığını doğrular. Bu, zararsız fixture'ın taşıma ve kimlik zincirini
 kanıtlar; gerçek malware kapsamını veya uç nokta korumasını kanıtlamaz.
 
-Tauri dışındaki 132 Rust testinin tamamı, 49 Tauri birim testinin tamamı, uyarıları hata
+Tauri dışındaki 132 Rust testinin tamamı, 59 Tauri birim testinin tamamı, uyarıları hata
 sayan workspace Clippy, production arayüz build'i, arayüz sözleşmesi ve paketli GUI
 smoke testi geçmektedir. PostgreSQL 18.4 migration/entegrasyon paketi, zararsız edinim
 CLI fixture'ı ve `npm audit` (bildirilen sıfır güvenlik açığı) da güncel geliştirme
@@ -144,12 +154,13 @@ sonrasında ürün build scriptinden kaldırılmıştır.
   değildir. Production hedefi
   [güncelleme güven tasarımında](threat-database-update-trust.tr.md) belgelenmiştir.
 - Gelecekteki ayrıcalıklı servis için kurulumla yönetilen izinli kullanıcı SID politikası.
-- Dizin sonuçlarının arayüzde kademeli gösterimi.
+- Devam eden dizin taramalarının sonuçlarını, taramanın tamamlanmasını beklemeden
+  arayüze akıtmak. Tamamlanmış raporların kontrollü açılması artık hazırdır.
 - Tarayıcı içinde daha ince toparlanma için işletim sistemine özgü iptal edilebilir dosya
   G/Ç'si. Mevcut süreç-yalıtımlı watchdog, blocking dosya sistemi çağrısı dönmezse bağlı
   Agent'ı durdurur.
 - Yerel Windows GNU Common Controls test kaynağı bağlantısı için depoya alınacak kolaylık
-  komutunun eklenmesi; alttaki 49 Tauri testi bu açık, yalnız-test bağlantısıyla zaten
+  komutunun eklenmesi; alttaki 59 Tauri testi bu açık, yalnız-test bağlantısıyla zaten
   geçmektedir.
 - Preview/stable tehdit veritabanı imzalama anahtarı release yönetimi. Yeniden
   üretilebilir geliştirme kökü yalnız sabitlenmiş zararsız paket ve yalıtılmış demo

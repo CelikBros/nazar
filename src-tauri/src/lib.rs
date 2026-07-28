@@ -4,8 +4,8 @@ mod database_runtime;
 mod development_fixture;
 
 use agent_runtime::{
-    AgentRuntime, AgentStatusDto, ScanStartResult, ScanStatusDto, cancelled_scan_start,
-    pick_scan_file, pick_scan_folder,
+    AgentRuntime, AgentStateDto, AgentStatusDto, ScanStartResult, ScanStatusDto,
+    VerifiedAgentScanBinding, cancelled_scan_start, pick_scan_file, pick_scan_folder,
 };
 use dashboard::DashboardSnapshot;
 use database_runtime::{
@@ -35,6 +35,71 @@ fn ensure_general_scan_allowed(trust_mode: DatabaseTrustModeDto) -> Result<(), S
     Ok(())
 }
 
+fn ensure_general_scan_database_binding(
+    database: &DatabaseStatusDto,
+    agent: &AgentStatusDto,
+) -> Result<(), String> {
+    ensure_general_scan_allowed(database.trust_mode)?;
+
+    let database_is_ready = database.state == database_runtime::DatabaseStateDto::Active
+        && database
+            .version
+            .as_deref()
+            .is_some_and(|value| !value.is_empty())
+        && database
+            .release_sequence
+            .is_some_and(|sequence| sequence > 0)
+        && database
+            .package_sha256
+            .as_deref()
+            .is_some_and(is_lower_sha256)
+        && database.signature_count > 0;
+    let agent_is_ready = agent.state == AgentStateDto::Running
+        && agent
+            .database_version
+            .as_deref()
+            .is_some_and(|value| !value.is_empty())
+        && agent
+            .database_release_sequence
+            .is_some_and(|sequence| sequence > 0)
+        && agent
+            .database_package_sha256
+            .as_deref()
+            .is_some_and(is_lower_sha256)
+        && agent.signature_count > 0;
+    let identities_match = database.version == agent.database_version
+        && database.release_sequence == agent.database_release_sequence
+        && database.package_sha256 == agent.database_package_sha256
+        && database.signature_count == agent.signature_count;
+
+    if database_is_ready && agent_is_ready && identities_match {
+        Ok(())
+    } else {
+        Err(
+            "scan requires a verified active threat database bound to the running Agent / tarama çalışan Agent'a bağlı doğrulanmış etkin bir tehdit veritabanı gerektirir"
+                .to_owned(),
+        )
+    }
+}
+
+fn ensure_general_scan_runtime_ready(
+    app: &tauri::AppHandle,
+    database_runtime: &DatabaseRuntime,
+    agent_runtime: &AgentRuntime,
+) -> Result<VerifiedAgentScanBinding, String> {
+    let database = database_runtime.status(app);
+    let agent = agent_runtime.verify_scan_binding(app)?;
+    ensure_general_scan_database_binding(&database, agent.health())?;
+    Ok(agent)
+}
+
+fn is_lower_sha256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 #[tauri::command]
 fn get_dashboard_snapshot() -> DashboardSnapshot {
     DashboardSnapshot::initial()
@@ -59,27 +124,51 @@ fn get_database_status(
 #[tauri::command]
 async fn pick_file_and_start_scan(
     app: tauri::AppHandle,
+    database_runtime: tauri::State<'_, DatabaseRuntime>,
     agent_runtime: tauri::State<'_, AgentRuntime>,
 ) -> Result<ScanStartResult, String> {
     ensure_general_scan_allowed(database_trust_mode())?;
+    // Reject before native UI; repeat authoritatively under the handoff guard after selection.
+    // Native arayüzden önce reddet; seçimden sonra devir kilidi altında kesin doğrulamayı tekrarla.
+    let _ = ensure_general_scan_runtime_ready(&app, &database_runtime, &agent_runtime)?;
     let Some(selected_path) = pick_scan_file(app.clone()).await? else {
         return Ok(cancelled_scan_start());
     };
 
-    agent_runtime.start_scan_path(&app, selected_path)
+    let database_binding = agent_runtime.begin_database_update()?;
+    let verified_agent =
+        ensure_general_scan_runtime_ready(&app, &database_runtime, &agent_runtime)?;
+    agent_runtime.start_scan_path_with_verified_agent_after_database_update(
+        &app,
+        selected_path,
+        database_binding,
+        verified_agent,
+    )
 }
 
 #[tauri::command]
 async fn pick_folder_and_start_scan(
     app: tauri::AppHandle,
+    database_runtime: tauri::State<'_, DatabaseRuntime>,
     agent_runtime: tauri::State<'_, AgentRuntime>,
 ) -> Result<ScanStartResult, String> {
     ensure_general_scan_allowed(database_trust_mode())?;
+    // Reject before native UI; repeat authoritatively under the handoff guard after selection.
+    // Native arayüzden önce reddet; seçimden sonra devir kilidi altında kesin doğrulamayı tekrarla.
+    let _ = ensure_general_scan_runtime_ready(&app, &database_runtime, &agent_runtime)?;
     let Some(selected_path) = pick_scan_folder(app.clone()).await? else {
         return Ok(cancelled_scan_start());
     };
 
-    agent_runtime.start_scan_path(&app, selected_path)
+    let database_binding = agent_runtime.begin_database_update()?;
+    let verified_agent =
+        ensure_general_scan_runtime_ready(&app, &database_runtime, &agent_runtime)?;
+    agent_runtime.start_scan_path_with_verified_agent_after_database_update(
+        &app,
+        selected_path,
+        database_binding,
+        verified_agent,
+    )
 }
 
 #[tauri::command]
@@ -325,16 +414,149 @@ fn shutdown_agent(app: &tauri::AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::ensure_general_scan_allowed;
     #[cfg(all(target_os = "windows", feature = "desktop-smoke"))]
     use super::parse_desktop_smoke_port;
-    use crate::database_runtime::DatabaseTrustModeDto;
+    use super::{ensure_general_scan_allowed, ensure_general_scan_database_binding};
+    use crate::{
+        agent_runtime::{AgentStateDto, AgentStatusDto},
+        database_runtime::{DatabaseStateDto, DatabaseStatusDto, DatabaseTrustModeDto},
+    };
+
+    fn ready_database() -> DatabaseStatusDto {
+        DatabaseStatusDto {
+            state: DatabaseStateDto::Active,
+            version: Some("fixture-7".to_owned()),
+            release_sequence: Some(7),
+            package_sha256: Some("ab".repeat(32)),
+            signature_count: 42,
+            trust_mode: DatabaseTrustModeDto::Preview,
+            public_key_fingerprint: "0123456789abcdef".to_owned(),
+            last_error: None,
+        }
+    }
+
+    fn ready_agent() -> AgentStatusDto {
+        AgentStatusDto {
+            state: AgentStateDto::Running,
+            agent_version: Some("0.1.0".to_owned()),
+            protocol_version: Some(nazar_protocol::PROTOCOL_VERSION),
+            platform: Some(std::env::consts::OS.to_owned()),
+            database_version: Some("fixture-7".to_owned()),
+            database_release_sequence: Some(7),
+            database_package_sha256: Some("ab".repeat(32)),
+            signature_count: 42,
+            process_id: Some(42),
+            last_error: None,
+        }
+    }
 
     #[test]
     fn general_scan_is_rejected_only_for_the_harmless_demo_trust_mode() {
         assert!(ensure_general_scan_allowed(DatabaseTrustModeDto::DevelopmentDemo).is_err());
         assert!(ensure_general_scan_allowed(DatabaseTrustModeDto::Preview).is_ok());
         assert!(ensure_general_scan_allowed(DatabaseTrustModeDto::Stable).is_ok());
+    }
+
+    #[test]
+    fn general_scan_requires_the_same_complete_database_identity_on_both_sides() {
+        let database = ready_database();
+        let agent = ready_agent();
+        assert!(ensure_general_scan_database_binding(&database, &agent).is_ok());
+
+        let mut not_installed = database.clone();
+        not_installed.state = DatabaseStateDto::NotInstalled;
+        assert!(ensure_general_scan_database_binding(&not_installed, &agent).is_err());
+
+        let mut unavailable_agent = agent.clone();
+        unavailable_agent.state = AgentStateDto::Unavailable;
+        assert!(ensure_general_scan_database_binding(&database, &unavailable_agent).is_err());
+
+        let mut empty_version_database = database.clone();
+        empty_version_database.version = Some(String::new());
+        let mut empty_version_agent = agent.clone();
+        empty_version_agent.database_version = Some(String::new());
+        assert!(
+            ensure_general_scan_database_binding(&empty_version_database, &empty_version_agent)
+                .is_err()
+        );
+
+        let mut zero_sequence_database = database.clone();
+        zero_sequence_database.release_sequence = Some(0);
+        let mut zero_sequence_agent = agent.clone();
+        zero_sequence_agent.database_release_sequence = Some(0);
+        assert!(
+            ensure_general_scan_database_binding(&zero_sequence_database, &zero_sequence_agent)
+                .is_err()
+        );
+
+        let mut missing_sequence_database = database.clone();
+        missing_sequence_database.release_sequence = None;
+        let mut missing_sequence_agent = agent.clone();
+        missing_sequence_agent.database_release_sequence = None;
+        assert!(
+            ensure_general_scan_database_binding(
+                &missing_sequence_database,
+                &missing_sequence_agent,
+            )
+            .is_err()
+        );
+
+        let mut zero_signatures_database = database.clone();
+        zero_signatures_database.signature_count = 0;
+        let mut zero_signatures_agent = agent.clone();
+        zero_signatures_agent.signature_count = 0;
+        assert!(
+            ensure_general_scan_database_binding(
+                &zero_signatures_database,
+                &zero_signatures_agent,
+            )
+            .is_err()
+        );
+
+        let mut missing_digest_database = database.clone();
+        missing_digest_database.package_sha256 = None;
+        let mut missing_digest_agent = agent.clone();
+        missing_digest_agent.database_package_sha256 = None;
+        assert!(
+            ensure_general_scan_database_binding(&missing_digest_database, &missing_digest_agent)
+                .is_err()
+        );
+
+        let mut malformed_digest_database = database.clone();
+        malformed_digest_database.package_sha256 = Some("AB".repeat(32));
+        let mut malformed_digest_agent = agent.clone();
+        malformed_digest_agent.database_package_sha256 = Some("AB".repeat(32));
+        assert!(
+            ensure_general_scan_database_binding(
+                &malformed_digest_database,
+                &malformed_digest_agent,
+            )
+            .is_err()
+        );
+
+        let mut wrong_version = agent.clone();
+        wrong_version.database_version = Some("fixture-8".to_owned());
+        assert!(ensure_general_scan_database_binding(&database, &wrong_version).is_err());
+
+        let mut wrong_sequence = agent.clone();
+        wrong_sequence.database_release_sequence = Some(8);
+        assert!(ensure_general_scan_database_binding(&database, &wrong_sequence).is_err());
+
+        let mut wrong_digest = agent.clone();
+        wrong_digest.database_package_sha256 = Some("cd".repeat(32));
+        assert!(ensure_general_scan_database_binding(&database, &wrong_digest).is_err());
+
+        let mut wrong_count = agent.clone();
+        wrong_count.signature_count += 1;
+        assert!(ensure_general_scan_database_binding(&database, &wrong_count).is_err());
+    }
+
+    #[test]
+    fn general_scan_binding_still_rejects_the_development_demo_channel() {
+        let mut database = ready_database();
+        database.trust_mode = DatabaseTrustModeDto::DevelopmentDemo;
+
+        assert!(ensure_general_scan_database_binding(&database, &ready_agent()).is_err());
     }
 
     #[cfg(all(target_os = "windows", feature = "desktop-smoke"))]

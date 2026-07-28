@@ -51,6 +51,10 @@ scanning engine, real-time protection, firewall, and VPN will run in a separate
 Nazar Agent process in later phases. The interface will reach that service
 through narrow and validated local IPC messages.
 
+The PostgreSQL acquisition ledger is only the metadata and provenance contract for
+the private threat-data backend. It is not bundled with the Nazar desktop application,
+installed on user devices, or contacted by the client while scanning files.
+
 ## Development
 
 ```powershell

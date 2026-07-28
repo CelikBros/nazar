@@ -50,6 +50,10 @@ firewall ve VPN gibi ayrıcalıklı işlemler ilerleyen aşamalarda ayrı bir Na
 Agent sürecinde çalışacaktır. Arayüz bu servise dar ve doğrulanan yerel IPC
 mesajlarıyla erişecektir.
 
+PostgreSQL edinme defteri yalnızca özel tehdit-verisi backend'inin metadata ve
+köken sözleşmesidir. Nazar masaüstü uygulamasına dahil edilmez, kullanıcı cihazına
+kurulmaz ve dosya taraması sırasında istemci tarafından bağlantı kurulmaz.
+
 ## Geliştirme
 
 ```powershell

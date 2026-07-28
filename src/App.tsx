@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   detectLanguage,
@@ -17,6 +17,12 @@ import {
   type RoadmapPhaseId,
   type RoadmapPhaseState,
 } from "./productRoadmap";
+import {
+  RESULT_INITIAL_COUNT,
+  initialVisibleResultCount,
+  nextVisibleResultCount,
+  remainingResultCount,
+} from "./resultPagination.js";
 import "./App.css";
 
 type ModuleId = "scanner" | "realtime" | "firewall" | "vpn";
@@ -47,7 +53,6 @@ type AgentErrorCode =
   | "scan_failed"
   | "scan_limit_exceeded"
   | "scan_timed_out";
-const RESULT_PREVIEW_LIMIT = 8;
 
 type DashboardSnapshot = {
   productName: string;
@@ -99,6 +104,15 @@ type ScanReport = {
     code: ScanIssueCode;
   }>;
   reportTruncated: boolean;
+};
+
+type ResultListKind = "detections" | "issues";
+
+type ResultPaginationState = {
+  report: ScanReport;
+  visibleDetections: number;
+  visibleIssues: number;
+  focusTarget: ResultListKind | null;
 };
 
 type ScanCommandResult = {
@@ -677,16 +691,25 @@ function App() {
     scanResult?.state === "completed" &&
     scanResult.databaseTrustMode === "development_demo" &&
     Boolean(scanResult.report?.databasePackageSha256);
+  const databaseVersion = databaseStatus?.version;
+  const databaseReleaseSequence = databaseStatus?.releaseSequence;
+  const databasePackageSha256 = databaseStatus?.packageSha256;
+  const databaseSignatureCount = databaseStatus?.signatureCount;
+  const databaseIdentityReady =
+    typeof databaseVersion === "string" &&
+    databaseVersion.length > 0 &&
+    Number.isSafeInteger(databaseReleaseSequence) &&
+    (databaseReleaseSequence ?? 0) > 0 &&
+    typeof databasePackageSha256 === "string" &&
+    /^[0-9a-f]{64}$/.test(databasePackageSha256);
   const agentDatabaseReady =
     agentStatus?.state === "running" &&
     agentStatus.signatureCount > 0 &&
-    typeof databaseStatus?.version === "string" &&
-    typeof databaseStatus.releaseSequence === "number" &&
-    typeof databaseStatus.packageSha256 === "string" &&
-    agentStatus.databaseVersion === databaseStatus.version &&
-    agentStatus.databaseReleaseSequence === databaseStatus.releaseSequence &&
-    agentStatus.databasePackageSha256 === databaseStatus.packageSha256 &&
-    agentStatus.signatureCount === databaseStatus.signatureCount;
+    databaseIdentityReady &&
+    agentStatus.databaseVersion === databaseVersion &&
+    agentStatus.databaseReleaseSequence === databaseReleaseSequence &&
+    agentStatus.databasePackageSha256 === databasePackageSha256 &&
+    agentStatus.signatureCount === databaseSignatureCount;
   const homeStatus: HomeStatus =
     !agentStatus || !databaseStatus
       ? "checking"
@@ -1461,7 +1484,7 @@ function App() {
                     )}
                     {!scanError &&
                       scanResult &&
-                      renderScanResult(scanResult, language, t)}
+                      <ScanResultView result={scanResult} language={language} t={t} />}
                   </div>
                 </section>
               </div>
@@ -1774,11 +1797,15 @@ function scanResultTitle(
     : t(incomplete ? "scanCompletedIncomplete" : "scanCompletedNoKnownMatch");
 }
 
-function renderScanResult(
-  result: ScanCommandResult,
-  language: Language,
-  t: TranslateFn,
-): ReactNode {
+function ScanResultView({
+  result,
+  language,
+  t,
+}: {
+  result: ScanCommandResult;
+  language: Language;
+  t: TranslateFn;
+}): ReactNode {
   if (result.state === "cancelled_by_user") {
     return (
       <p className="inline-note" role="status">
@@ -1816,8 +1843,87 @@ function renderScanResult(
     );
   }
 
-  const report = result.report;
-  const databaseTrustMode = result.databaseTrustMode;
+  return (
+    <CompletedScanReport
+      databaseTrustMode={result.databaseTrustMode}
+      language={language}
+      report={result.report}
+      selectedPath={result.selectedPath}
+      t={t}
+    />
+  );
+}
+
+function CompletedScanReport({
+  databaseTrustMode,
+  language,
+  report,
+  selectedPath,
+  t,
+}: {
+  databaseTrustMode: DatabaseTrustMode | null;
+  language: Language;
+  report: ScanReport;
+  selectedPath: string | null;
+  t: TranslateFn;
+}) {
+  const [pagination, setPagination] = useState<ResultPaginationState>(() =>
+    createResultPagination(report),
+  );
+  const detectionStatusRef = useRef<HTMLParagraphElement>(null);
+  const issueStatusRef = useRef<HTMLParagraphElement>(null);
+  const detectionActionRef = useRef<HTMLButtonElement>(null);
+  const issueActionRef = useRef<HTMLButtonElement>(null);
+  const activePagination =
+    pagination.report === report ? pagination : createResultPagination(report);
+
+  useEffect(() => {
+    if (pagination.report !== report) {
+      setPagination(createResultPagination(report));
+    }
+  }, [pagination.report, report]);
+
+  useEffect(() => {
+    if (pagination.report !== report || pagination.focusTarget === null) return;
+    const statusTarget =
+      pagination.focusTarget === "detections"
+        ? detectionStatusRef.current
+        : issueStatusRef.current;
+    const actionTarget =
+      pagination.focusTarget === "detections"
+        ? detectionActionRef.current
+        : issueActionRef.current;
+    const remaining =
+      pagination.focusTarget === "detections"
+        ? remainingResultCount(pagination.visibleDetections, report.detections.length)
+        : remainingResultCount(pagination.visibleIssues, report.issues.length);
+    if (remaining === 0) {
+      statusTarget?.focus({ preventScroll: true });
+      statusTarget?.scrollIntoView({ block: "nearest" });
+    } else {
+      actionTarget?.scrollIntoView({ block: "nearest" });
+    }
+    setPagination((current) =>
+      current.report === report ? { ...current, focusTarget: null } : current,
+    );
+  }, [pagination.focusTarget, pagination.report, report]);
+
+  const revealMore = (kind: ResultListKind) => {
+    setPagination((current) => {
+      const active = current.report === report ? current : createResultPagination(report);
+      const total = kind === "detections" ? report.detections.length : report.issues.length;
+      const visible =
+        kind === "detections" ? active.visibleDetections : active.visibleIssues;
+      const next = nextVisibleResultCount(visible, total);
+      return {
+        ...active,
+        visibleDetections: kind === "detections" ? next : active.visibleDetections,
+        visibleIssues: kind === "issues" ? next : active.visibleIssues,
+        focusTarget: next > visible ? kind : null,
+      };
+    });
+  };
+
   const hasDatabaseIdentity =
     (databaseTrustMode === "development_demo" ||
       databaseTrustMode === "preview" ||
@@ -1835,7 +1941,7 @@ function renderScanResult(
     <div className="scan-result">
       <div className="path-row">
         <span>{t("path")}</span>
-        <code>{result.selectedPath ?? report.target}</code>
+        <code>{selectedPath ?? report.target}</code>
       </div>
       {developmentDemoScan && (
         <p
@@ -1904,21 +2010,37 @@ function renderScanResult(
       {report.reportTruncated && <p className="inline-warning" role="status">{t("reportTruncated")}</p>}
       {report.detections.length > 0 ? (
         <div className="result-list result-list--danger">
-          <strong>{t("detections")}</strong>
-          {report.detections.slice(0, RESULT_PREVIEW_LIMIT).map((detection) => (
-            <article key={`${detection.path}-${detection.signatureId}`}>
-              <span>{detection.threatName}</span>
-              <code>{detection.path}</code>
-              <code>{detection.sha256}</code>
-            </article>
-          ))}
-          {report.detections.length > RESULT_PREVIEW_LIMIT && (
-            <p className="inline-warning">
-              {t("additionalResultsHidden", {
-                count: report.detections.length - RESULT_PREVIEW_LIMIT,
-              })}
-            </p>
-          )}
+          <strong id="scan-result-detections-heading">{t("detections")}</strong>
+          <div
+            aria-labelledby="scan-result-detections-heading"
+            className="result-list__entries"
+            id="scan-result-detections-list"
+            role="list"
+          >
+            {report.detections
+              .slice(0, activePagination.visibleDetections)
+              .map((detection, index) => (
+                <article
+                  data-result-index={index}
+                  key={`${detection.path}-${detection.signatureId}`}
+                  role="listitem"
+                >
+                  <span>{detection.threatName}</span>
+                  <code>{detection.path}</code>
+                  <code>{detection.sha256}</code>
+                </article>
+              ))}
+          </div>
+          <ResultPager
+            actionRef={detectionActionRef}
+            kind="detections"
+            listId="scan-result-detections-list"
+            onShowMore={() => revealMore("detections")}
+            statusRef={detectionStatusRef}
+            t={t}
+            totalCount={report.detections.length}
+            visibleCount={activePagination.visibleDetections}
+          />
         </div>
       ) : report.issues.length > 0 || report.reportTruncated ? (
         <p className="inline-warning" role="status">{t("noKnownMatchIncompleteDescription")}</p>
@@ -1933,21 +2055,110 @@ function renderScanResult(
       )}
       {report.issues.length > 0 && (
         <div className="result-list">
-          <strong>{t("issues")}</strong>
-          {report.issues.slice(0, RESULT_PREVIEW_LIMIT).map((issue) => (
-            <article key={`${issue.path}-${issue.code}`}>
-              <span>{scanIssueLabel(issue.code, t)}</span>
-              <code>{issue.path}</code>
-            </article>
-          ))}
-          {report.issues.length > RESULT_PREVIEW_LIMIT && (
-            <p className="inline-warning">
-              {t("additionalResultsHidden", {
-                count: report.issues.length - RESULT_PREVIEW_LIMIT,
-              })}
-            </p>
-          )}
+          <strong id="scan-result-issues-heading">{t("issues")}</strong>
+          <div
+            aria-labelledby="scan-result-issues-heading"
+            className="result-list__entries"
+            id="scan-result-issues-list"
+            role="list"
+          >
+            {report.issues.slice(0, activePagination.visibleIssues).map((issue, index) => (
+              <article
+                data-result-index={index}
+                key={`${issue.path}-${issue.code}`}
+                role="listitem"
+              >
+                <span>{scanIssueLabel(issue.code, t)}</span>
+                <code>{issue.path}</code>
+              </article>
+            ))}
+          </div>
+          <ResultPager
+            actionRef={issueActionRef}
+            kind="issues"
+            listId="scan-result-issues-list"
+            onShowMore={() => revealMore("issues")}
+            statusRef={issueStatusRef}
+            t={t}
+            totalCount={report.issues.length}
+            visibleCount={activePagination.visibleIssues}
+          />
         </div>
+      )}
+    </div>
+  );
+}
+
+function createResultPagination(report: ScanReport): ResultPaginationState {
+  return {
+    report,
+    visibleDetections: initialVisibleResultCount(report.detections.length),
+    visibleIssues: initialVisibleResultCount(report.issues.length),
+    focusTarget: null,
+  };
+}
+
+function ResultPager({
+  actionRef,
+  kind,
+  listId,
+  onShowMore,
+  statusRef,
+  t,
+  totalCount,
+  visibleCount,
+}: {
+  actionRef: RefObject<HTMLButtonElement | null>;
+  kind: ResultListKind;
+  listId: string;
+  onShowMore: () => void;
+  statusRef: RefObject<HTMLParagraphElement | null>;
+  t: TranslateFn;
+  totalCount: number;
+  visibleCount: number;
+}) {
+  if (totalCount <= RESULT_INITIAL_COUNT) return null;
+
+  const remaining = remainingResultCount(visibleCount, totalCount);
+  const nextVisibleCount = nextVisibleResultCount(visibleCount, totalCount);
+  const nextPageCount = nextVisibleCount - visibleCount;
+  const sectionLabel = t(kind === "detections" ? "detections" : "issues");
+  const buttonLabel = t("showMoreResults", {
+    count: nextPageCount,
+    remaining,
+  });
+
+  return (
+    <div className="result-pagination">
+      <p
+        aria-atomic="true"
+        aria-live="polite"
+        className="result-pagination__status"
+        data-testid={`scan-${kind}-pagination-status`}
+        ref={statusRef}
+        role="status"
+        tabIndex={remaining === 0 ? -1 : undefined}
+      >
+        {remaining === 0
+          ? t("resultListComplete", { count: totalCount })
+          : t("resultListProgress", {
+              visible: visibleCount,
+              total: totalCount,
+              remaining,
+            })}
+      </p>
+      {remaining > 0 && (
+        <button
+          aria-controls={listId}
+          aria-label={`${sectionLabel}: ${buttonLabel}`}
+          className="secondary-action result-pagination__action"
+          data-testid={`scan-${kind}-show-more`}
+          onClick={onShowMore}
+          ref={actionRef}
+          type="button"
+        >
+          {buttonLabel}
+        </button>
       )}
     </div>
   );

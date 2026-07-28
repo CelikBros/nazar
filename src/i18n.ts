@@ -140,7 +140,9 @@ const tr = {
   issues: "Taranamayan öğeler",
   path: "Yol",
   reportTruncated: "Rapor, sonuç sayısı sınırı nedeniyle kısaltıldı.",
-  additionalResultsHidden: "İlk 8 kayıt gösteriliyor; {count} ek kayıt gizlendi.",
+  resultListProgress: "{visible}/{total} kayıt gösteriliyor; {remaining} kayıt kaldı.",
+  resultListComplete: "Döndürülen {count} kaydın tümü gösteriliyor.",
+  showMoreResults: "{count} kayıt daha göster ({remaining} kaldı)",
   scopeOfVersion: "Bu sürümün kapsamı",
   scopeOfVersionDescription:
     "Dosya ve klasörleri yalnızca siz başlattığınızda tarar ve tam SHA-256 eşleşmelerini bildirir. Gerçek zamanlı izleme, davranışsal analiz, otomatik karantina, güvenlik duvarı ve VPN henüz kullanılamaz.",
@@ -453,7 +455,9 @@ const en: Record<keyof typeof tr, string> = {
   issues: "Items not scanned",
   path: "Path",
   reportTruncated: "The report was truncated by the result limit.",
-  additionalResultsHidden: "Showing the first 8 entries; {count} additional entries are hidden.",
+  resultListProgress: "Showing {visible} of {total} entries; {remaining} remaining.",
+  resultListComplete: "All {count} returned entries are shown.",
+  showMoreResults: "Show {count} more ({remaining} remaining)",
   scopeOfVersion: "Scope of this version",
   scopeOfVersionDescription:
     "Scans files and folders only when you start a scan and reports exact SHA-256 matches. Real-time monitoring, behavioral analysis, automatic quarantine, firewall, and VPN are not available yet.",

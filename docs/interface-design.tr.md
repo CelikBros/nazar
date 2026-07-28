@@ -2,7 +2,7 @@
 
 [English](interface-design.en.md)
 
-Durum: temel uygulandı, 17 Temmuz 2026
+Durum: temel uygulandı, 28 Temmuz 2026
 
 ## Amaç
 
@@ -79,6 +79,11 @@ yol haritası sinyalidir; çalışan bir AI koruma motoru izlenimi veremez.
   küçültür. Yükseklik geri dönüşü ancak desteklenen masaüstü sınırının altında başlar.
 - Uzun tarama sonuçları, teknik tanılar, yol haritası modülleri ve büyük yetenek
   koleksiyonları yalnızca sınırlandırılmış kendi panellerinde kayabilir.
+- Tamamlanmış taramalarda tespitler ve taranamayan öğeler ilk sekiz kayıtla başlar;
+  listeler birbirinden bağımsız ve kontrollü büyüyen dilimler açar. Tek adım en fazla 512
+  kayıt ekler. Her liste görünür/toplam/kalan sayısını canlı bildirir; açma düğmesini
+  görünür tutar ve son düğme kaldırıldığında klavye odağını görünür tamamlanma durumuna
+  aktarır.
 - Yan menü sabit kalır ve çalışmayan uzun kontrol listesi yerine bütün ürün alanlarını
   gösterir.
 - Dar tarayıcı önizlemeleri açılır-kapanır yan menü ve tek sütun düzenine geçer.
@@ -98,9 +103,15 @@ azaltılmış hareket, zorunlu renk işaretleri, yalnız yerel varlıklar ve sı
 güvenlik politikası korunmalıdır. Planlı kartlar, çalışmayan bir anahtar göstermek yerine
 kanıta veya yol haritası ayrıntısına gider.
 
+Tarama düğmesinin görünür durumu yalnızca kullanıcı yönlendirmesidir; güven sınırı native
+komuttadır. Native komut, seçici açılmadan önce ve seçimden sonra kilit altında etkin
+paket ile Agent kimliğini karşılaştırır; doğrulanan Agent neslini gönderime sabitler ve
+tamamlanan raporun aynı veritabanı kimliğini taşımasını zorunlu kılar.
+
 ## Doğrulama
 
-Mevcut kapı; sıkı TypeScript/Vite üretim derlemesini ve varsayılan pencere boyutunda
-bağımsız Tauri smoke testini kapsar. Gelecek frontend test aşaması; mock IPC birim
+Mevcut kapı; sıkı TypeScript/Vite üretim derlemesini, sonuç sayfalamasının saf sınır
+testini ve varsayılan pencere boyutunda bağımsız Tauri smoke testini kapsar. Gelecek
+frontend test aşaması; mock IPC birim
 testlerini, role dayalı klavye testlerini ve 1180x760 ile 980x680 boyutlarında ekran
 görüntüsü/taşma kontrollerini eklemelidir.

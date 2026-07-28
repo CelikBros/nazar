@@ -119,6 +119,7 @@ struct SidecarProcessControl {
 
 pub struct DatabaseUpdateGuard {
     state: Arc<Mutex<RuntimeState>>,
+    armed: bool,
 }
 
 #[derive(Debug)]
@@ -130,6 +131,13 @@ enum ScanJobState {
     CancellationRequested,
     Finished(ScanCommandResult),
     Failed(String),
+}
+
+#[derive(Debug)]
+struct ScanWorkerResolution {
+    next_state: ScanJobState,
+    stop_bound_agent: bool,
+    stop_message: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -306,24 +314,24 @@ fn settle_scan_worker_outcome(
     scan_id: &str,
     agent_instance: AgentInstance,
     next_state: ScanJobState,
-    transport_failed: bool,
+    stop_bound_agent: bool,
 ) -> Option<AgentProcess> {
     let mut state = state.lock().expect("Agent runtime lock poisoned");
-    let has_job = if let Some(job) = state.scans.get_mut(scan_id) {
-        debug_assert!(
-            job.agent_instance.is_none() || job.agent_instance == Some(agent_instance),
-            "scan worker settled against a different Agent generation"
-        );
+    let has_matching_job = if let Some(job) = state
+        .scans
+        .get_mut(scan_id)
+        .filter(|job| job.agent_instance == Some(agent_instance))
+    {
         job.commit_terminal(next_state);
-        if !transport_failed {
+        if !stop_bound_agent {
             job.operation_closeout_pending = false;
         }
         true
     } else {
         false
     };
-    if transport_failed {
-        if has_job {
+    if stop_bound_agent {
+        if has_matching_job {
             claim_scan_agent_stop(&mut state, scan_id)
         } else {
             begin_agent_stop(&mut state, agent_instance)
@@ -344,7 +352,9 @@ fn record_spawn_failure(state: &mut RuntimeState, error: AgentSpawnError) -> Str
 
 impl Drop for DatabaseUpdateGuard {
     fn drop(&mut self) {
-        if let Ok(mut state) = self.state.lock() {
+        if self.armed
+            && let Ok(mut state) = self.state.lock()
+        {
             state.database_update_in_progress = false;
         }
     }
@@ -363,6 +373,61 @@ pub struct AgentStatusDto {
     pub signature_count: u64,
     pub process_id: Option<u32>,
     pub last_error: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct VerifiedAgentScanBinding {
+    binding: AgentBinding,
+    health: AgentStatusDto,
+    database_identity: VerifiedDatabaseIdentity,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct VerifiedDatabaseIdentity {
+    version: Option<String>,
+    release_sequence: Option<u64>,
+    package_sha256: Option<String>,
+    signature_count: u64,
+}
+
+impl VerifiedAgentScanBinding {
+    pub fn health(&self) -> &AgentStatusDto {
+        &self.health
+    }
+}
+
+impl VerifiedDatabaseIdentity {
+    fn from_health(health: &HealthResponse) -> Self {
+        Self {
+            version: health.database_version.clone(),
+            release_sequence: health.database_release_sequence,
+            package_sha256: health.database_package_sha256.clone(),
+            signature_count: health.signature_count,
+        }
+    }
+
+    fn is_complete_for_scan(&self) -> bool {
+        self.version
+            .as_deref()
+            .is_some_and(|value| !value.is_empty())
+            && self.release_sequence.is_some_and(|sequence| sequence > 0)
+            && self.package_sha256.as_deref().is_some_and(is_lower_sha256)
+            && self.signature_count > 0
+    }
+
+    fn matches_report(&self, report: &ScanReportResponse) -> bool {
+        self.version == report.database_version
+            && self.release_sequence == report.database_release_sequence
+            && self.package_sha256 == report.database_package_sha256
+            && self.signature_count == report.signature_count
+    }
+}
+
+fn is_lower_sha256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -492,15 +557,20 @@ impl AgentRuntime {
     }
 
     pub fn health(&self, app: &AppHandle) -> AgentStatusDto {
-        let binding = match self.ensure_started(app) {
-            Ok(binding) => binding,
-            Err(error) => return AgentStatusDto::unavailable(Some(error)),
-        };
+        match self.verify_scan_binding(app) {
+            Ok(binding) => binding.health,
+            Err(error) => AgentStatusDto::unavailable(Some(error)),
+        }
+    }
+
+    pub fn verify_scan_binding(&self, app: &AppHandle) -> Result<VerifiedAgentScanBinding, String> {
+        let binding = self.ensure_started(app)?;
         let pid = Some(binding.instance.pid);
 
         match binding.client.health() {
             Ok(response) => match response.response {
                 AgentResponse::Health(health) => {
+                    let database_identity = VerifiedDatabaseIdentity::from_health(&health);
                     let is_current = {
                         let state = self.state.lock().expect("Agent runtime lock poisoned");
                         !state.shutting_down
@@ -511,29 +581,33 @@ impl AgentRuntime {
                                 .is_some_and(|process| process.instance == binding.instance)
                     };
                     if is_current {
-                        AgentStatusDto::running(health, pid)
+                        Ok(VerifiedAgentScanBinding {
+                            binding,
+                            health: AgentStatusDto::running(health, pid),
+                            database_identity,
+                        })
                     } else {
-                        AgentStatusDto::unavailable(Some(
+                        Err(
                             "Agent generation changed during health verification / Sağlık doğrulaması sırasında Agent nesli değişti"
                                 .to_owned(),
-                        ))
+                        )
                     }
                 }
                 AgentResponse::Error(error) => {
                     let error = format!("agent error: {:?}", error.code);
                     self.invalidate_process(Some(binding.instance), error.clone());
-                    AgentStatusDto::unavailable(Some(error))
+                    Err(error)
                 }
                 _ => {
                     let error = "unexpected Agent response".to_owned();
                     self.invalidate_process(Some(binding.instance), error.clone());
-                    AgentStatusDto::unavailable(Some(error))
+                    Err(error)
                 }
             },
             Err(error) => {
                 let error = error.to_string();
                 self.invalidate_process(Some(binding.instance), error.clone());
-                AgentStatusDto::unavailable(Some(error))
+                Err(error)
             }
         }
     }
@@ -549,15 +623,8 @@ impl AgentRuntime {
         state.database_update_in_progress = true;
         Ok(DatabaseUpdateGuard {
             state: Arc::clone(&self.state),
+            armed: true,
         })
-    }
-
-    pub fn start_scan_path(
-        &self,
-        app: &AppHandle,
-        selected_path: PathBuf,
-    ) -> Result<ScanStartResult, String> {
-        self.start_scan_path_inner(app, selected_path, None)
     }
 
     pub fn start_scan_path_after_database_update(
@@ -566,7 +633,22 @@ impl AgentRuntime {
         selected_path: PathBuf,
         database_update: DatabaseUpdateGuard,
     ) -> Result<ScanStartResult, String> {
-        self.start_scan_path_inner(app, selected_path, Some(database_update))
+        self.start_scan_path_inner(app, selected_path, Some(database_update), None)
+    }
+
+    pub fn start_scan_path_with_verified_agent_after_database_update(
+        &self,
+        app: &AppHandle,
+        selected_path: PathBuf,
+        database_update: DatabaseUpdateGuard,
+        verified_agent: VerifiedAgentScanBinding,
+    ) -> Result<ScanStartResult, String> {
+        self.start_scan_path_inner(
+            app,
+            selected_path,
+            Some(database_update),
+            Some(verified_agent),
+        )
     }
 
     fn start_scan_path_inner(
@@ -574,14 +656,33 @@ impl AgentRuntime {
         app: &AppHandle,
         selected_path: PathBuf,
         database_update: Option<DatabaseUpdateGuard>,
+        verified_agent: Option<VerifiedAgentScanBinding>,
     ) -> Result<ScanStartResult, String> {
         let selected_path = selected_path
             .into_os_string()
             .into_string()
             .map_err(|_| "selected path is not valid Unicode".to_owned())?;
         let scan_id = format!("ui-scan-{}", SCAN_COUNTER.fetch_add(1, Ordering::Relaxed));
+        let (verified_binding, expected_database_identity) = match verified_agent {
+            Some(verified) if verified.database_identity.is_complete_for_scan() => {
+                (Some(verified.binding), Some(verified.database_identity))
+            }
+            Some(_) => {
+                return Err(
+                    "the verified Agent does not expose a complete threat database identity / doğrulanan Agent eksiksiz bir tehdit veritabanı kimliği sunmuyor"
+                        .to_owned(),
+                );
+            }
+            None => (None, None),
+        };
+        let expected_agent = verified_binding.as_ref().map(|binding| binding.instance);
 
-        self.reserve_scan(scan_id.clone(), selected_path.clone(), database_update)?;
+        self.reserve_scan(
+            scan_id.clone(),
+            selected_path.clone(),
+            database_update,
+            expected_agent,
+        )?;
         let (scan_deadline, operation_deadline) = self
             .state
             .lock()
@@ -618,14 +719,17 @@ impl AgentRuntime {
             })?;
         let deadline_watchdog = Arc::new(Mutex::new(Some(deadline_watchdog)));
 
-        let binding = match self.ensure_started(app) {
-            Ok(binding) => binding,
-            Err(error) => {
-                let _ = deadline_sender.send(ScanDeadlineEvent::Completed(Instant::now()));
-                let _ = join_scan_deadline_watchdog(&deadline_watchdog);
-                self.remove_scan(&scan_id);
-                return Err(error);
-            }
+        let binding = match verified_binding {
+            Some(binding) => binding,
+            None => match self.ensure_started(app) {
+                Ok(binding) => binding,
+                Err(error) => {
+                    let _ = deadline_sender.send(ScanDeadlineEvent::Completed(Instant::now()));
+                    let _ = join_scan_deadline_watchdog(&deadline_watchdog);
+                    self.remove_scan(&scan_id);
+                    return Err(error);
+                }
+            },
         };
 
         let scan_is_active = {
@@ -752,40 +856,45 @@ impl AgentRuntime {
                 let _ = worker_deadline_sender
                     .send(ScanDeadlineEvent::Completed(Instant::now()));
                 let _ = join_scan_deadline_watchdog(&worker_deadline_watchdog);
-                let transport_failed = outcome.is_err();
-                let transport_timed_out =
-                    matches!(&outcome, Err(ClientError::OperationTimedOut));
-                let next_state = match outcome {
-                    Ok(response) => ScanJobState::Finished(scan_command_result(
+                let resolution = match outcome {
+                    Ok(response) => resolve_agent_scan_response(
                         response,
                         worker_selected_path.clone(),
-                    )),
-                    Err(ClientError::OperationTimedOut) => {
-                        ScanJobState::Finished(timed_out_scan_result(worker_selected_path))
-                    }
-                    Err(error) => ScanJobState::Failed(error.to_string()),
+                        expected_database_identity.as_ref(),
+                    ),
+                    Err(ClientError::OperationTimedOut) => ScanWorkerResolution {
+                        next_state: ScanJobState::Finished(timed_out_scan_result(
+                            worker_selected_path,
+                        )),
+                        stop_bound_agent: true,
+                        stop_message: Some(
+                            "Agent scan IPC deadline exceeded; the timed-out Agent was stopped / Agent tarama IPC süre sınırı aşıldı; zaman aşımına uğrayan Agent durduruldu"
+                                .to_owned(),
+                        ),
+                    },
+                    Err(error) => ScanWorkerResolution {
+                        next_state: ScanJobState::Failed(error.to_string()),
+                        stop_bound_agent: true,
+                        stop_message: Some(
+                            "Agent scan IPC outcome was uncertain; the bound Agent was stopped fail-closed / Agent tarama IPC sonucu belirsizdi; bağlı Agent güvenli biçimde durduruldu"
+                                .to_owned(),
+                        ),
+                    },
                 };
+                let ScanWorkerResolution {
+                    next_state,
+                    stop_bound_agent,
+                    stop_message,
+                } = resolution;
                 let expired_process = settle_scan_worker_outcome(
                     &state,
                     &worker_scan_id,
                     worker_binding.instance,
                     next_state,
-                    transport_failed,
+                    stop_bound_agent,
                 );
                 if let Some(process) = expired_process {
-                    let _ = finish_agent_stop(
-                        &state,
-                        process,
-                        Some(
-                            if transport_timed_out {
-                                "Agent scan IPC deadline exceeded; the timed-out Agent was stopped / Agent tarama IPC süre sınırı aşıldı; zaman aşımına uğrayan Agent durduruldu"
-                                    .to_owned()
-                            } else {
-                                "Agent scan IPC outcome was uncertain; the bound Agent was stopped fail-closed / Agent tarama IPC sonucu belirsizdi; bağlı Agent güvenli biçimde durduruldu"
-                                    .to_owned()
-                            },
-                        ),
-                    );
+                    let _ = finish_agent_stop(&state, process, stop_message);
                 }
             });
         if let Err(error) = worker {
@@ -806,7 +915,8 @@ impl AgentRuntime {
         &self,
         scan_id: String,
         selected_path: String,
-        database_update: Option<DatabaseUpdateGuard>,
+        mut database_update: Option<DatabaseUpdateGuard>,
+        expected_agent: Option<AgentInstance>,
     ) -> Result<(), String> {
         let deadlines = ScanDeadlines::starting_now();
         {
@@ -820,6 +930,17 @@ impl AgentRuntime {
             if database_update.is_none() && state.database_update_in_progress {
                 return Err("the threat database is being updated".to_owned());
             }
+            if expected_agent.is_some_and(|expected| {
+                !state
+                    .process
+                    .as_ref()
+                    .is_some_and(|process| process.instance == expected)
+            }) {
+                return Err(
+                    "the Agent generation verified for this scan is no longer current / bu tarama için doğrulanan Agent nesli artık güncel değil"
+                        .to_owned(),
+                );
+            }
             if state.scans.values().any(ScanJob::blocks_new_work) {
                 return Err("a desktop scan is already active".to_owned());
             }
@@ -832,13 +953,17 @@ impl AgentRuntime {
                     progress: None,
                     scan_deadline: deadlines.scan_deadline,
                     operation_deadline: deadlines.operation_deadline,
-                    agent_instance: None,
+                    agent_instance: expected_agent,
                     cancel_ipc_in_flight: 0,
                     operation_closeout_pending: false,
                     operation_dispatched: false,
                 },
             );
             if finishing_database_update {
+                database_update
+                    .as_mut()
+                    .expect("the database update guard was validated above")
+                    .armed = false;
                 state.database_update_in_progress = false;
             }
         }
@@ -1188,44 +1313,78 @@ impl ScanJob {
 fn scan_command_result(
     response: nazar_protocol::ResponseEnvelope,
     selected_path: String,
-) -> ScanCommandResult {
+    expected_database_identity: Option<&VerifiedDatabaseIdentity>,
+) -> Result<ScanCommandResult, String> {
     match response.response {
-        AgentResponse::ScanCompleted(report) => ScanCommandResult {
-            state: ScanCommandState::Completed,
-            selected_path: Some(selected_path),
-            report: Some(report),
-            error_code: None,
-            database_trust_mode: Some(database_trust_mode()),
-        },
+        AgentResponse::ScanCompleted(report) => {
+            if expected_database_identity.is_some_and(|expected| !expected.matches_report(&report))
+            {
+                return Err(
+                    "Agent scan report threat database identity did not match the verified pre-scan identity / Agent tarama raporu tehdit veritabanı kimliği tarama öncesi doğrulanan kimlikle eşleşmedi"
+                        .to_owned(),
+                );
+            }
+            Ok(ScanCommandResult {
+                state: ScanCommandState::Completed,
+                selected_path: Some(selected_path),
+                report: Some(report),
+                error_code: None,
+                database_trust_mode: Some(database_trust_mode()),
+            })
+        }
         AgentResponse::Error(error) if error.code == ErrorCode::ScanCancelled => {
-            ScanCommandResult {
+            Ok(ScanCommandResult {
                 state: ScanCommandState::CancelledByUser,
                 selected_path: Some(selected_path),
                 report: None,
                 error_code: Some(error.code),
                 database_trust_mode: None,
-            }
+            })
         }
-        AgentResponse::Error(error) if error.code == ErrorCode::ScanTimedOut => ScanCommandResult {
-            state: ScanCommandState::TimedOut,
-            selected_path: Some(selected_path),
-            report: None,
-            error_code: Some(error.code),
-            database_trust_mode: None,
-        },
-        AgentResponse::Error(error) => ScanCommandResult {
+        AgentResponse::Error(error) if error.code == ErrorCode::ScanTimedOut => {
+            Ok(ScanCommandResult {
+                state: ScanCommandState::TimedOut,
+                selected_path: Some(selected_path),
+                report: None,
+                error_code: Some(error.code),
+                database_trust_mode: None,
+            })
+        }
+        AgentResponse::Error(error) => Ok(ScanCommandResult {
             state: ScanCommandState::AgentRejected,
             selected_path: Some(selected_path),
             report: None,
             error_code: Some(error.code),
             database_trust_mode: None,
-        },
-        _ => ScanCommandResult {
+        }),
+        _ => Ok(ScanCommandResult {
             state: ScanCommandState::AgentRejected,
             selected_path: Some(selected_path),
             report: None,
             error_code: Some(ErrorCode::ScanFailed),
             database_trust_mode: None,
+        }),
+    }
+}
+
+fn resolve_agent_scan_response(
+    response: nazar_protocol::ResponseEnvelope,
+    selected_path: String,
+    expected_database_identity: Option<&VerifiedDatabaseIdentity>,
+) -> ScanWorkerResolution {
+    match scan_command_result(response, selected_path, expected_database_identity) {
+        Ok(result) => ScanWorkerResolution {
+            next_state: ScanJobState::Finished(result),
+            stop_bound_agent: false,
+            stop_message: None,
+        },
+        Err(error) => ScanWorkerResolution {
+            next_state: ScanJobState::Failed(error),
+            stop_bound_agent: true,
+            stop_message: Some(
+                "Agent scan report database identity mismatch; the bound Agent was stopped fail-closed / Agent tarama raporu veritabanı kimliği eşleşmedi; bağlı Agent güvenli biçimde durduruldu"
+                    .to_owned(),
+            ),
         },
     }
 }
@@ -1702,10 +1861,11 @@ mod tests {
         AgentInstance, AgentProcess, AgentProcessControl, AgentRecoveryBlock, AgentRuntime,
         AgentSpawnError, AgentStateDto, AgentStatusDto, CancellationDecision, RuntimeState,
         ScanCommandState, ScanDeadlineEvent, ScanDeadlines, ScanJob, ScanJobState, ScanStartState,
-        ScanStatusState, cancelled_scan_result, cancelled_scan_start, expire_scan_and_stop_agent,
-        fail_closed_cancel_after_ipc_error, finish_agent_stop, record_spawn_failure,
-        remaining_duration_millis, scan_command_result, settle_scan_worker_outcome,
-        timed_out_scan_result, watch_scan_deadline,
+        ScanStatusState, VerifiedDatabaseIdentity, cancelled_scan_result, cancelled_scan_start,
+        expire_scan_and_stop_agent, fail_closed_cancel_after_ipc_error, finish_agent_stop,
+        record_spawn_failure, remaining_duration_millis, resolve_agent_scan_response,
+        scan_command_result, settle_scan_worker_outcome, timed_out_scan_result,
+        watch_scan_deadline,
     };
     use nazar_protocol::{
         AgentResponse, ErrorCode, ErrorResponse, MAX_SCAN_DURATION_MS, PROTOCOL_VERSION,
@@ -1761,29 +1921,49 @@ mod tests {
         .expect("test client should be valid")
     }
 
+    fn verified_database_identity() -> VerifiedDatabaseIdentity {
+        VerifiedDatabaseIdentity {
+            version: Some("fixture-1".to_owned()),
+            release_sequence: Some(7),
+            package_sha256: Some("ab".repeat(32)),
+            signature_count: 42,
+        }
+    }
+
+    fn matching_scan_report() -> ScanReportResponse {
+        let identity = verified_database_identity();
+        ScanReportResponse {
+            target: "C:\\fixture.txt".to_owned(),
+            database_version: identity.version,
+            database_release_sequence: identity.release_sequence,
+            database_package_sha256: identity.package_sha256,
+            signature_count: identity.signature_count,
+            files_seen: 1,
+            files_scanned: 1,
+            bytes_scanned: 128,
+            detections: Vec::new(),
+            issues: Vec::new(),
+            report_truncated: false,
+        }
+    }
+
+    fn completed_response(request_id: &str, report: ScanReportResponse) -> ResponseEnvelope {
+        ResponseEnvelope {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: request_id.to_owned(),
+            response: AgentResponse::ScanCompleted(report),
+        }
+    }
+
     #[test]
     fn completed_scan_keeps_agent_database_identity_and_build_trust_mode() {
-        let package_sha256 = "ab".repeat(32);
+        let identity = verified_database_identity();
         let result = scan_command_result(
-            ResponseEnvelope {
-                protocol_version: PROTOCOL_VERSION,
-                request_id: "scan-identity".to_owned(),
-                response: AgentResponse::ScanCompleted(ScanReportResponse {
-                    target: "C:\\fixture.txt".to_owned(),
-                    database_version: Some("fixture-1".to_owned()),
-                    database_release_sequence: Some(7),
-                    database_package_sha256: Some(package_sha256.clone()),
-                    signature_count: 42,
-                    files_seen: 1,
-                    files_scanned: 1,
-                    bytes_scanned: 128,
-                    detections: Vec::new(),
-                    issues: Vec::new(),
-                    report_truncated: false,
-                }),
-            },
+            completed_response("scan-identity", matching_scan_report()),
             "C:\\fixture.txt".to_owned(),
-        );
+            Some(&identity),
+        )
+        .expect("matching database identity should be accepted");
 
         assert_eq!(result.state, ScanCommandState::Completed);
         assert_eq!(
@@ -1797,9 +1977,248 @@ mod tests {
         assert_eq!(report.database_release_sequence, Some(7));
         assert_eq!(
             report.database_package_sha256.as_deref(),
-            Some(package_sha256.as_str())
+            identity.package_sha256.as_deref()
         );
         assert_eq!(report.signature_count, 42);
+    }
+
+    #[test]
+    fn completed_report_database_identity_mismatch_matrix_fails_closed() {
+        let expected = verified_database_identity();
+        let base = matching_scan_report();
+
+        let mut wrong_version = base.clone();
+        wrong_version.database_version = Some("fixture-2".to_owned());
+        let mut missing_version = base.clone();
+        missing_version.database_version = None;
+        let mut wrong_sequence = base.clone();
+        wrong_sequence.database_release_sequence = Some(8);
+        let mut missing_sequence = base.clone();
+        missing_sequence.database_release_sequence = None;
+        let mut wrong_digest = base.clone();
+        wrong_digest.database_package_sha256 = Some("cd".repeat(32));
+        let mut uppercase_digest = base.clone();
+        uppercase_digest.database_package_sha256 = Some("AB".repeat(32));
+        let mut missing_digest = base.clone();
+        missing_digest.database_package_sha256 = None;
+        let mut wrong_signature_count = base;
+        wrong_signature_count.signature_count = 41;
+
+        for (case, report) in [
+            ("wrong version", wrong_version),
+            ("missing version", missing_version),
+            ("wrong sequence", wrong_sequence),
+            ("missing sequence", missing_sequence),
+            ("wrong digest", wrong_digest),
+            ("uppercase digest", uppercase_digest),
+            ("missing digest", missing_digest),
+            ("wrong signature count", wrong_signature_count),
+        ] {
+            let error = scan_command_result(
+                completed_response(case, report),
+                "C:\\fixture.txt".to_owned(),
+                Some(&expected),
+            )
+            .expect_err(case);
+            assert!(error.contains("identity"), "{case}: {error}");
+        }
+    }
+
+    #[test]
+    fn non_completed_or_unbound_demo_responses_do_not_invent_an_identity_mismatch() {
+        let expected = verified_database_identity();
+        let cancelled = scan_command_result(
+            ResponseEnvelope {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "scan-cancelled".to_owned(),
+                response: AgentResponse::Error(ErrorResponse {
+                    code: ErrorCode::ScanCancelled,
+                }),
+            },
+            "C:\\fixture.txt".to_owned(),
+            Some(&expected),
+        )
+        .expect("a cancellation response has no report identity to compare");
+        assert_eq!(cancelled.state, ScanCommandState::CancelledByUser);
+
+        let mut unbound_report = matching_scan_report();
+        unbound_report.database_version = Some("development-demo".to_owned());
+        let unbound = scan_command_result(
+            completed_response("scan-development-demo", unbound_report),
+            "C:\\fixture.txt".to_owned(),
+            None,
+        )
+        .expect("the pinned development fixture has no general-scan identity token");
+        assert_eq!(unbound.state, ScanCommandState::Completed);
+    }
+
+    #[test]
+    fn report_identity_mismatch_stops_the_exact_bound_generation() {
+        let state = Arc::new(Mutex::new(RuntimeState::default()));
+        let instance = AgentInstance {
+            pid: 901,
+            generation: 31,
+        };
+        let terminated = Arc::new(AtomicBool::new(false));
+        let mut job = scan_job("C:\\fixture.txt", ScanJobState::Running);
+        job.agent_instance = Some(instance);
+        {
+            let mut runtime = state.lock().expect("runtime state should be available");
+            runtime.scans.insert("ui-scan-db-mismatch".to_owned(), job);
+            runtime.process = Some(AgentProcess {
+                client: test_client(instance.pid),
+                control: Some(Box::new(RecordingProcessControl {
+                    terminated: Arc::clone(&terminated),
+                    failure: None,
+                })),
+                instance,
+            });
+        }
+        let expected = verified_database_identity();
+        let mut report = matching_scan_report();
+        report.database_release_sequence = Some(8);
+        let resolution = resolve_agent_scan_response(
+            completed_response("ui-scan-db-mismatch", report),
+            "C:\\fixture.txt".to_owned(),
+            Some(&expected),
+        );
+        assert!(resolution.stop_bound_agent);
+        assert!(matches!(&resolution.next_state, ScanJobState::Failed(_)));
+
+        let process = settle_scan_worker_outcome(
+            &state,
+            "ui-scan-db-mismatch",
+            instance,
+            resolution.next_state,
+            resolution.stop_bound_agent,
+        )
+        .expect("the exact bound generation should be claimed for stop");
+        finish_agent_stop(&state, process, resolution.stop_message)
+            .expect("the bound generation should stop cleanly");
+
+        let runtime = state.lock().expect("runtime state should be available");
+        assert!(terminated.load(Ordering::SeqCst));
+        assert!(runtime.process.is_none());
+        assert_eq!(
+            runtime
+                .scans
+                .get("ui-scan-db-mismatch")
+                .expect("failed scan should remain queryable")
+                .status("ui-scan-db-mismatch")
+                .state,
+            ScanStatusState::Failed
+        );
+    }
+
+    #[test]
+    fn late_report_mismatch_never_stops_a_replacement_generation() {
+        let state = Arc::new(Mutex::new(RuntimeState::default()));
+        let bound_instance = AgentInstance {
+            pid: 902,
+            generation: 32,
+        };
+        let replacement_instance = AgentInstance {
+            pid: 902,
+            generation: 33,
+        };
+        let replacement_terminated = Arc::new(AtomicBool::new(false));
+        let mut job = scan_job("C:\\fixture.txt", ScanJobState::Running);
+        job.agent_instance = Some(bound_instance);
+        {
+            let mut runtime = state.lock().expect("runtime state should be available");
+            runtime
+                .scans
+                .insert("ui-scan-late-mismatch".to_owned(), job);
+            runtime.process = Some(AgentProcess {
+                client: test_client(replacement_instance.pid),
+                control: Some(Box::new(RecordingProcessControl {
+                    terminated: Arc::clone(&replacement_terminated),
+                    failure: None,
+                })),
+                instance: replacement_instance,
+            });
+        }
+        let expected = verified_database_identity();
+        let mut report = matching_scan_report();
+        report.signature_count += 1;
+        let resolution = resolve_agent_scan_response(
+            completed_response("ui-scan-late-mismatch", report),
+            "C:\\fixture.txt".to_owned(),
+            Some(&expected),
+        );
+
+        assert!(
+            settle_scan_worker_outcome(
+                &state,
+                "ui-scan-late-mismatch",
+                bound_instance,
+                resolution.next_state,
+                resolution.stop_bound_agent,
+            )
+            .is_none()
+        );
+
+        let runtime = state.lock().expect("runtime state should be available");
+        assert!(!replacement_terminated.load(Ordering::SeqCst));
+        assert!(
+            runtime
+                .process
+                .as_ref()
+                .is_some_and(|process| process.instance == replacement_instance)
+        );
+        assert!(runtime.recovery_block.is_none());
+        assert!(runtime.last_error.is_none());
+        assert_eq!(
+            runtime
+                .scans
+                .get("ui-scan-late-mismatch")
+                .expect("failed scan should remain queryable")
+                .status("ui-scan-late-mismatch")
+                .state,
+            ScanStatusState::Failed
+        );
+    }
+
+    #[test]
+    fn stale_worker_cannot_mutate_a_job_rebound_to_another_generation() {
+        let state = Arc::new(Mutex::new(RuntimeState::default()));
+        let stale_instance = AgentInstance {
+            pid: 903,
+            generation: 34,
+        };
+        let current_instance = AgentInstance {
+            pid: 903,
+            generation: 35,
+        };
+        let mut job = scan_job("C:\\fixture.txt", ScanJobState::Running);
+        job.agent_instance = Some(current_instance);
+        state
+            .lock()
+            .expect("runtime state should be available")
+            .scans
+            .insert("ui-scan-rebound".to_owned(), job);
+
+        assert!(
+            settle_scan_worker_outcome(
+                &state,
+                "ui-scan-rebound",
+                stale_instance,
+                ScanJobState::Failed("stale worker result".to_owned()),
+                true,
+            )
+            .is_none()
+        );
+        assert_eq!(
+            state
+                .lock()
+                .expect("runtime state should be available")
+                .scans
+                .get("ui-scan-rebound")
+                .expect("current scan should remain available")
+                .status("ui-scan-rebound")
+                .state,
+            ScanStatusState::Running
+        );
     }
 
     #[test]
@@ -1850,7 +2269,9 @@ mod tests {
                 }),
             },
             "C:\\fixture.txt".to_owned(),
-        );
+            None,
+        )
+        .expect("Agent error responses do not carry a completed report identity");
         assert_eq!(result.state, ScanCommandState::TimedOut);
         assert_eq!(result.error_code, Some(ErrorCode::ScanTimedOut));
         assert!(result.report.is_none());
@@ -2047,6 +2468,7 @@ mod tests {
                     "ui-scan-too-early".to_owned(),
                     "C:\\next.txt".to_owned(),
                     None,
+                    None,
                 )
                 .is_err()
         );
@@ -2063,6 +2485,7 @@ mod tests {
             .reserve_scan(
                 "ui-scan-after-cancel".to_owned(),
                 "C:\\next.txt".to_owned(),
+                None,
                 None,
             )
             .expect("new work may start after cancellation ownership resolves");
@@ -2884,6 +3307,7 @@ mod tests {
                 "ui-scan-after-expired-budget".to_owned(),
                 "C:\\next.txt".to_owned(),
                 None,
+                None,
             )
             .expect("an undispatched expired scan must not block future work");
     }
@@ -3013,6 +3437,7 @@ mod tests {
                 "ui-scan-after-update".to_owned(),
                 "C:\\fixture.txt".to_owned(),
                 Some(guard),
+                None,
             )
             .expect("database update should hand off to the scan");
 
@@ -3032,6 +3457,136 @@ mod tests {
     }
 
     #[test]
+    fn verified_agent_reservation_pins_the_exact_current_generation() {
+        let runtime = AgentRuntime::default();
+        let verified_instance = AgentInstance {
+            pid: 73,
+            generation: 1,
+        };
+        runtime
+            .state
+            .lock()
+            .expect("runtime state should be available")
+            .process = Some(AgentProcess {
+            client: test_client(verified_instance.pid),
+            control: None,
+            instance: verified_instance,
+        });
+        let guard = runtime
+            .begin_database_update()
+            .expect("database identity check should reserve the handoff");
+
+        runtime
+            .reserve_scan(
+                "ui-scan-verified-generation".to_owned(),
+                "C:\\fixture.txt".to_owned(),
+                Some(guard),
+                Some(verified_instance),
+            )
+            .expect("the exact health-checked generation should reserve the scan");
+
+        let state = runtime
+            .state
+            .lock()
+            .expect("runtime state should be available");
+        assert_eq!(
+            state
+                .scans
+                .get("ui-scan-verified-generation")
+                .expect("scan should be reserved")
+                .agent_instance,
+            Some(verified_instance)
+        );
+        assert!(!state.database_update_in_progress);
+    }
+
+    #[test]
+    fn replaced_verified_agent_generation_is_rejected_without_a_scan() {
+        let runtime = AgentRuntime::default();
+        let verified_instance = AgentInstance {
+            pid: 73,
+            generation: 1,
+        };
+        let replacement_instance = AgentInstance {
+            pid: 73,
+            generation: 2,
+        };
+        runtime
+            .state
+            .lock()
+            .expect("runtime state should be available")
+            .process = Some(AgentProcess {
+            client: test_client(replacement_instance.pid),
+            control: None,
+            instance: replacement_instance,
+        });
+        let guard = runtime
+            .begin_database_update()
+            .expect("database identity check should reserve the handoff");
+
+        assert!(
+            runtime
+                .reserve_scan(
+                    "ui-scan-stale-generation".to_owned(),
+                    "C:\\fixture.txt".to_owned(),
+                    Some(guard),
+                    Some(verified_instance),
+                )
+                .is_err()
+        );
+
+        let state = runtime
+            .state
+            .lock()
+            .expect("runtime state should be available");
+        assert!(state.scans.is_empty());
+        assert!(!state.database_update_in_progress);
+        assert!(
+            state
+                .process
+                .as_ref()
+                .is_some_and(|process| process.instance == replacement_instance)
+        );
+    }
+
+    #[test]
+    fn disarmed_handoff_guard_cannot_release_a_newer_database_reservation() {
+        let runtime = AgentRuntime::default();
+        let mut handed_off = runtime
+            .begin_database_update()
+            .expect("first database update should be reserved");
+        {
+            let mut state = runtime
+                .state
+                .lock()
+                .expect("runtime state should be available");
+            handed_off.armed = false;
+            state.database_update_in_progress = false;
+        }
+        let newer = runtime
+            .begin_database_update()
+            .expect("a newer database reservation should now start");
+
+        drop(handed_off);
+        assert!(
+            runtime
+                .state
+                .lock()
+                .expect("runtime state should be available")
+                .database_update_in_progress
+        );
+
+        drop(newer);
+        assert!(
+            !runtime
+                .state
+                .lock()
+                .expect("runtime state should be available")
+                .database_update_in_progress
+        );
+    }
+
+    #[test]
     fn database_update_handoff_rejects_a_foreign_guard() {
         let first_runtime = AgentRuntime::default();
         let second_runtime = AgentRuntime::default();
@@ -3045,6 +3600,7 @@ mod tests {
                     "ui-scan-foreign".to_owned(),
                     "C:\\fixture.txt".to_owned(),
                     Some(guard),
+                    None,
                 )
                 .is_err()
         );

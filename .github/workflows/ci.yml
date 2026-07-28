@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   postgres-contract:
-    name: PostgreSQL acquisition contract / PostgreSQL edinme sözleşmesi
+    name: Threat-data backend ledger (PostgreSQL) / Tehdit verisi backend defteri (PostgreSQL)
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     services:
@@ -143,6 +143,9 @@ jobs:
 
       - name: Verify interface contract / Arayüz sözleşmesini doğrula
         run: npm run test:interface-contract
+
+      - name: Verify result pagination / Sonuç sayfalamasını doğrula
+        run: npm run test:result-pagination
 
       - name: Build frontend / Arayüzü derle
         run: npm run build

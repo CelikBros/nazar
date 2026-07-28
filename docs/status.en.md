@@ -2,7 +2,7 @@
 
 [Türkçe](status.tr.md)
 
-Last updated: July 17, 2026
+Last updated: July 28, 2026
 
 ## Completed foundation
 
@@ -109,6 +109,17 @@ Last updated: July 17, 2026
 - The user interface describes the current method explicitly as exact SHA-256 known-hash matching; a no-match result is not converted into a claim that a file is safe.
 - Stable, localized summary labels for scan issues and errors; affected paths remain in the results, while raw error codes and lower-layer messages appear only under Technical details. Incomplete, cancelled, or limit-truncated scans are not presented as green success states.
 - An honest user-facing readiness model that distinguishes status checks, missing database setup, on-demand scan readiness, degraded state, and an unavailable Agent; scan actions stay disabled until the running Agent reports the same nonzero database version, signature count, `releaseSequence`, and exact package SHA-256 identity as the activated local package.
+- Native file/folder scan commands enforce the same readiness rule independently of
+  the frontend. An incomplete identity is rejected before the native picker opens;
+  after selection, the Agent generation reverified under the database-change guard is
+  pinned through reservation and IPC dispatch. A completed report is rejected unless
+  it carries the same version, release sequence, package SHA-256, and signature count,
+  and only its bound Agent generation is stopped on mismatch.
+- Detection and unscanned-item lists in completed scans initially show eight entries;
+  each list reveals independently in controlled, progressively larger batches,
+  announces the remaining count live, and moves keyboard focus to completion status
+  when its final button disappears. The 4,096-entry report limit is reachable in 13
+  reveal actions, with no action adding more than 512 entries.
 - A tightened desktop content security policy without inline-style permission and with object, frame, form, and base-URI restrictions.
 - Explicit, idempotent Agent sidecar shutdown when the Tauri application exits.
 - A Vite-independent standalone desktop build command using the embedded production frontend.
@@ -127,7 +138,7 @@ scan result report the same package identity, the desktop exits with code 0, and
 Agent terminates. This proves the harmless fixture's transport and identity chain, not
 real-malware coverage or endpoint protection.
 
-All 132 non-Tauri Rust tests, all 49 Tauri unit tests, workspace Clippy with warnings
+All 132 non-Tauri Rust tests, all 59 Tauri unit tests, workspace Clippy with warnings
 denied, the frontend production build, the interface contract, and the packaged GUI
 smoke test pass. The PostgreSQL 18.4 migration/integration suite, harmless acquisition
 CLI fixture, and `npm audit` (zero reported vulnerabilities) also passed in the current
@@ -142,12 +153,13 @@ and removed from the product build script afterward.
   complete anti-rollback boundary. The production target is documented in the
   [update trust design](threat-database-update-trust.en.md).
 - An installer-managed allowed-user SID policy for the future privileged service.
-- Incremental directory-result display in the UI.
+- Stream in-progress directory-scan results into the UI before the scan completes.
+  Controlled disclosure of completed reports is now implemented.
 - OS-specific cancellable file I/O for finer-grained recovery inside the scanner. The
   current process-isolated watchdog stops the bound Agent if a blocking filesystem call
   does not return.
 - Adding a checked-in convenience command for the local Windows GNU Common Controls test
-  resource linkage; the underlying 49 Tauri tests already pass with that explicit
+  resource linkage; the underlying 59 Tauri tests already pass with that explicit
   test-only linkage.
 - Preview/stable threat-database signing-key release management. The reproducible
   development root is confined to the pinned harmless package and isolated demo store.

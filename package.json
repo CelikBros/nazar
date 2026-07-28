@@ -10,6 +10,7 @@
     "build": "tsc && vite build",
     "test:brand-contract": "node scripts/check-brand-contract.mjs",
     "test:interface-contract": "node scripts/check-interface-contract.mjs",
+    "test:result-pagination": "node --test scripts/result-pagination.test.mjs",
     "build:tauri": "npm run prepare:agent:release && tsc && vite build",
     "desktop:standalone": "tauri build --no-bundle",
     "desktop:smoke:build": "tauri build --no-bundle --features desktop-smoke",

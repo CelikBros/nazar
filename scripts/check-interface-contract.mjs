@@ -26,6 +26,10 @@ const tauriManifest = read("src-tauri/Cargo.toml");
 const defaultCapability = read("src-tauri/capabilities/default.json");
 const packagedDesktopSmoke = read("scripts/smoke-packaged-desktop.mjs");
 const ciWorkflow = read(".github/workflows/ci.yml");
+const completedScanReport =
+  app.match(/function CompletedScanReport\([\s\S]*?\n}\n\nfunction createResultPagination/)?.[0] ?? "";
+const resultPager =
+  app.match(/function ResultPager\([\s\S]*?\n}\n\nconst scanIssueTranslationKeys/)?.[0] ?? "";
 
 const expectedUserCapabilities = [
   "activity",
@@ -176,6 +180,8 @@ assertContract(
     tauriLibrary.includes("start_development_fixture_scan") &&
     tauriLibrary.includes("ensure_general_scan_allowed(database_trust_mode())") &&
     tauriLibrary.includes("start_scan_path_after_database_update") &&
+    tauriLibrary.includes("ensure_general_scan_database_binding") &&
+    tauriLibrary.includes("start_scan_path_with_verified_agent_after_database_update") &&
     tauriLibrary.includes("scan_error") &&
     tauriLibrary.includes("WindowEvent::CloseRequested") &&
     tauriLibrary.includes("shutdown_agent(app)") &&
@@ -206,7 +212,11 @@ assertContract(
     agentRuntime.includes("cancel_ipc_in_flight") &&
     agentRuntime.includes("operation_closeout_pending") &&
     agentRuntime.includes("operation_dispatched") &&
-    agentRuntime.includes("if transport_failed") &&
+    agentRuntime.includes("VerifiedAgentScanBinding") &&
+    agentRuntime.includes("VerifiedDatabaseIdentity") &&
+    agentRuntime.includes("matches_report") &&
+    agentRuntime.includes("if stop_bound_agent") &&
+    agentRuntime.includes("the Agent generation verified for this scan is no longer current") &&
     agentRuntime.includes("receiver.try_recv()") &&
     agentRuntime.includes("semantic_deadline") &&
     agentRuntime.includes("record_spawn_failure") &&
@@ -243,6 +253,35 @@ assertContract(
     app.includes('t("roadmapModulePlanned")'),
   "The M7 intelligence boundary is no longer visibly marked as planned.",
   "M7 zekâ sınırı artık görünür biçimde planlandı olarak işaretlenmiyor.",
+);
+assertContract(
+  completedScanReport.includes("visibleDetections") &&
+    completedScanReport.includes("visibleIssues") &&
+    completedScanReport.includes("pagination.report !== report") &&
+    completedScanReport.includes('kind="detections"') &&
+    completedScanReport.includes('kind="issues"') &&
+    completedScanReport.includes('aria-labelledby="scan-result-detections-heading"') &&
+    completedScanReport.includes('aria-labelledby="scan-result-issues-heading"') &&
+    completedScanReport.includes("statusTarget?.focus({ preventScroll: true })") &&
+    completedScanReport.includes('scrollIntoView({ block: "nearest" })') &&
+    completedScanReport.includes("actionRef={detectionActionRef}") &&
+    completedScanReport.includes("actionRef={issueActionRef}") &&
+    resultPager.includes('data-testid={`scan-${kind}-pagination-status`}') &&
+    resultPager.includes('data-testid={`scan-${kind}-show-more`}') &&
+    resultPager.includes('aria-live="polite"') &&
+    resultPager.includes("aria-controls={listId}") &&
+    resultPager.includes("ref={actionRef}") &&
+    i18n.includes('resultListProgress: "{visible}/{total} kayıt gösteriliyor; {remaining} kayıt kaldı."') &&
+    i18n.includes('resultListProgress: "Showing {visible} of {total} entries; {remaining} remaining."') &&
+    i18n.includes('resultListComplete: "Döndürülen {count} kaydın tümü gösteriliyor."') &&
+    i18n.includes('resultListComplete: "All {count} returned entries are shown."') &&
+    css.includes(".result-pagination") &&
+    css.includes(".result-list__entries") &&
+    packageManifest.scripts?.["test:result-pagination"] ===
+      "node --test scripts/result-pagination.test.mjs" &&
+    ciWorkflow.includes("run: npm run test:result-pagination"),
+  "Incremental scan results, independent list state, or pagination accessibility regressed.",
+  "Kademeli tarama sonuçları, bağımsız liste durumu veya sayfalama erişilebilirliği geriledi.",
 );
 assertContract(
   /body\s*\{[^}]*overflow:\s*hidden/.test(css) &&
