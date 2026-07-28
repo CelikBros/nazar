@@ -25,6 +25,7 @@ const tauriBuildScript = read("src-tauri/build.rs");
 const tauriManifest = read("src-tauri/Cargo.toml");
 const defaultCapability = read("src-tauri/capabilities/default.json");
 const packagedDesktopSmoke = read("scripts/smoke-packaged-desktop.mjs");
+const desktopSmokeTarget = read("scripts/desktop-smoke-target.mjs");
 const ciWorkflow = read(".github/workflows/ci.yml");
 const completedScanReport =
   app.match(/function CompletedScanReport\([\s\S]*?\n}\n\nfunction createResultPagination/)?.[0] ?? "";
@@ -128,11 +129,15 @@ assertContract(
 );
 assertContract(
   packageManifest.scripts?.["desktop:smoke"] ===
-    "node scripts/smoke-packaged-desktop.mjs" &&
+    "node scripts/desktop-smoke-target.mjs test" &&
     packageManifest.scripts?.["desktop:smoke:build"] ===
-      "tauri build --no-bundle --features desktop-smoke" &&
+      "node scripts/desktop-smoke-target.mjs build" &&
     packageManifest.scripts?.["desktop:verify"] ===
       "npm run desktop:smoke:build && npm run desktop:smoke" &&
+    desktopSmokeTarget.includes("CARGO_TARGET_DIR") &&
+    desktopSmokeTarget.includes('join(rootDir, "target", "desktop-smoke")') &&
+    desktopSmokeTarget.includes('"--features"') &&
+    desktopSmokeTarget.includes('"desktop-smoke"') &&
     app.includes('data-testid="home-primary-action"') &&
     app.includes('data-testid="development-demo-scan"') &&
     app.includes('data-testid="development-result-boundary"') &&

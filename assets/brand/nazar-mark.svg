@@ -1,16 +1,38 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Nazar">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Nazar cybersecurity mark / Nazar siber güvenlik amblemi">
   <defs>
-    <linearGradient id="background" x1="76" y1="54" x2="430" y2="462" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#173136"/>
-      <stop offset="1" stop-color="#0A1417"/>
+    <linearGradient id="nazar-background" x1="74" y1="52" x2="438" y2="468" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#252A43"/>
+      <stop offset=".52" stop-color="#171A2B"/>
+      <stop offset="1" stop-color="#0C0F19"/>
     </linearGradient>
-    <linearGradient id="shield" x1="170" y1="126" x2="342" y2="390" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#65E2D0"/>
-      <stop offset="1" stop-color="#35BDAA"/>
+    <linearGradient id="nazar-lens" x1="96" y1="164" x2="414" y2="358" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#78E8D5"/>
+      <stop offset=".48" stop-color="#35CFB5"/>
+      <stop offset="1" stop-color="#1AA48F"/>
     </linearGradient>
+    <radialGradient id="nazar-iris" cx="0" cy="0" r="1" gradientTransform="translate(235 226) rotate(49) scale(112)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8290FF"/>
+      <stop offset=".55" stop-color="#5365E7"/>
+      <stop offset="1" stop-color="#3342B8"/>
+    </radialGradient>
   </defs>
-  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#background)"/>
-  <rect x="25.5" y="25.5" width="461" height="461" rx="110.5" fill="none" stroke="#4BD2BE" stroke-opacity=".2" stroke-width="3"/>
-  <path d="M256 112 148 154v81c0 79 45 137 108 165 63-28 108-86 108-165v-81l-108-42Z" fill="#4BD2BE" fill-opacity=".08" stroke="url(#shield)" stroke-width="28" stroke-linejoin="round"/>
-  <path d="M205 256h102" fill="none" stroke="url(#shield)" stroke-width="28" stroke-linecap="round"/>
+
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#nazar-background)"/>
+  <rect x="26" y="26" width="460" height="460" rx="110" fill="none" stroke="#86F0DE" stroke-opacity=".16" stroke-width="4"/>
+  <circle cx="256" cy="256" r="177" fill="none" stroke="#68E2CE" stroke-opacity=".07" stroke-width="4"/>
+
+  <g id="nazar-eye">
+    <path d="M73 256c47-86 112-132 183-132s136 46 183 132c-47 86-112 132-183 132S120 342 73 256Z" fill="url(#nazar-lens)"/>
+    <path d="M112 256c39-60 88-92 144-92s105 32 144 92c-39 60-88 92-144 92s-105-32-144-92Z" fill="#EDF9F7"/>
+
+    <path d="M256 169v24M256 319v24M169 256h24M319 256h24" fill="none" stroke="#173C40" stroke-linecap="round" stroke-opacity=".5" stroke-width="8"/>
+    <circle cx="256" cy="256" r="76" fill="url(#nazar-iris)" stroke="#FFFFFF" stroke-opacity=".68" stroke-width="7"/>
+    <circle cx="256" cy="256" r="45" fill="#151B37"/>
+    <circle cx="256" cy="256" r="25" fill="#070A14"/>
+    <circle cx="235" cy="230" r="14" fill="#FFFFFF" fill-opacity=".92"/>
+  </g>
+
+  <path d="M58 256h24M430 256h24" fill="none" stroke="#78E8D5" stroke-linecap="round" stroke-width="8"/>
+  <circle cx="58" cy="256" r="6" fill="#78E8D5"/>
+  <circle cx="454" cy="256" r="6" fill="#78E8D5"/>
 </svg>

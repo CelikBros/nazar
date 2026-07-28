@@ -23,6 +23,7 @@ import {
   nextVisibleResultCount,
   remainingResultCount,
 } from "./resultPagination.js";
+import nazarMarkUrl from "../assets/brand/nazar-mark.svg";
 import "./App.css";
 
 type ModuleId = "scanner" | "realtime" | "firewall" | "vpn";
@@ -333,7 +334,13 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
 function BrandMark({ large = false }: { large?: boolean }) {
   return (
     <div className={`brand-mark ${large ? "brand-mark--large" : ""}`}>
-      <Icon name="shield" size={large ? 30 : 22} />
+      <img
+        alt=""
+        aria-hidden="true"
+        className="brand-mark__symbol"
+        draggable={false}
+        src={nazarMarkUrl}
+      />
     </div>
   );
 }

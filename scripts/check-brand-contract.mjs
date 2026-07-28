@@ -13,6 +13,45 @@ const frozenPostgresNamespaceFiles = [
   "tools/nazar-db-builder/postgres/README.tr.md",
   "tools/nazar-db-builder/postgres/tests/0001_acquisition_ledger_test.sql",
 ];
+const appSource = readFileSync("src/App.tsx", "utf8");
+const appStyles = readFileSync("src/App.css", "utf8");
+const brandMark = readFileSync("assets/brand/nazar-mark.svg", "utf8");
+const htmlSource = readFileSync("index.html", "utf8");
+const packageJson = JSON.parse(readFileSync("package.json", "utf8"));
+
+assert(
+  appSource.includes('import nazarMarkUrl from "../assets/brand/nazar-mark.svg";'),
+  "The React interface must consume the canonical Nazar SVG.",
+);
+assert(
+  appSource.includes("src={nazarMarkUrl}"),
+  "BrandMark must render the canonical Nazar SVG.",
+);
+const brandMarkComponent = appSource.slice(
+  appSource.indexOf("function BrandMark"),
+  appSource.indexOf("function App"),
+);
+assert(
+  !brandMarkComponent.includes('name="shield"'),
+  "The Nazar identity must not reuse the generic security shield icon.",
+);
+assert(
+  appStyles.includes(".brand-mark__symbol"),
+  "The canonical Nazar SVG must have an explicit interface style.",
+);
+assert(
+  brandMark.includes('id="nazar-eye"') && !brandMark.includes('id="shield"'),
+  "The canonical mark must retain the Nazar eye identity and must not regress to a shield.",
+);
+assert(
+  htmlSource.includes('href="./assets/brand/nazar-mark.svg"'),
+  "The application favicon must use the canonical Nazar SVG.",
+);
+assert.equal(
+  packageJson.scripts["brand:icons"],
+  "tauri icon assets/brand/nazar-mark.svg --output src-tauri/icons",
+  "Desktop icons must be reproducible from the canonical Nazar SVG.",
+);
 
 const trackedPaths = execFileSync("git", ["ls-files", "-z"], {
   encoding: "utf8",
