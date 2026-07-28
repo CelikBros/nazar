@@ -40,8 +40,15 @@ assert(
   "The canonical Nazar SVG must have an explicit interface style.",
 );
 assert(
-  brandMark.includes('id="nazar-eye"') && !brandMark.includes('id="shield"'),
-  "The canonical mark must retain the Nazar eye identity and must not regress to a shield.",
+  brandMark.includes('id="nazar-bead"') &&
+    brandMark.includes('id="nazar-cobalt"') &&
+    brandMark.includes('r="180"') &&
+    brandMark.includes('r="112"') &&
+    brandMark.includes('r="72"') &&
+    brandMark.includes('r="34"') &&
+    !brandMark.includes('id="nazar-eye"') &&
+    !brandMark.includes('id="shield"'),
+  "The canonical mark must retain the concentric Nazar bead identity and must not regress to an almond eye or shield.",
 );
 assert(
   htmlSource.includes('href="./assets/brand/nazar-mark.svg"'),

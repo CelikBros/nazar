@@ -141,6 +141,12 @@ jobs:
       - name: Verify brand contract / Marka sözleşmesini doğrula
         run: npm run test:brand-contract
 
+      - name: Verify generated desktop icons / Üretilen masaüstü ikonlarını doğrula
+        if: runner.os == 'Windows'
+        run: |
+          npm run brand:icons
+          git diff --exit-code -- src-tauri/icons
+
       - name: Verify interface contract / Arayüz sözleşmesini doğrula
         run: npm run test:interface-contract
 
