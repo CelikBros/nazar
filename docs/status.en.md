@@ -7,16 +7,16 @@ Last updated: 30 December 2026
 ## Direction decision
 
 The project's direction was decided on 30 December 2026; the purpose, stages, and risks
-are in the [roadmap](roadmap.en.md). The decision changed documents only: no code has
-changed since the July 2026 state described below. The test counts below were not re-run
-on this date. Nothing about ClamAV is in the product today; its evaluation will begin with
-the stage 1 experiment, outside the product.
+are in the [roadmap](roadmap.en.md). Stage 1, the ClamAV experiment outside the product, was
+completed on the same day, and the project owner decided to continue. Stage 2, attaching the
+engine, is in progress; what it has added so far is listed below. Everything related to ClamAV
+exists for development only: nothing of it is shipped to users, and it is not protection.
 
 ## Completed foundation
 
 - M0 architecture, threat model, roadmap, and third-party data policy.
 - Rust workspace and `core`, `protocol`, `agent`, and `threat-db` crate boundaries.
-- Versioned local IPC v5 with a 64 KiB bound, session-token authentication, bounded
+- Versioned local IPC v6 with a 64 KiB bound, session-token authentication, bounded
   operations, and an explicit `scan_timed_out` result.
 - Agent health, file/directory scan, and active-scan cancellation commands.
 - Streaming SHA-256 plus file-size, file-count, directory-depth, monotonic total-duration,
@@ -63,7 +63,7 @@ the stage 1 experiment, outside the product.
   states, with polling and a user-requested Agent cancellation flow.
 - Rate-limited live scan counters for files seen, files scanned, and scanned bytes; no misleading percentage is shown for unknown directory totals.
 - Desktop selection, verification, local-store activation of a signed `.etdb` package, followed by Agent restart with the active database.
-- IPC protocol v5 Agent health reports the active package `releaseSequence` and exact
+- IPC protocol v6 Agent health reports the active package `releaseSequence` and exact
   package SHA-256 identity in addition to its version and signature count. Every
   completed scan report carries the same immutable Agent-session database snapshot, so
   result provenance does not depend on a pre-scan frontend status snapshot.
@@ -82,8 +82,9 @@ the stage 1 experiment, outside the product.
 - A harmless, signed development fixture that proves package activation and an exact-hash detection end to end.
 - A development-only, one-click harmless scan that embeds the signed fixture and sample
   but still uses the real database verification, Agent restart, IPC, and scan path.
-- The development demo trust mode rejects general file/folder scan commands at the
-  native Tauri boundary, and its managed harmless-sample cache is bounded to eight
+- Development builds accept general file/folder scan commands at the native Tauri boundary
+  only while the content engine is ready; builds of other channels hand the Agent no engine
+  settings. The managed harmless-sample cache is bounded to eight
   exact-name files without touching unrelated entries.
 - Channel-separated database trust stores. Development accepts only the exact pinned
   harmless package; preview and stable builds require an externally supplied,
@@ -133,12 +134,31 @@ the stage 1 experiment, outside the product.
 - A Vite-independent standalone desktop build command using the embedded production frontend.
 - Windows, Linux, and macOS continuous-integration jobs for formatting, sidecar preparation, Rust tests, Clippy, and the frontend build.
 
+### Added by stage 2 so far (development only)
+
+Details and limits are in [scan engine integration](engine-integration.en.md).
+
+- An engine boundary (`nazar-engine`) with a ClamAV 1.5.5 adapter: one confined scanner process
+  per scan, program files checked against a pinned manifest, and a run accepted as complete only
+  with proof. There is a manifest only for Windows x64, so ClamAV can be used only there today.
+- A coverage inspector (`nazar-coverage`) that recognises containers and checks the structure of
+  ZIP archives without decompressing them. It reports, among others, encrypted and ZIP64 entries,
+  unsupported compression, and truncated archives. It does not notice damaged compressed data in
+  a well-formed archive.
+- An IPC v6 report that keeps coverage, finding, and action apart: five coverage classes, an
+  overall level computed only by the Agent, and an action list that is always empty.
+- Agent orchestration of the exact-hash engine, the coverage inspector, and the optional content
+  engine, including detection of files that change during the scan. Without a configured engine
+  the overall coverage is `unverified` at best.
+- The desktop accepts the new report but shows it only in a minimal form: anything other than
+  `no_known_gap` appears as incomplete.
+
 ## Verified behavior
 
 The local Windows Agent has answered a health request over real IPC and scanned the
 repository `README.md` file. Because an empty database cannot recognize threats, that
 result only proves hashing and transport; it does not claim that the file is safe. The
-packaged Windows GUI smoke test now activates the exact pinned harmless fixture, scans
+packaged Windows GUI smoke test activates the exact pinned harmless fixture, scans
 two separately materialized copies through the real database, Agent, IPC, and UI chain,
 and receives the expected exact-hash demo detection both times. It also verifies that
 the fixed shell does not overflow, the activated database, Agent health, and completed
@@ -146,16 +166,29 @@ scan result report the same package identity, the desktop exits with code 0, and
 Agent terminates. This proves the harmless fixture's transport and identity chain, not
 real-malware coverage or endpoint protection.
 
-All 132 non-Tauri Rust tests, all 59 Tauri unit tests, workspace Clippy with warnings
-denied, the frontend production build, the interface contract, and the packaged GUI
-smoke test pass. The PostgreSQL 18.4 migration/integration suite, harmless acquisition
-CLI fixture, and `npm audit` (zero reported vulnerabilities) also passed in the current
-development line. The local Windows GNU Tauri test executable needs the generated
+The complete verification run of July 2026 passed: the Rust and Tauri tests, workspace Clippy
+with warnings denied, the frontend production build, the interface contract, the packaged GUI
+smoke test, the PostgreSQL 18.4 migration/integration suite, the harmless acquisition CLI
+fixture, and `npm audit` (zero reported vulnerabilities). The test counts recorded then are no
+longer current, because stage 2 has added tests.
+
+On 30 December 2026 the tests of the new crates and of the Agent passed on Windows with the GNU
+toolchain and in continuous integration on Linux and macOS. The tests with the real ClamAV run
+only where the engine is present: they passed on a Windows development machine and do not run in
+continuous integration. They use harmless signatures and files of our own and prove the reporting
+of gaps and failures, not the detection of malware. The packaged GUI smoke test described above
+has not yet been confirmed with the IPC v6 report.
+
+The local Windows GNU Tauri test executable needs the generated
 Common Controls v6 resource linked explicitly; this was applied only to the test run
 and removed from the product build script afterward.
 
 ## Work in progress
 
+- Stage 2: the desktop result screen for the new report, which will show coverage, finding, and
+  action separately.
+- Stages 3–8, from signature updates to quarantine, have not started; their order and completion
+  gates are in the [roadmap](roadmap.en.md).
 - A privileged-service-owned persistent release state that protects the package digest
   identity now carried end to end; the current user-owned preview store is not a
   complete anti-rollback boundary. The production target is documented in the
@@ -167,8 +200,8 @@ and removed from the product build script afterward.
   current process-isolated watchdog stops the bound Agent if a blocking filesystem call
   does not return.
 - Adding a checked-in convenience command for the local Windows GNU Common Controls test
-  resource linkage; the underlying 59 Tauri tests already pass with that explicit
-  test-only linkage.
+  resource linkage; the underlying Tauri tests passed with that explicit test-only
+  linkage in July 2026.
 - Preview/stable threat-database signing-key release management. The reproducible
   development root is confined to the pinned harmless package and isolated demo store.
 - Private collectors, managed raw/verified storage, approved real-source rights

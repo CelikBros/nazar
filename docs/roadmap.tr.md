@@ -52,7 +52,9 @@ arasındaki aşamalar ise çalışma sırasını gösterir ve hiçbir güvenlik 
 
 > **Not:** Bu yön kararıyla M5'te anlatılan, Nazar'ın kendi algılama motoru
 > ertelenmiştir; iptal edilmemiştir. Uygulama içindeki yol haritası kataloğu, 2. aşama
-> ürünü değiştirdiğinde bu kararla uyumlu hale getirilecektir.
+> ürünü değiştirdiğinde bu kararla uyumlu hale getirilecektir. M5'teki "harici kuralları
+> doğrudan çalıştırmak yerine" dönüştürme maddesi Nazar'ın kendi motorunu anlatır; kendi
+> imzalarıyla ayrı çalışan ClamAV için geçerli değildir.
 
 ## Sürüm 0.2'ye giden aşamalar
 
@@ -70,6 +72,11 @@ aşama proje sahibinin "devam" kararıyla biter.
 | 6 | Sürüm 0.2 | Kurulum programı, kod imzalama, üçüncü taraf lisans bildirimleri; 1.000 zararsız dosyada yanlış alarm sayımı | Zararsız test uyarısı Nazar'ın kendi zincirinden geldiğinde; hiçbir eksik inceleme tam görünmediğinde; varsayılan taramada imza güncellemesi dışında dışarıya bağlantı kurulmadığında; yanlış alarm sayısı ile süre ve bellek ölçümleri raporlandığında |
 | 7 | Klasör değişikliği takibi | Seçilen klasörün başlangıç kaydı alınır; sonraki denetimler eklenen, değişen ve silinen dosyaları gösterir | Başlangıç kaydı kullanıcının onayı olmadan hiç değişmediğinde |
 | 8 | Karantina ve geri yükleme | Yalnızca kullanıcının onayıyla yapılır | 100 zararsız dosyanın tamamı kayıpsız geri döndüğünde ve var olan hiçbir dosyanın üzerine yazılmadığında |
+
+**30 Aralık 2026 itibarıyla durum:** 0. ve 1. aşamalar bitti; 1. aşama raporundan sonra proje
+sahibi "devam" kararı verdi. 2. aşama yalnız geliştirme için sürüyor; ayrıntılar
+[tarama motorunun bağlanması](engine-integration.tr.md) belgesindedir. 3–8. aşamalar başlamadı.
+Yukarıdaki yön kararı, 1. aşamadan önce yazıldığı biçimiyle korunmuştur.
 
 Tarih sözü verilmez: 1. aşamanın ölçümlerinden önce verilecek her tarih tahmin olur.
 
@@ -114,8 +121,13 @@ algılama motoru.
 
 ## Başlıca riskler
 
-- **Bellek ve açılış süresi.** ClamAV'ın bellek kullanımı ve başlama süresi 1. aşamada
-  ölçülür; kabul edilemez çıkarsa plan orada durur.
+- **Motorun "OK" demesi "incelendi" demek değildir.** 1. aşama, ClamAV'ın bazı içerikleri
+  sessizce atladığını gösterdi. Buna Nazar'ın kendi kapsam denetimi yanıt verir; bilinen sınırları
+  vardır: düzgün yapılı bir arşivdeki bozuk sıkıştırılmış veri ve iç içe arşivlerin içindeki
+  eksikler fark edilmez.
+- **Bellek ve açılış süresi.** 1. aşamada tarama sırasında yaklaşık 1 GB bellek ve imzaların
+  yüklenmesi için yaklaşık 9–13 saniye ölçüldü. Aynı anda iki tarama bu belleği iki kez kullanır;
+  bu, küçük bir bilgisayar için fazla olabilir. Boş bir makinede tarama hızı ölçülmedi.
 - **İmza kullanım koşulları.** Koşullar cihazda indirmeye izin vermeyebilir; bu yüzden
   ürüne bir şey eklenmeden önce, 1. aşamada okunur.
 - **İşletim sisteminin kendi koruması.** Test dosyasını Nazar'dan önce yakalayabilir.

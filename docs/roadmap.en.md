@@ -52,7 +52,9 @@ the working order and remove none of those gates.
 
 > **Note:** This direction decision defers Nazar's own detection engine, described in M5;
 > it is not cancelled. The in-app roadmap catalog will be aligned with this decision when
-> stage 2 changes the product.
+> stage 2 changes the product. The M5 bullet about converting external inputs "instead of
+> executing foreign rules directly" describes Nazar's own engine; it does not apply to ClamAV,
+> which runs separately with its own signatures.
 
 ## Stages to release 0.2
 
@@ -70,6 +72,11 @@ stage ends with the project owner's "continue".
 | 6 | Release 0.2 | Installer, code signing, third-party license notices; false alarms counted on 1,000 harmless files | The harmless test alert comes from Nazar's own chain; no incomplete scan shows as complete; a default scan opens no outbound connection other than signature updates; the false-alarm count and the time and memory measurements are reported |
 | 7 | Folder change tracking | A baseline of a chosen folder is recorded; later checks show added, changed, and deleted files | The baseline never changes without the user's approval |
 | 8 | Quarantine and restore | Done only with the user's approval | All of 100 harmless files return without loss and no existing file is overwritten |
+
+**State on 30 December 2026:** stages 0 and 1 are done; after the stage 1 report the project
+owner decided "continue". Stage 2 is in progress, for development only; see
+[scan engine integration](engine-integration.en.md). Stages 3–8 have not started. The direction
+decision above is kept as it was written before stage 1.
 
 No dates are promised: any date given before stage 1's measurements would be a guess.
 
@@ -115,8 +122,12 @@ detection engine.
 
 ## Main risks
 
-- **Memory and start-up time.** ClamAV's memory use and start-up time are measured in
-  stage 1; if they are unacceptable, the plan stops there.
+- **The engine's "OK" does not mean "examined".** Stage 1 showed that ClamAV silently skips some
+  content. Nazar's own coverage check answers this, with known limits: damaged compressed data
+  inside a well-formed archive and gaps inside nested archives are not noticed.
+- **Memory and start-up time.** Stage 1 measured about 1 GB of memory during a scan and about
+  9–13 seconds to load the signatures. Two scans at once need this memory twice, which can be too
+  much for a small computer. Scan speed on an idle machine has not been measured.
 - **Signature usage terms.** The terms may not allow fetching on the device; they are
   therefore read in stage 1, before anything is added to the product.
 - **The operating system's own protection.** It may catch the test file before Nazar

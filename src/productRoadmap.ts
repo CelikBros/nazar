@@ -122,7 +122,9 @@ export const roadmapPhases = [
   },
   {
     id: "M5",
-    state: "next",
+    // Nazar's own engine is deferred by the direction decision of 30 December 2026.
+    // Nazar'ın kendi motoru 30 Aralık 2026 yön kararıyla ertelendi.
+    state: "planned",
     titleKey: "roadmapM5Title",
     summaryKey: "roadmapM5Summary",
     gateKey: "roadmapM5Gate",
@@ -201,7 +203,7 @@ export const roadmapModules = [
   {
     id: "detection_depth",
     phaseId: "M5",
-    state: "next",
+    state: "planned",
     icon: "scan",
     nameKey: "roadmapDetectionName",
     descriptionKey: "roadmapDetectionDescription",

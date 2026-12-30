@@ -800,7 +800,7 @@ h1[tabindex="-1"]:focus-visible {
   z-index: 1;
   display: grid;
   grid-column: 1 / -1;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   min-width: 0;
   overflow: hidden;
   border-top: 1px solid rgba(255, 255, 255, 0.055);
@@ -1585,6 +1585,86 @@ h1[tabindex="-1"]:focus-visible {
   white-space: normal;
 }
 .activation-summary { margin-top: 8px; }
+
+.engine-list { margin-top: 13px; }
+.engine-list h3, .report-part h3 {
+  margin: 0;
+  color: #9db1b5;
+  font-size: 11px;
+  font-weight: 700;
+}
+.engine-list ul { display: grid; gap: 6px; margin: 7px 0 0; padding: 0; list-style: none; }
+.engine-list li {
+  display: grid;
+  gap: 2px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid #7e9297;
+  border-radius: 8px;
+  background: var(--surface-inset);
+}
+.engine-list .engine-list__item--ready { border-left-color: var(--accent); }
+.engine-list .engine-list__item--warning { border-left-color: var(--warning); }
+.engine-list .engine-list__item--error { border-left-color: var(--danger); }
+.engine-list strong { color: #d5dfe1; font-size: 11.5px; font-weight: 650; }
+.engine-list span { color: #a8babd; font-size: 11px; }
+.engine-list p { margin: 7px 0 0; color: #92a6aa; font-size: 10.5px; line-height: 1.4; }
+
+.scan-waiting { color: #b7c6c9; font-size: 12px; line-height: 1.5; }
+.scan-waiting strong { color: #d5dfe1; font-size: 13px; font-weight: 650; }
+.scan-waiting ol { display: grid; gap: 6px; margin: 9px 0 0; padding-left: 20px; }
+.scan-waiting p { margin: 10px 0 0; }
+
+.result-verdict { display: grid; gap: 7px; }
+.result-verdict:empty { display: none; }
+.result-verdict__row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 9px;
+  margin: 0;
+  padding: 10px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  color: #c7d3d5;
+  background: var(--surface-inset);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.result-verdict__row strong { display: block; margin-bottom: 2px; overflow-wrap: anywhere; }
+.result-verdict__row--finding { border-color: rgba(239, 115, 115, 0.4); color: #f6bcb8; background: var(--danger-soft); }
+.result-verdict__row--gap { border-color: rgba(240, 184, 76, 0.36); color: #ecd094; background: var(--warning-soft); }
+.result-verdict__row--clear { border-color: rgba(53, 210, 183, 0.3); color: #a5e8dd; background: var(--accent-soft); }
+.scan-result > .path-row { margin-top: 9px; }
+
+.report-part { margin-top: 15px; padding-top: 12px; border-top: 1px solid var(--border); }
+.report-part h3 { color: #dbe4e6; font-size: 13px; font-weight: 650; }
+.report-part__summary { margin: 6px 0 0; color: #c7d3d5; font-size: 12px; line-height: 1.45; }
+.report-part__note { margin: 8px 0 0; color: #9db0b4; font-size: 11px; line-height: 1.45; }
+.coverage-counts { display: grid; gap: 1px; margin: 8px 0 0; padding: 0; list-style: none; }
+.coverage-counts li {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  column-gap: 10px;
+  padding: 5px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+}
+.coverage-counts li > strong {
+  grid-row: 1 / 3;
+  align-self: center;
+  color: #e6edee;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.coverage-counts li > span { color: #d0dcde; font-size: 11.5px; font-weight: 650; }
+.coverage-counts li > small { color: #92a6aa; font-size: 10.5px; line-height: 1.35; }
+.coverage-counts .coverage-counts__none > strong,
+.coverage-counts .coverage-counts__none > span { color: #92a6aa; font-weight: 500; }
+.result-list article > strong { overflow-wrap: anywhere; color: #e0e8e9; font-size: 12px; font-weight: 650; }
+.result-list article > p { margin: 0; color: #bccacc; font-size: 11px; line-height: 1.45; }
+.result-list article > p small { display: block; color: #92a6aa; font-size: 10.5px; }
+.signature-sources { display: grid; gap: 3px; margin: 5px 0 0; padding: 0; list-style: none; }
+.signature-sources span { color: #d0dcde; }
 
 .inline-error, .inline-warning, .inline-success, .inline-note {
   margin: 8px 0 0;

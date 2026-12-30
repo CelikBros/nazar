@@ -23,7 +23,8 @@ harfleri, rakamlar ve tire ile sınırlıdır.
 
 Oturum anahtarı 32 rastgele baytın 64 karakterlik küçük harfli hexadecimal
 gösterimidir. Masaüstü başlatıcısı her Agent oturumunda yeni anahtar üretir.
-Tauri tarafındaki istemci, sidecar için beklenen süreç kimliğini de doğrular.
+Tauri tarafındaki istemci, sidecar için beklenen süreç kimliğini de doğrular. Bu denetim
+macOS'ta çalışamaz; orada yerel soket istemcisi karşı sürecin kimliğini öğrenemez.
 Agent anahtarı sabit süreli karşılaştırmaya uygun bir kontrolle doğrular.
 
 Windows named pipe korumalı DACL ile oluşturulur; SYSTEM, yöneticiler ve nesnenin

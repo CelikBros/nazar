@@ -5,9 +5,13 @@ import { fileURLToPath } from "node:url";
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(scriptDir, "..");
 const action = process.argv[2];
+// A chosen target directory is respected: some Windows tools cannot work below a path with spaces.
+// Seçilen hedef dizine uyulur: bazı Windows araçları boşluk içeren yolun altında çalışamaz.
 const environment = {
   ...process.env,
-  CARGO_TARGET_DIR: join(rootDir, "target", "desktop-smoke"),
+  CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR
+    ? join(resolve(rootDir, process.env.CARGO_TARGET_DIR), "desktop-smoke")
+    : join(rootDir, "target", "desktop-smoke"),
 };
 
 let command;

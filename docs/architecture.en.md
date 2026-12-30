@@ -36,16 +36,35 @@ desktop currently connects to the preview Agent with a per-session random token 
 expected process ID.
 
 At startup the Agent retains an immutable identity snapshot of the verified database.
-Health and completed IPC v4 scan reports expose that same version, signature count,
+Health and completed IPC v6 scan reports expose that same version, signature count,
 release sequence, and exact package SHA-256. The completed report, rather than a
 frontend status snapshot, is the authoritative record of which database performed a
 scan. This traceability does not turn the harmless development fixture into malware
 coverage or active endpoint protection.
 
+### Scan engine boundary
+
+The `nazar-engine` crate, through which the Agent runs an external scan engine. The Agent
+decides which files are scanned; the engine receives only that list and runs as a separate,
+confined process for the duration of one scan. The first engine is ClamAV, which is not linked
+into Nazar. A run counts as complete only when every listed file has a result and the engine
+ended properly. This part exists for development only: no engine is shipped, and ClamAV can be
+used only on Windows today. See [scan engine integration](engine-integration.en.md).
+
+### Coverage inspector
+
+The `nazar-coverage` crate, with which the Agent recognises containers and checks the structure
+of ZIP archives without decompressing them. It exists because an engine's "OK" does not prove
+that everything was examined. It judges structure, not content: damaged compressed data inside
+a well-formed archive is not noticed. The Agent combines its result with that of the engine and
+reports coverage, finding, and action separately.
+
 ### Threat database
 
-The signed, versioned, and rollback-capable Nazar threat database. Raw
-third-party data will not be delivered directly to clients. The desktop interface
+The signed, versioned, and rollback-capable Nazar threat database. Nazar does not deliver raw
+third-party data to clients in its own `.etdb` packages. ClamAV signatures are separate from
+these packages: once stage 3 of the [roadmap](roadmap.en.md) exists, the device will fetch them
+from the official source, and Nazar will not redistribute them. The desktop interface
 activates only `.etdb` packages verified with the build-selected public key into a
 channel-scoped local store. Development builds use an exact-digest-pinned harmless
 demo package under `threat-database/demo`. Preview and stable builds use separate
@@ -77,11 +96,16 @@ The desktop application, shared Rust core, and Agent live in this repository.
 Data collection jobs that require API keys, raw malware samples, and offline signing
 keys do not. This repository may contain the networkless database-builder contracts and
 harmless synthetic fixtures, but never provider credentials, real feed snapshots,
-malware samples, or private signing operations. Clients receive only
-provenance-tracked, compiled, and cryptographically verifiable Nazar data packages.
+malware samples, or private signing operations. The threat data that Nazar itself delivers to
+clients consists only of provenance-tracked, compiled, and cryptographically verifiable Nazar
+data packages.
 
 ## Platform direction
 
 - Windows: Rust user-mode service, followed by minifilter and WFP integration.
 - macOS: Rust core with Endpoint Security and Network Extension bridges.
 - Linux: Rust systemd service with fanotify and nftables integration.
+
+macOS is built and tested in continuous integration, but nothing is promised for it yet. One
+gap is known: a local-socket client on macOS cannot learn the process ID of its peer, so the
+desktop's check of the expected Agent process cannot work there.

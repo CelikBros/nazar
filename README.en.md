@@ -8,7 +8,7 @@
 Target: an open-source endpoint protection platform that institutions can run on their own
 servers.
 
-Nazar is an open-core cybersecurity platform for Windows, macOS, and Linux.
+Nazar is an open source cybersecurity platform for Windows, macOS, and Linux.
 This repository currently contains the first desktop foundation of the product.
 
 ## Current foundation
@@ -27,6 +27,10 @@ This repository currently contains the first desktop foundation of the product.
 - First bounded file/directory scan core with SHA-256 matching
 - Development-only one-click harmless detection through the real signed-database and
   Agent chain; this is an engine test, not malware protection
+- Development only: content scanning through a separately run ClamAV engine, today only on
+  Windows; no engine is shipped with Nazar, and this is not protection
+- Nazar's own coverage check, which reports what could not be examined separately from what was
+  found; it checks the structure of ZIP archives, not their content
 - Build-channel-separated database trust stores; preview/stable builds cannot fall
   back to the reproducible development demo root
 - Native file or folder selection, background scan state, and user-requested scan cancellation
@@ -41,6 +45,7 @@ This repository currently contains the first desktop foundation of the product.
 - [Development roadmap](docs/roadmap.en.md)
 - [Desktop interface contract](docs/interface-design.en.md)
 - [Threat model](docs/threat-model.en.md)
+- [Scan engine integration](docs/engine-integration.en.md)
 - [Local IPC protocol](docs/ipc-protocol.en.md)
 - [Threat database package format](docs/threat-database-format.en.md)
 - [Threat database update trust design](docs/threat-database-update-trust.en.md)

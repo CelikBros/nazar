@@ -36,6 +36,11 @@ Windows'ta paketlenmiş masaüstü hedefini zararsız demo taramalarıyla sınam
 npm.cmd run desktop:verify
 ```
 
+Gerçek ClamAV motorunu gerektiren testler yalnız `NAZAR_CLAMAV_*` ayarları varsa çalışır; yoksa
+her biri çalıştırılmadığını yazar (`cargo test -- --nocapture` ile görünür) ve yine de geçmiş
+sayılır. [Tarama motorunun bağlanması](docs/engine-integration.tr.md) belgesine bakın. Depoya
+hiçbir zaman gerçek zararlı yazılım veya EICAR test dosyası eklemeyin.
+
 Ayrıntılar [README](README.tr.md) belgesindedir.
 
 ## Depo kuralları

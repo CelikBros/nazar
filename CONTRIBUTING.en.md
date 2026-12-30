@@ -36,6 +36,11 @@ On Windows, to test the packaged desktop target with harmless demo scans:
 npm.cmd run desktop:verify
 ```
 
+Tests that need the real ClamAV engine run only when the `NAZAR_CLAMAV_*` settings are present;
+otherwise each prints that it did not run (visible with `cargo test -- --nocapture`) and still
+counts as passed. See [scan engine integration](docs/engine-integration.en.md). Never add real
+malware or the EICAR test file to the repository.
+
 Details are in the [README](README.en.md).
 
 ## Repository rules

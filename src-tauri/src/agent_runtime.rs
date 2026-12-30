@@ -2,7 +2,7 @@ use nazar_ipc_client::{
     AgentClient, ClientError, RESPONSE_IDLE_TIMEOUT_MS, SCAN_OPERATION_TIMEOUT_MS,
 };
 use nazar_protocol::{
-    AgentResponse, CoverageIssueCode, CoverageIssueResponse, EngineId, ErrorCode, FindingResponse,
+    AgentResponse, ContentEngineHealth, ContentEngineState, EngineId, EngineStatus, ErrorCode,
     HealthResponse, MAX_SCAN_DURATION_MS, OverallCoverage, ScanProgressResponse,
     ScanReportResponse,
 };
@@ -28,6 +28,12 @@ use crate::database_runtime::{
 };
 
 const AGENT_SIDECAR_NAME: &str = "nazar-agent-sidecar";
+/// The environment settings from which the Agent takes its content engine.
+const CONTENT_ENGINE_SETTINGS: [&str; 3] = [
+    "NAZAR_CLAMAV_ENGINE_DIR",
+    "NAZAR_CLAMAV_DB_DIR",
+    "NAZAR_CLAMAV_TEMP_DIR",
+];
 const AGENT_READY_ATTEMPTS: usize = 50;
 const AGENT_READY_WAIT: Duration = Duration::from_millis(50);
 
@@ -372,6 +378,8 @@ pub struct AgentStatusDto {
     pub database_release_sequence: Option<u64>,
     pub database_package_sha256: Option<String>,
     pub signature_count: u64,
+    /// Absent while no Agent answers.
+    pub content_engine: Option<ContentEngineHealth>,
     pub process_id: Option<u32>,
     pub last_error: Option<String>,
 }
@@ -380,7 +388,15 @@ pub struct AgentStatusDto {
 pub struct VerifiedAgentScanBinding {
     binding: AgentBinding,
     health: AgentStatusDto,
-    database_identity: VerifiedDatabaseIdentity,
+    identity: VerifiedScanIdentity,
+}
+
+/// What the Agent said about its engines when the scan was reserved. A completed report must
+/// say the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct VerifiedScanIdentity {
+    database: VerifiedDatabaseIdentity,
+    content_engine: ContentEngineHealth,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -395,6 +411,78 @@ impl VerifiedAgentScanBinding {
     pub fn health(&self) -> &AgentStatusDto {
         &self.health
     }
+}
+
+impl VerifiedScanIdentity {
+    fn from_health(health: &HealthResponse) -> Self {
+        Self {
+            database: VerifiedDatabaseIdentity::from_health(health),
+            content_engine: health.content_engine.clone(),
+        }
+    }
+
+    /// A scan needs something to compare with: a complete threat database, or no database at
+    /// all beside a ready content engine. While the engine is being checked its identity is
+    /// unknown, so nothing could be bound to it.
+    fn is_complete_for_scan(&self) -> bool {
+        match self.content_engine.state {
+            ContentEngineState::Checking => false,
+            ContentEngineState::Ready => {
+                self.content_engine.identity.is_some()
+                    && (self.database.is_complete_for_scan() || self.database.is_absent())
+            }
+            ContentEngineState::NotConfigured | ContentEngineState::Unavailable => {
+                self.database.is_complete_for_scan()
+            }
+        }
+    }
+
+    fn check_report(&self, report: &ScanReportResponse) -> Result<(), String> {
+        if !self.database.matches_report(report) {
+            return Err(
+                "Agent scan report threat database identity did not match the verified pre-scan identity / Agent tarama raporu tehdit veritabanı kimliği tarama öncesi doğrulanan kimlikle eşleşmedi"
+                    .to_owned(),
+            );
+        }
+        if !content_engine_matches_report(&self.content_engine, report) {
+            return Err(
+                "Agent scan report content engine identity did not match the verified pre-scan identity / Agent tarama raporu içerik motoru kimliği tarama öncesi doğrulanan kimlikle eşleşmedi"
+                    .to_owned(),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// The report must name exactly one content engine. An identity it names must be the expected
+/// one. It may name none only if it does not claim that the engine worked: then it has no
+/// finding of that engine, and is incomplete when a ready engine was expected.
+fn content_engine_matches_report(
+    expected: &ContentEngineHealth,
+    report: &ScanReportResponse,
+) -> bool {
+    let mut entries = report
+        .engines
+        .iter()
+        .filter(|engine| engine.id == EngineId::Clamav);
+    let (Some(entry), None) = (entries.next(), entries.next()) else {
+        return false;
+    };
+    if entry.program_version.is_some() || !entry.signature_sources.is_empty() {
+        return expected.identity.as_ref().is_some_and(|identity| {
+            identity.id == entry.id
+                && entry.program_version.as_ref() == Some(&identity.program_version)
+                && entry.signature_sources == identity.signature_sources
+        });
+    }
+    let claims_nothing = entry.status != EngineStatus::Ran
+        && !report
+            .findings
+            .iter()
+            .any(|finding| finding.engine_id == EngineId::Clamav);
+    let gap_is_stated = report.overall_coverage == OverallCoverage::Incomplete
+        && entry.status != EngineStatus::NotConfigured;
+    claims_nothing && (expected.identity.is_none() || gap_is_stated)
 }
 
 impl VerifiedDatabaseIdentity {
@@ -414,6 +502,13 @@ impl VerifiedDatabaseIdentity {
             && self.release_sequence.is_some_and(|sequence| sequence > 0)
             && self.package_sha256.as_deref().is_some_and(is_lower_sha256)
             && self.signature_count > 0
+    }
+
+    fn is_absent(&self) -> bool {
+        self.version.is_none()
+            && self.release_sequence.is_none()
+            && self.package_sha256.is_none()
+            && self.signature_count == 0
     }
 
     fn matches_report(&self, report: &ScanReportResponse) -> bool {
@@ -443,137 +538,13 @@ pub enum AgentStateDto {
 pub struct ScanCommandResult {
     pub state: ScanCommandState,
     pub selected_path: Option<String>,
-    pub report: Option<ScanReportDto>,
+    /// The Agent's report as it is. `overall_coverage` is the Agent's own judgement; the
+    /// interface shows it and never computes a better one.
+    pub report: Option<Box<ScanReportResponse>>,
     pub error_code: Option<ErrorCode>,
     pub database_trust_mode: Option<DatabaseTrustModeDto>,
-}
-
-/// The Agent report in the shape the interface shows today. `overall_coverage` is the Agent's own
-/// judgement; the interface must not present anything but `no_known_gap` as a complete scan.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ScanReportDto {
-    pub target: String,
-    pub database_version: Option<String>,
-    pub database_release_sequence: Option<u64>,
-    pub database_package_sha256: Option<String>,
-    pub signature_count: u64,
-    pub files_seen: u64,
-    pub files_scanned: u64,
-    pub bytes_scanned: u64,
-    pub detections: Vec<DetectionDto>,
-    pub issues: Vec<ScanIssueDto>,
-    pub overall_coverage: OverallCoverage,
-    pub report_truncated: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DetectionDto {
-    pub path: String,
-    pub sha256: String,
-    /// Engine and rule; unique per file.
-    pub signature_id: String,
-    pub threat_name: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ScanIssueDto {
-    pub path: String,
-    pub code: ScanIssueCodeDto,
-}
-
-/// The codes the interface has a text for; `not_fully_scanned` gets its general text for an
-/// item that could not be scanned.
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ScanIssueCodeDto {
-    DepthLimitReached,
-    EntryUnavailable,
-    FileChanged,
-    FileTooLarge,
-    FileUnavailable,
-    LinkOrReparsePointSkipped,
-    MetadataUnavailable,
-    UnsupportedFileType,
-    NotFullyScanned,
-}
-
-impl From<ScanReportResponse> for ScanReportDto {
-    fn from(report: ScanReportResponse) -> Self {
-        Self {
-            target: report.target,
-            database_version: report.database_version,
-            database_release_sequence: report.database_release_sequence,
-            database_package_sha256: report.database_package_sha256,
-            signature_count: report.signature_count,
-            files_seen: report.files_seen,
-            files_scanned: report.files_scanned,
-            bytes_scanned: report.bytes_scanned,
-            detections: report.findings.into_iter().map(Into::into).collect(),
-            issues: report.coverage_issues.into_iter().map(Into::into).collect(),
-            overall_coverage: report.overall_coverage,
-            report_truncated: report.report_truncated,
-        }
-    }
-}
-
-impl From<FindingResponse> for DetectionDto {
-    fn from(finding: FindingResponse) -> Self {
-        let engine = match finding.engine_id {
-            EngineId::NazarHash => "nazar-hash",
-            EngineId::Clamav => "clamav",
-        };
-        Self {
-            path: finding.path,
-            sha256: finding.sha256,
-            signature_id: format!("{engine}:{}", finding.rule_name),
-            threat_name: finding.rule_name,
-        }
-    }
-}
-
-impl From<CoverageIssueResponse> for ScanIssueDto {
-    fn from(issue: CoverageIssueResponse) -> Self {
-        Self {
-            path: issue.path,
-            code: issue.code.into(),
-        }
-    }
-}
-
-impl From<CoverageIssueCode> for ScanIssueCodeDto {
-    fn from(code: CoverageIssueCode) -> Self {
-        match code {
-            CoverageIssueCode::DepthLimitReached => Self::DepthLimitReached,
-            CoverageIssueCode::EntryUnavailable => Self::EntryUnavailable,
-            CoverageIssueCode::FileChanged | CoverageIssueCode::ChangedDuringScan => {
-                Self::FileChanged
-            }
-            CoverageIssueCode::FileTooLarge => Self::FileTooLarge,
-            CoverageIssueCode::FileUnavailable | CoverageIssueCode::Unreadable => {
-                Self::FileUnavailable
-            }
-            CoverageIssueCode::LinkOrReparsePointSkipped => Self::LinkOrReparsePointSkipped,
-            CoverageIssueCode::MetadataUnavailable => Self::MetadataUnavailable,
-            CoverageIssueCode::UnsupportedFileType | CoverageIssueCode::UnsupportedContainer => {
-                Self::UnsupportedFileType
-            }
-            CoverageIssueCode::DamagedArchive
-            | CoverageIssueCode::EncryptedContent
-            | CoverageIssueCode::InconsistentArchive
-            | CoverageIssueCode::InspectionFailed
-            | CoverageIssueCode::LimitExceeded
-            | CoverageIssueCode::UnsupportedCompression
-            | CoverageIssueCode::Zip64Entry
-            | CoverageIssueCode::EngineError
-            | CoverageIssueCode::EngineInterrupted
-            | CoverageIssueCode::EngineNoResult
-            | CoverageIssueCode::EngineSkipped
-            | CoverageIssueCode::UnsupportedPath => Self::NotFullyScanned,
-        }
-    }
+    /// The report belongs to the guided harmless test, not to a file the user chose.
+    pub development_fixture: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -699,7 +670,7 @@ impl AgentRuntime {
         match binding.client.health() {
             Ok(response) => match response.response {
                 AgentResponse::Health(health) => {
-                    let database_identity = VerifiedDatabaseIdentity::from_health(&health);
+                    let identity = VerifiedScanIdentity::from_health(&health);
                     let is_current = {
                         let state = self.state.lock().expect("Agent runtime lock poisoned");
                         !state.shutting_down
@@ -713,7 +684,7 @@ impl AgentRuntime {
                         Ok(VerifiedAgentScanBinding {
                             binding,
                             health: AgentStatusDto::running(health, pid),
-                            database_identity,
+                            identity,
                         })
                     } else {
                         Err(
@@ -792,13 +763,13 @@ impl AgentRuntime {
             .into_string()
             .map_err(|_| "selected path is not valid Unicode".to_owned())?;
         let scan_id = format!("ui-scan-{}", SCAN_COUNTER.fetch_add(1, Ordering::Relaxed));
-        let (verified_binding, expected_database_identity) = match verified_agent {
-            Some(verified) if verified.database_identity.is_complete_for_scan() => {
-                (Some(verified.binding), Some(verified.database_identity))
+        let (verified_binding, expected_identity) = match verified_agent {
+            Some(verified) if verified.identity.is_complete_for_scan() => {
+                (Some(verified.binding), Some(verified.identity))
             }
             Some(_) => {
                 return Err(
-                    "the verified Agent does not expose a complete threat database identity / doğrulanan Agent eksiksiz bir tehdit veritabanı kimliği sunmuyor"
+                    "the verified Agent does not expose a complete engine identity / doğrulanan Agent eksiksiz bir motor kimliği sunmuyor"
                         .to_owned(),
                 );
             }
@@ -989,7 +960,7 @@ impl AgentRuntime {
                     Ok(response) => resolve_agent_scan_response(
                         response,
                         worker_selected_path.clone(),
-                        expected_database_identity.as_ref(),
+                        expected_identity.as_ref(),
                     ),
                     Err(ClientError::OperationTimedOut) => ScanWorkerResolution {
                         next_state: ScanJobState::Finished(timed_out_scan_result(
@@ -1380,6 +1351,7 @@ impl ScanJob {
                 report: None,
                 error_code: Some(ErrorCode::ScanCancelled),
                 database_trust_mode: None,
+                development_fixture: false,
             }));
             CancellationDecision::CompleteLocally
         } else if matches!(&self.state, ScanJobState::Starting) {
@@ -1442,23 +1414,21 @@ impl ScanJob {
 fn scan_command_result(
     response: nazar_protocol::ResponseEnvelope,
     selected_path: String,
-    expected_database_identity: Option<&VerifiedDatabaseIdentity>,
+    expected_identity: Option<&VerifiedScanIdentity>,
 ) -> Result<ScanCommandResult, String> {
     match response.response {
         AgentResponse::ScanCompleted(report) => {
-            if expected_database_identity.is_some_and(|expected| !expected.matches_report(&report))
-            {
-                return Err(
-                    "Agent scan report threat database identity did not match the verified pre-scan identity / Agent tarama raporu tehdit veritabanı kimliği tarama öncesi doğrulanan kimlikle eşleşmedi"
-                        .to_owned(),
-                );
+            if let Some(expected) = expected_identity {
+                expected.check_report(&report)?;
             }
             Ok(ScanCommandResult {
                 state: ScanCommandState::Completed,
                 selected_path: Some(selected_path),
-                report: Some(report.into()),
+                report: Some(Box::new(report)),
                 error_code: None,
                 database_trust_mode: Some(database_trust_mode()),
+                // Only the guided harmless test starts without a verified identity.
+                development_fixture: expected_identity.is_none(),
             })
         }
         AgentResponse::Error(error) if error.code == ErrorCode::ScanCancelled => {
@@ -1468,6 +1438,7 @@ fn scan_command_result(
                 report: None,
                 error_code: Some(error.code),
                 database_trust_mode: None,
+                development_fixture: false,
             })
         }
         AgentResponse::Error(error) if error.code == ErrorCode::ScanTimedOut => {
@@ -1477,6 +1448,7 @@ fn scan_command_result(
                 report: None,
                 error_code: Some(error.code),
                 database_trust_mode: None,
+                development_fixture: false,
             })
         }
         AgentResponse::Error(error) => Ok(ScanCommandResult {
@@ -1485,6 +1457,7 @@ fn scan_command_result(
             report: None,
             error_code: Some(error.code),
             database_trust_mode: None,
+            development_fixture: false,
         }),
         _ => Ok(ScanCommandResult {
             state: ScanCommandState::AgentRejected,
@@ -1492,6 +1465,7 @@ fn scan_command_result(
             report: None,
             error_code: Some(ErrorCode::ScanFailed),
             database_trust_mode: None,
+            development_fixture: false,
         }),
     }
 }
@@ -1499,9 +1473,9 @@ fn scan_command_result(
 fn resolve_agent_scan_response(
     response: nazar_protocol::ResponseEnvelope,
     selected_path: String,
-    expected_database_identity: Option<&VerifiedDatabaseIdentity>,
+    expected_identity: Option<&VerifiedScanIdentity>,
 ) -> ScanWorkerResolution {
-    match scan_command_result(response, selected_path, expected_database_identity) {
+    match scan_command_result(response, selected_path, expected_identity) {
         Ok(result) => ScanWorkerResolution {
             next_state: ScanJobState::Finished(result),
             stop_bound_agent: false,
@@ -1511,7 +1485,7 @@ fn resolve_agent_scan_response(
             next_state: ScanJobState::Failed(error),
             stop_bound_agent: true,
             stop_message: Some(
-                "Agent scan report database identity mismatch; the bound Agent was stopped fail-closed / Agent tarama raporu veritabanı kimliği eşleşmedi; bağlı Agent güvenli biçimde durduruldu"
+                "Agent scan report identity mismatch; the bound Agent was stopped fail-closed / Agent tarama raporunun kimliği eşleşmedi; bağlı Agent güvenli biçimde durduruldu"
                     .to_owned(),
             ),
         },
@@ -1525,6 +1499,7 @@ fn timed_out_scan_result(selected_path: String) -> ScanCommandResult {
         report: None,
         error_code: Some(ErrorCode::ScanTimedOut),
         database_trust_mode: None,
+        development_fixture: false,
     }
 }
 
@@ -1794,6 +1769,7 @@ fn cancelled_scan_result(selected_path: String) -> ScanCommandResult {
         report: None,
         error_code: Some(ErrorCode::ScanCancelled),
         database_trust_mode: None,
+        development_fixture: false,
     }
 }
 
@@ -1808,6 +1784,7 @@ impl AgentStatusDto {
             database_release_sequence: health.database_release_sequence,
             database_package_sha256: health.database_package_sha256,
             signature_count: health.signature_count,
+            content_engine: Some(health.content_engine),
             process_id,
             last_error: None,
         }
@@ -1823,6 +1800,7 @@ impl AgentStatusDto {
             database_release_sequence: None,
             database_package_sha256: None,
             signature_count: 0,
+            content_engine: None,
             process_id: None,
             last_error,
         }
@@ -1929,11 +1907,19 @@ fn spawn_agent(app: &AppHandle) -> Result<AgentProcess, AgentSpawnError> {
     if let Some(expected_package_sha256) = trusted_database_package_sha256() {
         arguments.push(expected_package_sha256.to_owned());
     }
-    let (mut rx, child) = app
+    let mut command = app
         .shell()
         .sidecar(AGENT_SIDECAR_NAME)
         .map_err(|error| format!("Agent sidecar is not available: {error}"))?
-        .args(arguments)
+        .args(arguments);
+    // The content engine is attached in development builds only; any other build hands the
+    // Agent empty settings, which it reads as "not configured".
+    if !crate::development_fixture::is_available() {
+        for setting in CONTENT_ENGINE_SETTINGS {
+            command = command.env(setting, "");
+        }
+    }
+    let (mut rx, child) = command
         .spawn()
         .map_err(|error| format!("Agent sidecar could not be started: {error}"))?;
 
@@ -1989,17 +1975,19 @@ mod tests {
     use super::{
         AgentInstance, AgentProcess, AgentProcessControl, AgentRecoveryBlock, AgentRuntime,
         AgentSpawnError, AgentStateDto, AgentStatusDto, CancellationDecision, RuntimeState,
-        ScanCommandState, ScanDeadlineEvent, ScanDeadlines, ScanIssueCodeDto, ScanJob,
-        ScanJobState, ScanStartState, ScanStatusState, VerifiedDatabaseIdentity,
-        cancelled_scan_result, cancelled_scan_start, expire_scan_and_stop_agent,
-        fail_closed_cancel_after_ipc_error, finish_agent_stop, record_spawn_failure,
-        remaining_duration_millis, resolve_agent_scan_response, scan_command_result,
-        settle_scan_worker_outcome, timed_out_scan_result, watch_scan_deadline,
+        ScanCommandState, ScanDeadlineEvent, ScanDeadlines, ScanJob, ScanJobState, ScanStartState,
+        ScanStatusState, VerifiedDatabaseIdentity, VerifiedScanIdentity, cancelled_scan_result,
+        cancelled_scan_start, expire_scan_and_stop_agent, fail_closed_cancel_after_ipc_error,
+        finish_agent_stop, record_spawn_failure, remaining_duration_millis,
+        resolve_agent_scan_response, scan_command_result, settle_scan_worker_outcome,
+        timed_out_scan_result, watch_scan_deadline,
     };
     use nazar_protocol::{
-        ActionPolicy, AgentResponse, CoverageCounts, CoverageIssueCode, CoverageIssueResponse,
-        CoverageSource, EngineId, ErrorCode, ErrorResponse, FindingResponse, MAX_SCAN_DURATION_MS,
-        OverallCoverage, PROTOCOL_VERSION, ResponseEnvelope, ScanReportResponse,
+        ActionPolicy, AgentResponse, ContentEngineHealth, ContentEngineIdentity,
+        ContentEngineState, CoverageCounts, CoverageIssueCode, CoverageIssueResponse,
+        CoverageSource, EngineId, EngineReport, EngineStatus, ErrorCode, ErrorResponse,
+        FindingResponse, HealthResponse, MAX_SCAN_DURATION_MS, OverallCoverage, PROTOCOL_VERSION,
+        ResponseEnvelope, ScanReportResponse, SignatureSourceResponse,
     };
     use std::{
         sync::{
@@ -2060,6 +2048,53 @@ mod tests {
         }
     }
 
+    fn content_engine_identity() -> ContentEngineIdentity {
+        ContentEngineIdentity {
+            id: EngineId::Clamav,
+            program_version: "1.5.5".to_owned(),
+            signature_sources: vec![
+                SignatureSourceResponse {
+                    name: "daily.cvd".to_owned(),
+                    identity: "version:28226".to_owned(),
+                },
+                SignatureSourceResponse {
+                    name: "main.cvd".to_owned(),
+                    identity: "version:63".to_owned(),
+                },
+            ],
+        }
+    }
+
+    fn content_engine_health(state: ContentEngineState) -> ContentEngineHealth {
+        ContentEngineHealth {
+            state,
+            identity: (state == ContentEngineState::Ready).then(content_engine_identity),
+        }
+    }
+
+    fn verified_scan_identity() -> VerifiedScanIdentity {
+        VerifiedScanIdentity {
+            database: verified_database_identity(),
+            content_engine: content_engine_health(ContentEngineState::Ready),
+        }
+    }
+
+    fn engine_report(
+        identity: Option<ContentEngineIdentity>,
+        status: EngineStatus,
+    ) -> EngineReport {
+        let (program_version, signature_sources) = identity
+            .map_or((None, Vec::new()), |identity| {
+                (Some(identity.program_version), identity.signature_sources)
+            });
+        EngineReport {
+            id: EngineId::Clamav,
+            program_version,
+            signature_sources,
+            status,
+        }
+    }
+
     fn matching_scan_report() -> ScanReportResponse {
         let identity = verified_database_identity();
         ScanReportResponse {
@@ -2071,7 +2106,10 @@ mod tests {
             files_seen: 1,
             files_scanned: 1,
             bytes_scanned: 128,
-            engines: Vec::new(),
+            engines: vec![engine_report(
+                Some(content_engine_identity()),
+                EngineStatus::Ran,
+            )],
             coverage_counts: CoverageCounts {
                 examined: 1,
                 ..CoverageCounts::default()
@@ -2095,7 +2133,7 @@ mod tests {
 
     #[test]
     fn completed_scan_keeps_agent_database_identity_and_build_trust_mode() {
-        let identity = verified_database_identity();
+        let identity = verified_scan_identity();
         let result = scan_command_result(
             completed_response("scan-identity", matching_scan_report()),
             "C:\\fixture.txt".to_owned(),
@@ -2115,81 +2153,232 @@ mod tests {
         assert_eq!(report.database_release_sequence, Some(7));
         assert_eq!(
             report.database_package_sha256.as_deref(),
-            identity.package_sha256.as_deref()
+            identity.database.package_sha256.as_deref()
         );
         assert_eq!(report.signature_count, 42);
     }
 
     #[test]
-    fn report_mapping_keeps_the_agents_coverage_and_every_finding_and_issue() {
+    fn the_interface_receives_every_part_of_the_agent_report() {
         let mut report = matching_scan_report();
-        let finding = |engine_id| FindingResponse {
-            path: "C:\\fixture.txt".to_owned(),
-            sha256: "ab".repeat(32),
-            engine_id,
-            rule_name: "Test.Rule".to_owned(),
-        };
-        report.findings = vec![finding(EngineId::NazarHash), finding(EngineId::Clamav)];
-        report.coverage_issues = [
-            CoverageIssueCode::DepthLimitReached,
-            CoverageIssueCode::ChangedDuringScan,
-            CoverageIssueCode::EncryptedContent,
-        ]
-        .map(|code| CoverageIssueResponse {
-            path: "C:\\fixture.txt".to_owned(),
+        report.findings = [EngineId::NazarHash, EngineId::Clamav]
+            .map(|engine_id| FindingResponse {
+                path: "C:\\fixture.txt".to_owned(),
+                sha256: "ab".repeat(32),
+                engine_id,
+                rule_name: "Test.Rule".to_owned(),
+            })
+            .to_vec();
+        report.coverage_issues = vec![CoverageIssueResponse {
+            path: "C:\\fixture.zip".to_owned(),
             source: CoverageSource::Nazar,
-            code,
-        })
-        .to_vec();
+            code: CoverageIssueCode::EncryptedContent,
+        }];
 
-        for coverage in [
-            OverallCoverage::NoKnownGap,
-            OverallCoverage::Unverified,
-            OverallCoverage::Incomplete,
+        for (coverage, shown_coverage) in [
+            (OverallCoverage::NoKnownGap, "no_known_gap"),
+            (OverallCoverage::Unverified, "unverified"),
+            (OverallCoverage::Incomplete, "incomplete"),
         ] {
             report.overall_coverage = coverage;
-            let shown = scan_command_result(
+            let result = scan_command_result(
                 completed_response("scan-mapping", report.clone()),
                 "C:\\fixture.txt".to_owned(),
-                None,
+                Some(&verified_scan_identity()),
             )
-            .expect("report should be accepted")
-            .report
-            .expect("completed scan should keep its report");
+            .expect("report should be accepted");
+            assert!(!result.development_fixture);
 
-            assert_eq!(shown.overall_coverage, coverage);
+            let shown = serde_json::to_value(&result).expect("result should serialize");
+            let shown = &shown["report"];
+            assert_eq!(shown["overallCoverage"], shown_coverage);
+            assert_eq!(shown["coverageCounts"]["examined"], 1);
+            assert_eq!(shown["findings"][0]["engineId"], "nazar-hash");
+            assert_eq!(shown["findings"][1]["engineId"], "clamav");
+            assert_eq!(shown["findings"][1]["ruleName"], "Test.Rule");
+            assert_eq!(shown["coverageIssues"][0]["source"], "nazar");
+            assert_eq!(shown["coverageIssues"][0]["code"], "encrypted_content");
+            assert_eq!(shown["actionPolicy"], "report_only");
+            assert_eq!(shown["actions"], serde_json::json!([]));
+            assert_eq!(shown["engines"][0]["programVersion"], "1.5.5");
+            assert_eq!(shown["engines"][0]["status"], "ran");
             assert_eq!(
-                shown
-                    .detections
-                    .iter()
-                    .map(|detection| (
-                        detection.signature_id.as_str(),
-                        detection.threat_name.as_str()
-                    ))
-                    .collect::<Vec<_>>(),
-                [
-                    ("nazar-hash:Test.Rule", "Test.Rule"),
-                    ("clamav:Test.Rule", "Test.Rule")
-                ]
-            );
-            assert_eq!(
-                shown
-                    .issues
-                    .iter()
-                    .map(|issue| issue.code)
-                    .collect::<Vec<_>>(),
-                [
-                    ScanIssueCodeDto::DepthLimitReached,
-                    ScanIssueCodeDto::FileChanged,
-                    ScanIssueCodeDto::NotFullyScanned
-                ]
+                shown["engines"][0]["signatureSources"][0]["identity"],
+                "version:28226"
             );
         }
     }
 
     #[test]
+    fn the_interface_receives_the_content_engine_state() {
+        for (state, shown_state) in [
+            (ContentEngineState::NotConfigured, "not_configured"),
+            (ContentEngineState::Checking, "checking"),
+            (ContentEngineState::Ready, "ready"),
+            (ContentEngineState::Unavailable, "unavailable"),
+        ] {
+            let status = AgentStatusDto::running(
+                HealthResponse {
+                    agent_version: "0.1.0".to_owned(),
+                    protocol_version: PROTOCOL_VERSION,
+                    platform: "test".to_owned(),
+                    database_version: None,
+                    database_release_sequence: None,
+                    database_package_sha256: None,
+                    signature_count: 0,
+                    content_engine: content_engine_health(state),
+                },
+                Some(1),
+            );
+            let shown = serde_json::to_value(&status).expect("status should serialize");
+            assert_eq!(shown["contentEngine"]["state"], shown_state);
+            assert_eq!(
+                shown["contentEngine"]["identity"]["programVersion"].as_str(),
+                (state == ContentEngineState::Ready).then_some("1.5.5")
+            );
+        }
+        let offline = serde_json::to_value(AgentStatusDto::unavailable(None))
+            .expect("status should serialize");
+        assert!(offline["contentEngine"].is_null());
+    }
+
+    #[test]
+    fn a_report_of_another_content_engine_is_refused() {
+        let expected = verified_scan_identity();
+        let with_engines = |engines| {
+            let mut report = matching_scan_report();
+            report.engines = engines;
+            report
+        };
+        let changed = |change: fn(&mut ContentEngineIdentity)| {
+            let mut identity = content_engine_identity();
+            change(&mut identity);
+            with_engines(vec![engine_report(Some(identity), EngineStatus::Ran)])
+        };
+        let same = engine_report(Some(content_engine_identity()), EngineStatus::Ran);
+        let mut silent_but_unverified =
+            with_engines(vec![engine_report(None, EngineStatus::Unavailable)]);
+        silent_but_unverified.overall_coverage = OverallCoverage::Unverified;
+        let mut silent_with_finding = silent_but_unverified.clone();
+        silent_with_finding.overall_coverage = OverallCoverage::Incomplete;
+        silent_with_finding.findings = vec![FindingResponse {
+            path: "C:\\fixture.txt".to_owned(),
+            sha256: "ab".repeat(32),
+            engine_id: EngineId::Clamav,
+            rule_name: "Test.Rule".to_owned(),
+        }];
+        let mut silent_but_ran = with_engines(vec![engine_report(None, EngineStatus::Ran)]);
+        silent_but_ran.overall_coverage = OverallCoverage::Incomplete;
+        let mut not_configured =
+            with_engines(vec![engine_report(None, EngineStatus::NotConfigured)]);
+        not_configured.overall_coverage = OverallCoverage::Incomplete;
+
+        for (case, report) in [
+            (
+                "other program version",
+                changed(|identity| identity.program_version = "1.5.6".to_owned()),
+            ),
+            (
+                "other signature version",
+                changed(|identity| {
+                    identity.signature_sources[0].identity = "version:28227".to_owned();
+                }),
+            ),
+            (
+                "missing signature source",
+                changed(|identity| {
+                    identity.signature_sources.pop();
+                }),
+            ),
+            ("no engine entry", with_engines(Vec::new())),
+            ("two engine entries", with_engines(vec![same.clone(), same])),
+            (
+                "no identity without a stated gap",
+                silent_but_unverified.clone(),
+            ),
+            ("no identity but a finding", silent_with_finding),
+            ("no identity but it ran", silent_but_ran),
+            ("no longer configured", not_configured),
+        ] {
+            let resolution = resolve_agent_scan_response(
+                completed_response(case, report),
+                "C:\\fixture.txt".to_owned(),
+                Some(&expected),
+            );
+            assert!(resolution.stop_bound_agent, "{case}");
+            assert!(
+                matches!(&resolution.next_state, ScanJobState::Failed(error) if error.contains("content engine identity")),
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_engine_that_failed_during_the_scan_keeps_its_incomplete_report() {
+        let expected = verified_scan_identity();
+        for engine in [
+            engine_report(Some(content_engine_identity()), EngineStatus::Failed),
+            engine_report(Some(content_engine_identity()), EngineStatus::TimedOut),
+            engine_report(None, EngineStatus::Unavailable),
+        ] {
+            let mut report = matching_scan_report();
+            report.engines = vec![engine];
+            report.overall_coverage = OverallCoverage::Incomplete;
+            assert_eq!(expected.check_report(&report), Ok(()));
+        }
+    }
+
+    #[test]
+    fn without_a_ready_engine_the_report_may_not_name_one() {
+        for state in [
+            ContentEngineState::NotConfigured,
+            ContentEngineState::Unavailable,
+        ] {
+            let expected = VerifiedScanIdentity {
+                content_engine: content_engine_health(state),
+                ..verified_scan_identity()
+            };
+            assert!(expected.check_report(&matching_scan_report()).is_err());
+            let mut report = matching_scan_report();
+            report.engines = vec![engine_report(None, EngineStatus::NotConfigured)];
+            assert_eq!(expected.check_report(&report), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_scan_needs_a_database_or_a_ready_engine_and_never_starts_during_the_check() {
+        let absent = VerifiedDatabaseIdentity {
+            version: None,
+            release_sequence: None,
+            package_sha256: None,
+            signature_count: 0,
+        };
+        let partial = VerifiedDatabaseIdentity {
+            signature_count: 1,
+            ..absent.clone()
+        };
+        for (state, with_database, without_database) in [
+            (ContentEngineState::NotConfigured, true, false),
+            (ContentEngineState::Checking, false, false),
+            (ContentEngineState::Ready, true, true),
+            (ContentEngineState::Unavailable, true, false),
+        ] {
+            let complete = |database: &VerifiedDatabaseIdentity| {
+                VerifiedScanIdentity {
+                    database: database.clone(),
+                    content_engine: content_engine_health(state),
+                }
+                .is_complete_for_scan()
+            };
+            assert_eq!(complete(&verified_database_identity()), with_database);
+            assert_eq!(complete(&absent), without_database);
+            assert!(!complete(&partial));
+        }
+    }
+
+    #[test]
     fn completed_report_database_identity_mismatch_matrix_fails_closed() {
-        let expected = verified_database_identity();
+        let expected = verified_scan_identity();
         let base = matching_scan_report();
 
         let mut wrong_version = base.clone();
@@ -2231,7 +2420,7 @@ mod tests {
 
     #[test]
     fn non_completed_or_unbound_demo_responses_do_not_invent_an_identity_mismatch() {
-        let expected = verified_database_identity();
+        let expected = verified_scan_identity();
         let cancelled = scan_command_result(
             ResponseEnvelope {
                 protocol_version: PROTOCOL_VERSION,
@@ -2255,6 +2444,7 @@ mod tests {
         )
         .expect("the pinned development fixture has no general-scan identity token");
         assert_eq!(unbound.state, ScanCommandState::Completed);
+        assert!(unbound.development_fixture);
     }
 
     #[test]
@@ -2279,7 +2469,7 @@ mod tests {
                 instance,
             });
         }
-        let expected = verified_database_identity();
+        let expected = verified_scan_identity();
         let mut report = matching_scan_report();
         report.database_release_sequence = Some(8);
         let resolution = resolve_agent_scan_response(
@@ -2343,7 +2533,7 @@ mod tests {
                 instance: replacement_instance,
             });
         }
-        let expected = verified_database_identity();
+        let expected = verified_scan_identity();
         let mut report = matching_scan_report();
         report.signature_count += 1;
         let resolution = resolve_agent_scan_response(
@@ -2454,6 +2644,7 @@ mod tests {
                 report: None,
                 error_code: Some(nazar_protocol::ErrorCode::ScanCancelled),
                 database_trust_mode: None,
+                development_fixture: false,
             }),
         );
 
@@ -2583,6 +2774,7 @@ mod tests {
                 report: None,
                 error_code: None,
                 database_trust_mode: None,
+                development_fixture: false,
             },))
         );
         assert_eq!(

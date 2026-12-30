@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   detectLanguage,
@@ -23,26 +23,37 @@ import {
   nextVisibleResultCount,
   remainingResultCount,
 } from "./resultPagination.js";
+import { groupCoverageIssues, scanHeadline } from "./scanHeadline.js";
+import {
+  coverageClasses,
+  coverageIssueKeys,
+  coverageSourceKeys,
+  engineNameKeys,
+  engineStateKeys,
+  engineStatusKeys,
+  type ContentEngineHealth,
+  type CoverageIssueCode,
+  type ScanReport,
+  type SignatureSource,
+} from "./scanReport";
 import nazarMarkUrl from "../assets/brand/nazar-mark.svg";
 import "./App.css";
 
 type ModuleId = "scanner" | "realtime" | "firewall" | "vpn";
 type ModuleState = "in_development" | "planned";
 type PageId = "home" | "scan" | ProductAreaId | "roadmap";
-type HomeStatus = "checking" | "database_required" | "ready" | "offline" | "degraded";
+type HomeStatus =
+  | "checking"
+  | "engine_checking"
+  | "database_required"
+  | "ready"
+  | "offline"
+  | "degraded"
+  | "engine_unavailable";
 type ReadinessState = "checking" | "ready" | "warning" | "error";
 type ScanUiState = "idle" | "selecting" | "queued" | "running" | "cancellation_requested";
 type DatabaseUiState = "idle" | "running";
 type DatabaseTrustMode = "development_demo" | "preview" | "stable";
-type ScanIssueCode =
-  | "depth_limit_reached"
-  | "entry_unavailable"
-  | "file_changed"
-  | "file_too_large"
-  | "file_unavailable"
-  | "link_or_reparse_point_skipped"
-  | "metadata_unavailable"
-  | "unsupported_file_type";
 type AgentErrorCode =
   | "agent_busy"
   | "unauthorized"
@@ -81,31 +92,9 @@ type AgentStatus = {
   databaseReleaseSequence: number | null;
   databasePackageSha256: string | null;
   signatureCount: number;
+  contentEngine: ContentEngineHealth | null;
   processId: number | null;
   lastError: string | null;
-};
-
-type ScanReport = {
-  target: string;
-  databaseVersion: string | null;
-  databaseReleaseSequence: number | null;
-  databasePackageSha256: string | null;
-  signatureCount: number;
-  filesSeen: number;
-  filesScanned: number;
-  bytesScanned: number;
-  detections: Array<{
-    path: string;
-    sha256: string;
-    signatureId: string;
-    threatName: string;
-  }>;
-  issues: Array<{
-    path: string;
-    code: ScanIssueCode;
-  }>;
-  overallCoverage: "no_known_gap" | "unverified" | "incomplete";
-  reportTruncated: boolean;
 };
 
 type ResultListKind = "detections" | "issues";
@@ -123,6 +112,7 @@ type ScanCommandResult = {
   report: ScanReport | null;
   errorCode: AgentErrorCode | null;
   databaseTrustMode: DatabaseTrustMode | null;
+  developmentFixture: boolean;
 };
 
 type ScanStartResult = {
@@ -181,10 +171,13 @@ type DevelopmentFixtureScanStartResult = {
 
 type IconName =
   | "activity"
+  | "alert"
+  | "check"
   | "chevron"
   | "database"
   | "firewall"
   | "home"
+  | "incomplete"
   | "lock"
   | "menu"
   | "quarantine"
@@ -240,6 +233,20 @@ const homeStatusContent: Record<
     actionLabelKey: "statusChecking",
     icon: "shield",
   },
+  engine_checking: {
+    eyebrowKey: "statusEngineChecking",
+    titleKey: "statusEngineCheckingTitle",
+    descriptionKey: "statusEngineCheckingDescription",
+    actionLabelKey: "statusEngineChecking",
+    icon: "scan",
+  },
+  engine_unavailable: {
+    eyebrowKey: "statusEngineUnavailable",
+    titleKey: "statusEngineUnavailableTitle",
+    descriptionKey: "statusEngineUnavailableDescription",
+    actionLabelKey: "recheckEngine",
+    icon: "scan",
+  },
   database_required: {
     eyebrowKey: "statusSetupRequired",
     titleKey: "statusDatabaseRequiredTitle",
@@ -270,9 +277,33 @@ const homeStatusContent: Record<
   },
 };
 
+/** Styles know the states of the shell; the engine states share the look of the nearest one. */
+const homeStatusStyle: Record<HomeStatus, string> = {
+  checking: "checking",
+  engine_checking: "checking",
+  database_required: "database_required",
+  ready: "ready",
+  offline: "offline",
+  degraded: "degraded",
+  engine_unavailable: "degraded",
+};
+
 function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, ReactNode> = {
     activity: <path d="M4 18V9m6 9V5m6 13v-6m6 6V3" />,
+    alert: <path d="M12 4 2.8 20h18.4L12 4Zm0 6v4.5m0 2.7v.1" />,
+    check: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="m8 12.3 2.7 2.7L16 9.6" />
+      </>
+    ),
+    incomplete: (
+      <>
+        <path d="M12 3a9 9 0 1 0 9 9" />
+        <path d="M12 7.5v5m0 3.4v.1" />
+      </>
+    ),
     chevron: <path d="m9 18 6-6-6-6" />,
     database: (
       <>
@@ -358,12 +389,14 @@ function App() {
   const [activeScanId, setActiveScanId] = useState<string | null>(null);
   const [activeScanPath, setActiveScanPath] = useState<string | null>(null);
   const [activeScanProgress, setActiveScanProgress] = useState<ScanProgress | null>(null);
+  const [scanStartedAt, setScanStartedAt] = useState<number | null>(null);
   const [scanResult, setScanResult] = useState<ScanCommandResult | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [databaseState, setDatabaseState] = useState<DatabaseUiState>("idle");
   const [developmentTestRunning, setDevelopmentTestRunning] = useState(false);
   const [databaseActivation, setDatabaseActivation] = useState<DatabaseActivationResult | null>(null);
   const [databaseError, setDatabaseError] = useState<string | null>(null);
+  const [engineError, setEngineError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -383,6 +416,7 @@ function App() {
   const updateActiveScanId = (scanId: string | null) => {
     activeScanIdRef.current = scanId;
     setActiveScanId(scanId);
+    setScanStartedAt(scanId ? Date.now() : null);
   };
 
   const refreshAgentStatus = () =>
@@ -398,6 +432,7 @@ function App() {
           databaseReleaseSequence: null,
           databasePackageSha256: null,
           signatureCount: 0,
+          contentEngine: null,
           processId: null,
           lastError: formatInvokeError(error, t("unknownApplicationError")),
         }),
@@ -429,6 +464,19 @@ function App() {
     }
   };
 
+  const recheckContentEngine = async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    setEngineError(null);
+    try {
+      setAgentStatus(await invoke<AgentStatus>("recheck_content_engine"));
+    } catch (error) {
+      setEngineError(formatInvokeError(error, t("unknownApplicationError")));
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
   const startScan = async (target: "file" | "folder") => {
     setScanState("selecting");
     setScanError(null);
@@ -443,6 +491,7 @@ function App() {
           report: null,
           errorCode: null,
           databaseTrustMode: null,
+          developmentFixture: false,
         });
         setScanState("idle");
         return;
@@ -549,6 +598,13 @@ function App() {
     return () => window.clearInterval(interval);
   }, []);
 
+  const contentEngineState = agentStatus?.contentEngine?.state ?? null;
+  useEffect(() => {
+    if (contentEngineState !== "checking") return;
+    const interval = window.setInterval(() => void refreshAgentStatus(), 1_500);
+    return () => window.clearInterval(interval);
+  }, [contentEngineState]);
+
   useEffect(() => {
     if (!sidebarOpen) return;
 
@@ -608,7 +664,8 @@ function App() {
           continuePolling = true;
         } else {
           if (status.result) setScanResult(status.result);
-          if (status.error) setScanError(status.error);
+          // A finished scan also clears an earlier failed cancel request, so its result is not hidden.
+          setScanError(status.error ?? null);
           updateActiveScanId(null);
           setActiveScanPath(null);
           setActiveScanProgress(null);
@@ -697,6 +754,7 @@ function App() {
     databaseReady && databaseStatus?.trustMode === "development_demo";
   const scanIsDevelopmentDemo =
     scanResult?.state === "completed" &&
+    scanResult.developmentFixture &&
     scanResult.databaseTrustMode === "development_demo" &&
     Boolean(scanResult.report?.databasePackageSha256);
   const databaseVersion = databaseStatus?.version;
@@ -718,6 +776,17 @@ function App() {
     agentStatus.databaseReleaseSequence === databaseReleaseSequence &&
     agentStatus.databasePackageSha256 === databasePackageSha256 &&
     agentStatus.signatureCount === databaseSignatureCount;
+  const isDevelopmentBuild = snapshot.releaseChannel === "development";
+  const databaseAbsent =
+    databaseStatus?.state === "not_installed" &&
+    agentStatus?.state === "running" &&
+    agentStatus.databasePackageSha256 === null &&
+    agentStatus.signatureCount === 0;
+  // The demo database of development builds is a toy, so there the content engine decides.
+  const engineScanReady =
+    isDevelopmentBuild &&
+    contentEngineState === "ready" &&
+    (databaseAbsent || agentDatabaseReady);
   const homeStatus: HomeStatus =
     !agentStatus || !databaseStatus
       ? "checking"
@@ -725,23 +794,53 @@ function App() {
         ? "offline"
         : databaseStatus.state === "error"
           ? "degraded"
-          : !databaseReady
-            ? "database_required"
-            : agentDatabaseReady
-              ? "ready"
-              : "degraded";
+          : contentEngineState === "checking"
+            ? "engine_checking"
+            : isDevelopmentBuild && contentEngineState === "unavailable"
+              ? "engine_unavailable"
+              : engineScanReady
+                ? "ready"
+                : !databaseReady
+                  ? "database_required"
+                  : agentDatabaseReady
+                    ? "ready"
+                    : "degraded";
   const homeContent =
-    homeStatus === "ready" && developmentDemoActive
+    homeStatus === "ready" && engineScanReady
       ? {
-          eyebrowKey: "statusDemoReady" as const,
-          titleKey: "statusDemoReadyTitle" as const,
-          descriptionKey: "statusDemoReadyDescription" as const,
+          eyebrowKey: "statusEngineReady" as const,
+          titleKey: "statusEngineReadyTitle" as const,
+          descriptionKey: "statusEngineReadyDescription" as const,
           actionLabelKey: "openScan" as const,
           icon: "scan" as const,
         }
-      : homeStatusContent[homeStatus];
+      : homeStatus === "ready" && developmentDemoActive
+        ? {
+            eyebrowKey: "statusDemoReady" as const,
+            titleKey: "statusDemoReadyTitle" as const,
+            descriptionKey: "statusDemoReadyDescription" as const,
+            actionLabelKey: "openScan" as const,
+            icon: "scan" as const,
+          }
+        : homeStatusContent[homeStatus];
   const scanAvailable = homeStatus === "ready";
-  const manualScanAvailable = scanAvailable && !developmentDemoActive;
+  const manualScanAvailable = scanAvailable && (engineScanReady || !isDevelopmentBuild);
+  const manualScanBlockKey: TranslationKey | null =
+    homeStatus === "engine_checking"
+      ? "engineCheckingReason"
+      : homeStatus === "engine_unavailable"
+        ? "engineUnavailableReason"
+        : homeStatus === "checking"
+          ? "statusCheckingHint"
+          : homeStatus === "offline"
+            ? "statusOfflineHint"
+            : homeStatus === "degraded"
+              ? "statusDatabaseErrorHint"
+              : manualScanAvailable
+                ? null
+                : isDevelopmentBuild
+                  ? "developmentManualScanBoundary"
+                  : "databaseRequiredForScan";
   const scanIsActive =
     scanState === "queued" || scanState === "running" || scanState === "cancellation_requested";
   const databaseNeedsSync =
@@ -762,11 +861,35 @@ function App() {
         : "warning";
   const scanReadiness: ReadinessState = scanAvailable
     ? "ready"
-    : homeStatus === "checking"
+    : homeStatus === "checking" || homeStatus === "engine_checking"
       ? "checking"
-      : homeStatus === "offline" || homeStatus === "degraded"
+      : homeStatus === "offline" ||
+          homeStatus === "degraded" ||
+          homeStatus === "engine_unavailable"
         ? "error"
         : "warning";
+  const engineReadiness: ReadinessState =
+    contentEngineState === "ready"
+      ? "ready"
+      : contentEngineState === "checking" || !agentStatus
+        ? "checking"
+        : contentEngineState === "not_configured"
+          ? "warning"
+          : "error";
+  const contentEngineText = !agentStatus
+    ? t("componentChecking")
+    : contentEngineState === null
+      ? t("engineStateUnknown")
+      : contentEngineState === "ready" && agentStatus.contentEngine?.identity
+        ? t("engineReadyVersion", {
+            version: agentStatus.contentEngine.identity.programVersion,
+          })
+        : t(engineStateKeys[contentEngineState]);
+  const hashEngineText = !agentDatabaseReady
+    ? t("hashEngineEmpty")
+    : developmentDemoActive
+      ? t("hashEngineDemo")
+      : t("hashEngineRecords", { count: agentStatus.signatureCount.toLocaleString(language) });
   const readinessItems: Array<{
     icon: IconName;
     labelKey: TranslationKey;
@@ -785,6 +908,16 @@ function App() {
             : "componentUnavailable",
     },
     {
+      icon: "shield",
+      labelKey: "contentEngine",
+      state: engineReadiness,
+      valueKey: contentEngineState
+        ? engineStateKeys[contentEngineState]
+        : agentStatus
+          ? "componentUnavailable"
+          : "componentChecking",
+    },
+    {
       icon: "database",
       labelKey: "knownHashDatabase",
       state: databaseReadiness,
@@ -794,7 +927,9 @@ function App() {
           : databaseReadiness === "error"
             ? "componentNeedsAttention"
             : !databaseReady
-              ? "componentSetupRequired"
+              ? engineScanReady
+                ? "databaseNotInstalled"
+                : "componentSetupRequired"
               : databaseNeedsSync
                 ? "componentOutOfSync"
                 : developmentDemoActive
@@ -809,9 +944,11 @@ function App() {
         scanReadiness === "checking"
           ? "componentChecking"
           : scanReadiness === "ready"
-            ? developmentDemoActive
-              ? "componentDemoAvailable"
-              : "componentAvailable"
+            ? engineScanReady
+              ? "componentScanAvailable"
+              : developmentDemoActive
+                ? "componentDemoAvailable"
+                : "componentAvailable"
             : scanReadiness === "error"
               ? "componentUnavailable"
               : "componentLocked",
@@ -878,6 +1015,8 @@ function App() {
       setActivePage("scan");
     } else if (homeStatus === "ready") {
       setActivePage("scan");
+    } else if (homeStatus === "engine_unavailable") {
+      void recheckContentEngine();
     } else if (homeStatus === "offline" || homeStatus === "degraded") {
       void refreshAllStatuses();
     } else if (homeStatus === "database_required") {
@@ -1002,7 +1141,7 @@ function App() {
           </div>
           <div
             aria-live="polite"
-            className={`runtime-status runtime-status--${scanIsActive ? "scanning" : homeStatus}`}
+            className={`runtime-status runtime-status--${scanIsActive ? "scanning" : homeStatusStyle[homeStatus]}`}
             role="status"
           >
             <span className="runtime-status__dot" />
@@ -1033,7 +1172,7 @@ function App() {
             <div className="page page--home">
               <section
                 aria-labelledby="protection-title"
-                className={`command-card command-card--${homeStatus}`}
+                className={`command-card command-card--${homeStatusStyle[homeStatus]}`}
               >
                 <div className="command-card__main">
                   <div className="command-emblem" aria-hidden="true">
@@ -1057,7 +1196,8 @@ function App() {
                     className="primary-action"
                     data-testid="home-primary-action"
                     disabled={
-                      homeStatus === "checking" ||
+                      (homeStatus === "checking" && !scanIsActive) ||
+                      (homeStatus === "engine_checking" && !scanIsActive) ||
                       scanState === "selecting" ||
                       isRefreshing ||
                       databaseState === "running"
@@ -1175,6 +1315,13 @@ function App() {
                           </strong>
                         </div>
                       </div>
+                      <div className={`health-row health-row--${engineReadiness}`}>
+                        <div className="health-row__icon"><Icon name="shield" size={17} /></div>
+                        <div>
+                          <span>{t("contentEngine")}</span>
+                          <strong>{contentEngineText}</strong>
+                        </div>
+                      </div>
                       <div className={`health-row health-row--${databaseReadiness}`}>
                         <div className="health-row__icon"><Icon name="database" size={17} /></div>
                         <div>
@@ -1194,7 +1341,9 @@ function App() {
                         <div>
                           <span>{t("lastScan")}</span>
                           <strong>
-                            {scanResultTitle(scanResult, t, scanIsDevelopmentDemo)}
+                            {scanError && !scanIsActive
+                              ? t("scanGaveNoResult")
+                              : scanResultTitle(scanResult, language, t, scanIsDevelopmentDemo)}
                           </strong>
                         </div>
                       </div>
@@ -1202,7 +1351,13 @@ function App() {
 
                     <div className="health-method">
                       <span>{t("scanMethod")}</span>
-                      <strong>{t("exactHashMatching")}</strong>
+                      <strong>
+                        {t(
+                          contentEngineState === "ready"
+                            ? "contentAndHashMatching"
+                            : "exactHashMatching",
+                        )}
+                      </strong>
                     </div>
 
                     {canManageDatabase && (
@@ -1236,6 +1391,17 @@ function App() {
                           <dd>{formatBuildProfile(snapshot.buildProfile, t)}</dd>
                         </div>
                         <div><dt>{t("databaseVersion")}</dt><dd>{databaseStatus?.version ?? "—"}</dd></div>
+                        {agentStatus?.contentEngine?.identity && (
+                          <div className="diagnostic-grid__wide">
+                            <dt>{t("signatureSources")}</dt>
+                            <dd>
+                              <SignatureSourceList
+                                sources={agentStatus.contentEngine.identity.signatureSources}
+                                t={t}
+                              />
+                            </dd>
+                          </div>
+                        )}
                         {databaseStatus && (
                           <div className="diagnostic-grid__wide">
                             <dt>{t("databaseTrust")}</dt>
@@ -1267,6 +1433,7 @@ function App() {
                     </details>
 
                     <div className="health-feedback">
+                      {renderEngineError(engineError, t)}
                       {databaseActivation && renderDatabaseActivation(databaseActivation, language, t)}
                       {databaseError && (
                         <>
@@ -1309,6 +1476,102 @@ function App() {
                     </div>
                   </div>
 
+                  <div className="scan-actions">
+                    <button
+                      className="primary-action"
+                      disabled={
+                        !manualScanAvailable ||
+                        scanState !== "idle" ||
+                        databaseState === "running"
+                      }
+                      onClick={() => void startScan("file")}
+                      type="button"
+                    >
+                      <Icon name="scan" size={17} />
+                      {t("selectFileAndScan")}
+                    </button>
+                    <button
+                      className="secondary-action"
+                      disabled={
+                        !manualScanAvailable ||
+                        scanState !== "idle" ||
+                        databaseState === "running"
+                      }
+                      onClick={() => void startScan("folder")}
+                      type="button"
+                    >
+                      {t("selectFolderAndScan")}
+                    </button>
+                  </div>
+
+                  {databaseStatus && !databaseReady && !isDevelopmentBuild && (
+                    <button
+                      className="prerequisite-action prerequisite-action--database"
+                      disabled={databaseState === "running" || scanState !== "idle"}
+                      onClick={activateDatabasePackage}
+                      type="button"
+                    >
+                      <Icon name="database" size={16} />
+                      {databaseState === "running"
+                        ? t("databaseActivating")
+                        : t("selectDatabasePackage")}
+                    </button>
+                  )}
+                  {(homeStatus === "offline" || homeStatus === "degraded") && (
+                    <button
+                      className="prerequisite-action"
+                      disabled={scanState !== "idle" || isRefreshing}
+                      onClick={() => void refreshAllStatuses()}
+                      type="button"
+                    >
+                      {t(isRefreshing ? "statusChecking" : "refreshStatus")}
+                    </button>
+                  )}
+
+                  {manualScanBlockKey === "developmentManualScanBoundary" ? (
+                    <p className="inline-warning">{t("developmentManualScanBoundary")}</p>
+                  ) : manualScanBlockKey ? (
+                    <p
+                      className={
+                        scanReadiness === "checking" ? "inline-note" : "inline-warning"
+                      }
+                      role="status"
+                    >
+                      {t(manualScanBlockKey)}
+                    </p>
+                  ) : null}
+                  {homeStatus === "engine_unavailable" && (
+                    <button
+                      className="prerequisite-action"
+                      data-testid="recheck-content-engine"
+                      disabled={
+                        scanState !== "idle" || isRefreshing || databaseState === "running"
+                      }
+                      onClick={() => void recheckContentEngine()}
+                      type="button"
+                    >
+                      {t(isRefreshing ? "statusEngineChecking" : "recheckEngine")}
+                    </button>
+                  )}
+                  {renderEngineError(engineError, t)}
+
+                  <section aria-labelledby="engines-now-title" className="engine-list">
+                    <h3 id="engines-now-title">{t("enginesNow")}</h3>
+                    <ul>
+                      <li className={`engine-list__item--${engineReadiness}`}>
+                        <strong>{t("engineClamav")}</strong>
+                        <span data-testid="content-engine-state">{contentEngineText}</span>
+                      </li>
+                      <li
+                        className={`engine-list__item--${agentDatabaseReady ? "ready" : "warning"}`}
+                      >
+                        <strong>{t("engineNazarHash")}</strong>
+                        <span>{hashEngineText}</span>
+                      </li>
+                    </ul>
+                    <p>{t("enginesNowNote")}</p>
+                  </section>
+
                   {snapshot.releaseChannel === "development" && (
                     <div className="development-test-card" role="note">
                       <div className="development-test-card__heading">
@@ -1342,72 +1605,6 @@ function App() {
                     </div>
                   )}
 
-                  <div className="scan-actions">
-                    <button
-                      className="primary-action"
-                      disabled={
-                        !manualScanAvailable ||
-                        scanState !== "idle" ||
-                        databaseState === "running"
-                      }
-                      onClick={() => void startScan("file")}
-                      type="button"
-                    >
-                      <Icon name="scan" size={17} />
-                      {t("selectFileAndScan")}
-                    </button>
-                    <button
-                      className="secondary-action"
-                      disabled={
-                        !manualScanAvailable ||
-                        scanState !== "idle" ||
-                        databaseState === "running"
-                      }
-                      onClick={() => void startScan("folder")}
-                      type="button"
-                    >
-                      {t("selectFolderAndScan")}
-                    </button>
-                  </div>
-
-                  {databaseStatus && !databaseReady && (
-                    <button
-                      className="prerequisite-action prerequisite-action--database"
-                      disabled={databaseState === "running" || scanState !== "idle"}
-                      onClick={activateDatabasePackage}
-                      type="button"
-                    >
-                      <Icon name="database" size={16} />
-                      {databaseState === "running"
-                        ? t("databaseActivating")
-                        : t("selectDatabasePackage")}
-                    </button>
-                  )}
-                  {(homeStatus === "offline" || homeStatus === "degraded") && (
-                    <button
-                      className="prerequisite-action"
-                      disabled={scanState !== "idle" || isRefreshing}
-                      onClick={() => void refreshAllStatuses()}
-                      type="button"
-                    >
-                      {t(isRefreshing ? "statusChecking" : "refreshStatus")}
-                    </button>
-                  )}
-
-                  {!scanAvailable && (
-                    <p className="inline-warning">
-                      {homeStatus === "checking"
-                        ? t("statusCheckingHint")
-                        : homeStatus === "offline"
-                          ? t("statusOfflineHint")
-                          : homeStatus === "degraded"
-                            ? t("statusDatabaseErrorHint")
-                            : t("databaseRequiredForScan")}
-                    </p>
-                  )}
-                  {developmentDemoActive && (
-                    <p className="inline-warning">{t("developmentManualScanBoundary")}</p>
-                  )}
                   <div className="scan-database-feedback">
                     {databaseActivation &&
                       renderDatabaseActivation(databaseActivation, language, t)}
@@ -1426,6 +1623,25 @@ function App() {
                       <div><dt>{t("agentVersion")}</dt><dd>{agentStatus?.agentVersion ?? "—"}</dd></div>
                       <div><dt>{t("knownHashes")}</dt><dd>{agentStatus?.signatureCount.toLocaleString(language) ?? "0"}</dd></div>
                       <div><dt>{t("databaseVersion")}</dt><dd>{agentStatus?.databaseVersion ?? "—"}</dd></div>
+                      {agentStatus?.contentEngine?.identity && (
+                        <div className="diagnostic-grid__wide">
+                          <dt>{t("signatureSources")}</dt>
+                          <dd>
+                            <SignatureSourceList
+                              sources={agentStatus.contentEngine.identity.signatureSources}
+                              t={t}
+                            />
+                          </dd>
+                        </div>
+                      )}
+                      {isDevelopmentBuild &&
+                        (contentEngineState === "not_configured" ||
+                          contentEngineState === "unavailable") && (
+                          <div className="diagnostic-grid__wide">
+                            <dt>{t("contentEngine")}</dt>
+                            <dd>{t("engineSetupHint")}</dd>
+                          </div>
+                        )}
                       {agentStatus?.lastError && (
                         <div className="diagnostic-grid__wide">
                           <dt>{t("technicalError")}</dt>
@@ -1439,9 +1655,13 @@ function App() {
                 <section className="console-panel scan-results" aria-labelledby="scan-result-title">
                   <div className="panel-title scan-results__header">
                     <div>
-                      <span>{t("lastScan")}</span>
+                      <span>{t(scanIsActive ? "currentScan" : "lastScan")}</span>
                       <h2 aria-live="polite" id="scan-result-title">
-                        {scanResultTitle(scanResult, t, scanIsDevelopmentDemo)}
+                        {scanIsActive
+                          ? t("waitingForResult")
+                          : scanError
+                            ? t("scanGaveNoResult")
+                            : scanResultTitle(scanResult, language, t, scanIsDevelopmentDemo)}
                       </h2>
                     </div>
                     <Icon name="shield" size={21} />
@@ -1458,6 +1678,10 @@ function App() {
                               : t("scanInProgress")}
                         </strong>
                         <div className="progress-line" aria-hidden="true"><span /></div>
+                        {scanStartedAt !== null && <ElapsedTime startedAt={scanStartedAt} t={t} />}
+                        {activeScanProgress?.currentPath && (
+                          <span className="scan-live-metrics">{t("scanLastReportedFile")}</span>
+                        )}
                         <code>{activeScanProgress?.currentPath ?? activeScanPath}</code>
                         {activeScanProgress && (
                           <span className="scan-live-metrics">
@@ -1483,7 +1707,26 @@ function App() {
                         {renderTechnicalError(scanError, t)}
                       </>
                     )}
-                    {scanState === "idle" && !scanError && !scanResult && (
+                    {scanIsActive && (
+                      <div className="scan-waiting" data-testid="scan-waiting">
+                        <strong>{t("scanStepsTitle")}</strong>
+                        <ol>
+                          <li>{t("scanStepList")}</li>
+                          {agentDatabaseReady && <li>{t("scanStepHashCompare")}</li>}
+                          {(contentEngineState === "ready" || contentEngineState === "checking") && (
+                            <>
+                              <li>{t("scanStepLoad")}</li>
+                              <li>{t("scanStepExamine")}</li>
+                            </>
+                          )}
+                        </ol>
+                        {(contentEngineState === "ready" || contentEngineState === "checking") && (
+                          <p>{t("scanStepsUnknown")}</p>
+                        )}
+                        <p>{t("scanMayLeave")}</p>
+                      </div>
+                    )}
+                    {!scanIsActive && !scanError && !scanResult && (
                       <div className="empty-result">
                         <div className="empty-result__icon"><Icon name="scan" size={27} /></div>
                         <strong>{t("noScanYet")}</strong>
@@ -1774,41 +2017,50 @@ function renderDatabaseActivation(
   );
 }
 
-// The Agent judges the coverage; anything but its best answer is shown as incomplete.
-function isIncompleteReport(report: ScanReport): boolean {
-  return (
-    report.overallCoverage !== "no_known_gap" || report.issues.length > 0 || report.reportTruncated
+/** Findings and gaps stand side by side in the title: neither hides the other. */
+function headlineText(report: ScanReport, language: Language, t: TranslateFn): string {
+  const { kind, coverage, matchedFiles, atLeast } = scanHeadline(report);
+  if (kind === "no_files") return t("headlineNoFiles");
+  if (kind === "no_known_gap") return t("headlineNoKnownGap");
+  if (kind === "unverified") return t("headlineUnverified");
+  if (kind === "incomplete") return t("headlineIncomplete");
+  const finding = t(
+    atLeast
+      ? "headlineFindingAtLeast"
+      : matchedFiles === 1
+        ? "headlineFindingOne"
+        : "headlineFindingMany",
+    { count: matchedFiles.toLocaleString(language) },
   );
+  if (coverage === "no_known_gap") return finding;
+  return `${finding}; ${t(
+    coverage === "incomplete" ? "headlineAlsoIncomplete" : "headlineAlsoUnverified",
+  )}`;
 }
 
 function scanResultTitle(
   result: ScanCommandResult | null,
+  language: Language,
   t: TranslateFn,
   developmentDemoActive: boolean,
 ): string {
   if (!result) return t("noScanYet");
   if (result.state === "cancelled_by_user") return t("scanCancelled");
   if (result.state === "timed_out") return t("scanTimedOut");
-  if (result.state === "agent_rejected") return t("scanRejected");
-  if (!result.report) return t("scanRejected");
-  const detectionCount = result.report?.detections.length ?? 0;
-  const incomplete = isIncompleteReport(result.report);
-  if (developmentDemoActive) {
-    return detectionCount > 0
-      ? t(
-          detectionCount === 1
-            ? "developmentScanCompletedDetectionOne"
-            : "developmentScanCompletedDetectionMany",
-          { count: detectionCount },
-        )
-      : t(incomplete ? "scanCompletedIncomplete" : "developmentScanCompletedNoMatch");
+  if (result.state === "agent_rejected" || !result.report) return t("scanRejected");
+  const findingCount = result.report.findings.length;
+  if (developmentDemoActive && findingCount > 0) {
+    return t(
+      findingCount === 1
+        ? "developmentScanCompletedDetectionOne"
+        : "developmentScanCompletedDetectionMany",
+      { count: findingCount },
+    );
   }
-  return detectionCount > 0
-    ? t(
-        detectionCount === 1 ? "scanCompletedDetectionOne" : "scanCompletedDetectionMany",
-        { count: detectionCount },
-      )
-    : t(incomplete ? "scanCompletedIncomplete" : "scanCompletedNoKnownMatch");
+  if (developmentDemoActive && scanHeadline(result.report).coverage !== "incomplete") {
+    return t("developmentScanCompletedNoMatch");
+  }
+  return headlineText(result.report, language, t);
 }
 
 function ScanResultView({
@@ -1860,6 +2112,7 @@ function ScanResultView({
   return (
     <CompletedScanReport
       databaseTrustMode={result.databaseTrustMode}
+      developmentFixture={result.developmentFixture}
       language={language}
       report={result.report}
       selectedPath={result.selectedPath}
@@ -1870,17 +2123,20 @@ function ScanResultView({
 
 function CompletedScanReport({
   databaseTrustMode,
+  developmentFixture,
   language,
   report,
   selectedPath,
   t,
 }: {
   databaseTrustMode: DatabaseTrustMode | null;
+  developmentFixture: boolean;
   language: Language;
   report: ScanReport;
   selectedPath: string | null;
   t: TranslateFn;
 }) {
+  const gaps = useMemo(() => groupCoverageIssues(report.coverageIssues), [report]);
   const [pagination, setPagination] = useState<ResultPaginationState>(() =>
     createResultPagination(report),
   );
@@ -1909,8 +2165,8 @@ function CompletedScanReport({
         : issueActionRef.current;
     const remaining =
       pagination.focusTarget === "detections"
-        ? remainingResultCount(pagination.visibleDetections, report.detections.length)
-        : remainingResultCount(pagination.visibleIssues, report.issues.length);
+        ? remainingResultCount(pagination.visibleDetections, report.findings.length)
+        : remainingResultCount(pagination.visibleIssues, gaps.length);
     if (remaining === 0) {
       statusTarget?.focus({ preventScroll: true });
       statusTarget?.scrollIntoView({ block: "nearest" });
@@ -1920,12 +2176,12 @@ function CompletedScanReport({
     setPagination((current) =>
       current.report === report ? { ...current, focusTarget: null } : current,
     );
-  }, [pagination.focusTarget, pagination.report, report]);
+  }, [gaps, pagination.focusTarget, pagination.report, report]);
 
   const revealMore = (kind: ResultListKind) => {
     setPagination((current) => {
       const active = current.report === report ? current : createResultPagination(report);
-      const total = kind === "detections" ? report.detections.length : report.issues.length;
+      const total = kind === "detections" ? report.findings.length : gaps.length;
       const visible =
         kind === "detections" ? active.visibleDetections : active.visibleIssues;
       const next = nextVisibleResultCount(visible, total);
@@ -1950,14 +2206,13 @@ function CompletedScanReport({
     Number.isSafeInteger(report.signatureCount) &&
     report.signatureCount > 0;
   const developmentDemoScan =
-    databaseTrustMode === "development_demo" && hasDatabaseIdentity;
+    developmentFixture && databaseTrustMode === "development_demo" && hasDatabaseIdentity;
+  const headline = scanHeadline(report);
+  const matchedNames = [...new Set(report.findings.map((finding) => finding.path))].map(fileName);
+  const contentEngineReport = report.engines.find((engine) => engine.id === "clamav");
   return (
     <div className="scan-result">
-      <div className="path-row">
-        <span>{t("path")}</span>
-        <code>{selectedPath ?? report.target}</code>
-      </div>
-      {developmentDemoScan && (
+      {developmentDemoScan ? (
         <p
           className="inline-warning"
           data-testid="development-result-boundary"
@@ -1965,140 +2220,248 @@ function CompletedScanReport({
         >
           {t("developmentResultBoundary")}
         </p>
+      ) : (
+        <div className="result-verdict" data-headline={headline.kind} data-testid="scan-verdict">
+          {headline.kind === "finding" && (
+            <p className="result-verdict__row result-verdict__row--finding">
+              <Icon name="alert" size={18} />
+              <span>
+                <strong>
+                  {matchedNames.slice(0, 3).join(", ")}
+                  {matchedNames.length > 3 && " …"}
+                </strong>
+                {t("verdictFinding")}
+              </span>
+            </p>
+          )}
+          {headline.kind === "no_files" ? (
+            <p className="result-verdict__row">
+              <Icon name="scan" size={18} />
+              <span>{t("verdictNoFiles")}</span>
+            </p>
+          ) : headline.coverage !== "no_known_gap" ? (
+            <p className="result-verdict__row result-verdict__row--gap">
+              <Icon name="incomplete" size={18} />
+              <span>
+                {t(headline.coverage === "incomplete" ? "verdictIncomplete" : "verdictUnverified")}
+              </span>
+            </p>
+          ) : (
+            headline.kind === "no_known_gap" && (
+              <p className="result-verdict__row result-verdict__row--clear">
+                <Icon name="check" size={18} />
+                <span>{t("noKnownMatchDescription")}</span>
+              </p>
+            )
+          )}
+        </div>
       )}
-      {hasDatabaseIdentity && databaseTrustMode && (
-        <details
-          className="diagnostic-details scan-result-provenance"
-          data-testid="scan-result-provenance"
-          data-trust-mode={databaseTrustMode}
-        >
-          <summary>{t("technicalDetails")}</summary>
-          <dl className="diagnostic-grid">
-            <div>
-              <dt>{t("databaseTrust")}</dt>
-              <dd data-testid="scan-result-trust-mode">
-                {formatDatabaseTrustMode(databaseTrustMode, t)}
-              </dd>
-            </div>
-            <div>
-              <dt>{t("databaseVersion")}</dt>
-              <dd data-testid="scan-result-database-version">{report.databaseVersion}</dd>
-            </div>
-            <div>
-              <dt>{t("releaseSequence")}</dt>
-              <dd data-testid="scan-result-release-sequence">
-                {report.databaseReleaseSequence?.toLocaleString(language)}
-              </dd>
-            </div>
-            <div>
-              <dt>{t("activeSignatures")}</dt>
-              <dd data-testid="scan-result-signature-count">
-                {report.signatureCount.toLocaleString(language)}
-              </dd>
-            </div>
-            <div className="diagnostic-grid__wide">
-              <dt>{t("databasePackageDigest")}</dt>
-              <dd>
-                <code data-testid="scan-result-package-sha256">
-                  {report.databasePackageSha256}
-                </code>
-              </dd>
-            </div>
-          </dl>
-        </details>
-      )}
-      <div className="scan-stats">
-        <div>
-          <strong>{report.filesSeen.toLocaleString(language)}</strong>
-          <span>{t("filesSeen")}</span>
-        </div>
-        <div>
-          <strong>{report.filesScanned.toLocaleString(language)}</strong>
-          <span>{t("filesScanned")}</span>
-        </div>
-        <div>
-          <strong>{formatBytes(report.bytesScanned, language)}</strong>
-          <span>{t("bytesScanned")}</span>
-        </div>
+      <div className="path-row">
+        <span>{t("path")}</span>
+        <code>{selectedPath ?? report.target}</code>
       </div>
       {report.reportTruncated && <p className="inline-warning" role="status">{t("reportTruncated")}</p>}
-      {report.detections.length > 0 ? (
-        <div className="result-list result-list--danger">
-          <strong id="scan-result-detections-heading">{t("detections")}</strong>
-          <div
-            aria-labelledby="scan-result-detections-heading"
-            className="result-list__entries"
-            id="scan-result-detections-list"
-            role="list"
-          >
-            {report.detections
-              .slice(0, activePagination.visibleDetections)
-              .map((detection, index) => (
-                <article
-                  data-result-index={index}
-                  key={`${detection.path}-${detection.signatureId}`}
-                  role="listitem"
-                >
-                  <span>{detection.threatName}</span>
-                  <code>{detection.path}</code>
-                  <code>{detection.sha256}</code>
+
+      <section aria-labelledby="scan-coverage-title" className="report-part">
+        <h3 id="scan-coverage-title">{t("coverageHeading")}</h3>
+        <p className="report-part__summary" data-testid="scan-coverage-summary">
+          {t("coverageSummary", {
+            examined: report.coverageCounts.examined.toLocaleString(language),
+            total: report.filesSeen.toLocaleString(language),
+          })}
+        </p>
+        <ul className="coverage-counts">
+          {coverageClasses.map(({ id, labelKey, hintKey }) => (
+            <li
+              className={report.coverageCounts[id] === 0 ? "coverage-counts__none" : undefined}
+              data-coverage={id}
+              key={id}
+            >
+              <strong>{report.coverageCounts[id].toLocaleString(language)}</strong>
+              <span>{t(labelKey)}</span>
+              <small>{t(hintKey)}</small>
+            </li>
+          ))}
+        </ul>
+        {contentEngineReport && contentEngineReport.status !== "ran" && (
+          <p className="inline-warning">
+            {contentEngineReport.status === "not_configured"
+              ? t("coverageEngineNotConfigured")
+              : t("coverageEngineProblem", {
+                  engine: t("engineClamav"),
+                  status: t(engineStatusKeys[contentEngineReport.status] ?? "unknownValue"),
+                })}
+          </p>
+        )}
+        {gaps.length > 0 && (
+          <div className="result-list">
+            <strong id="scan-result-issues-heading">{t("issues")}</strong>
+            <div
+              aria-labelledby="scan-result-issues-heading"
+              className="result-list__entries"
+              id="scan-result-issues-list"
+              role="list"
+            >
+              {gaps.slice(0, activePagination.visibleIssues).map((gap, index) => (
+                <article data-result-index={index} key={gap.path} role="listitem">
+                  <strong>{fileName(gap.path)}</strong>
+                  {gap.reasons.map(({ code, sources }) => (
+                    <p key={code}>
+                      {scanIssueLabel(code, t)}{" "}
+                      <small>
+                        {t("noticedBy", {
+                          sources: sources
+                            .map((source) => t(coverageSourceKeys[source] ?? "unknownValue"))
+                            .join(", "),
+                        })}
+                      </small>
+                    </p>
+                  ))}
+                  <code>{gap.path}</code>
                 </article>
               ))}
+            </div>
+            <ResultPager
+              actionRef={issueActionRef}
+              kind="issues"
+              listId="scan-result-issues-list"
+              onShowMore={() => revealMore("issues")}
+              statusRef={issueStatusRef}
+              t={t}
+              totalCount={gaps.length}
+              visibleCount={activePagination.visibleIssues}
+            />
           </div>
-          <ResultPager
-            actionRef={detectionActionRef}
-            kind="detections"
-            listId="scan-result-detections-list"
-            onShowMore={() => revealMore("detections")}
-            statusRef={detectionStatusRef}
-            t={t}
-            totalCount={report.detections.length}
-            visibleCount={activePagination.visibleDetections}
-          />
-        </div>
-      ) : isIncompleteReport(report) ? (
-        <p className="inline-warning" role="status">{t("noKnownMatchIncompleteDescription")}</p>
-      ) : (
-        <p className="inline-success" role="status">
-          {t(
-            developmentDemoScan
-              ? "developmentDemoNoMatchDescription"
-              : "noKnownMatchDescription",
-          )}
+        )}
+        {report.coverageCounts.coverageUnverified > 0 && (
+          <p className="report-part__note">{t("coverageUnlistedNote")}</p>
+        )}
+      </section>
+
+      <section aria-labelledby="scan-result-detections-heading" className="report-part">
+        <h3 id="scan-result-detections-heading">{t("findingsHeading")}</h3>
+        {report.findings.length > 0 ? (
+          <div className="result-list result-list--danger">
+            <div
+              aria-labelledby="scan-result-detections-heading"
+              className="result-list__entries"
+              id="scan-result-detections-list"
+              role="list"
+            >
+              {report.findings
+                .slice(0, activePagination.visibleDetections)
+                .map((finding, index) => (
+                  <article
+                    data-result-index={index}
+                    key={`${finding.path}-${finding.engineId}-${finding.ruleName}`}
+                    role="listitem"
+                  >
+                    <strong>{fileName(finding.path)}</strong>
+                    <code>{finding.path}</code>
+                    <p>{t("findingEngine", { engine: t(engineNameKeys[finding.engineId]) })}</p>
+                    <p>
+                      {t("findingRule")}: <span>{finding.ruleName}</span>
+                    </p>
+                    <p>
+                      SHA-256: <code>{finding.sha256}</code>
+                    </p>
+                  </article>
+                ))}
+            </div>
+            <ResultPager
+              actionRef={detectionActionRef}
+              kind="detections"
+              listId="scan-result-detections-list"
+              onShowMore={() => revealMore("detections")}
+              statusRef={detectionStatusRef}
+              t={t}
+              totalCount={report.findings.length}
+              visibleCount={activePagination.visibleDetections}
+            />
+          </div>
+        ) : (
+          <p className="report-part__note">
+            {t(
+              developmentDemoScan
+                ? "developmentDemoNoMatchDescription"
+                : "noKnownMatchDescription",
+            )}
+          </p>
+        )}
+      </section>
+
+      <section aria-labelledby="scan-action-title" className="report-part">
+        <h3 id="scan-action-title">{t("actionHeading")}</h3>
+        <p className="report-part__summary" data-testid="scan-action-statement">
+          {t("actionReportOnly")}
         </p>
-      )}
-      {report.issues.length > 0 && (
-        <div className="result-list">
-          <strong id="scan-result-issues-heading">{t("issues")}</strong>
-          <div
-            aria-labelledby="scan-result-issues-heading"
-            className="result-list__entries"
-            id="scan-result-issues-list"
-            role="list"
-          >
-            {report.issues.slice(0, activePagination.visibleIssues).map((issue, index) => (
-              <article
-                data-result-index={index}
-                key={`${issue.path}-${issue.code}`}
-                role="listitem"
-              >
-                <span>{scanIssueLabel(issue.code, t)}</span>
-                <code>{issue.path}</code>
-              </article>
-            ))}
+      </section>
+
+      <details
+        className="diagnostic-details scan-result-provenance"
+        data-testid="scan-result-provenance"
+        data-trust-mode={databaseTrustMode ?? undefined}
+      >
+        <summary>{t("examinedByHeading")}</summary>
+        <dl className="diagnostic-grid">
+          {report.engines.map((engine) => (
+            <div className="diagnostic-grid__wide" data-engine={engine.id} key={engine.id}>
+              <dt>{t(engineNameKeys[engine.id])}</dt>
+              <dd>
+                {t(engineStatusKeys[engine.status] ?? "unknownValue")}
+                {engine.programVersion &&
+                  ` · ${t("engineVersion", { version: engine.programVersion })}`}
+                {engine.id === "nazar-hash" &&
+                  report.signatureCount === 0 &&
+                  ` · ${t("hashEngineNoRecords")}`}
+                <SignatureSourceList sources={engine.signatureSources} t={t} />
+              </dd>
+            </div>
+          ))}
+          <div>
+            <dt>{t("filesScanned")}</dt>
+            <dd>{report.filesScanned.toLocaleString(language)}</dd>
           </div>
-          <ResultPager
-            actionRef={issueActionRef}
-            kind="issues"
-            listId="scan-result-issues-list"
-            onShowMore={() => revealMore("issues")}
-            statusRef={issueStatusRef}
-            t={t}
-            totalCount={report.issues.length}
-            visibleCount={activePagination.visibleIssues}
-          />
-        </div>
-      )}
+          <div>
+            <dt>{t("bytesScanned")}</dt>
+            <dd>{formatBytes(report.bytesScanned, language)}</dd>
+          </div>
+          {hasDatabaseIdentity && databaseTrustMode && (
+            <>
+              <div>
+                <dt>{t("databaseTrust")}</dt>
+                <dd data-testid="scan-result-trust-mode">
+                  {formatDatabaseTrustMode(databaseTrustMode, t)}
+                </dd>
+              </div>
+              <div>
+                <dt>{t("databaseVersion")}</dt>
+                <dd data-testid="scan-result-database-version">{report.databaseVersion}</dd>
+              </div>
+              <div>
+                <dt>{t("releaseSequence")}</dt>
+                <dd data-testid="scan-result-release-sequence">
+                  {report.databaseReleaseSequence?.toLocaleString(language)}
+                </dd>
+              </div>
+              <div>
+                <dt>{t("activeSignatures")}</dt>
+                <dd data-testid="scan-result-signature-count">
+                  {report.signatureCount.toLocaleString(language)}
+                </dd>
+              </div>
+              <div className="diagnostic-grid__wide">
+                <dt>{t("databasePackageDigest")}</dt>
+                <dd>
+                  <code data-testid="scan-result-package-sha256">
+                    {report.databasePackageSha256}
+                  </code>
+                </dd>
+              </div>
+            </>
+          )}
+        </dl>
+      </details>
     </div>
   );
 }
@@ -2106,8 +2469,8 @@ function CompletedScanReport({
 function createResultPagination(report: ScanReport): ResultPaginationState {
   return {
     report,
-    visibleDetections: initialVisibleResultCount(report.detections.length),
-    visibleIssues: initialVisibleResultCount(report.issues.length),
+    visibleDetections: initialVisibleResultCount(report.findings.length),
+    visibleIssues: initialVisibleResultCount(groupCoverageIssues(report.coverageIssues).length),
     focusTarget: null,
   };
 }
@@ -2178,16 +2541,53 @@ function ResultPager({
   );
 }
 
-const scanIssueTranslationKeys: Record<ScanIssueCode, TranslationKey> = {
-  depth_limit_reached: "issueDepthLimitReached",
-  entry_unavailable: "issueEntryUnavailable",
-  file_changed: "issueFileChanged",
-  file_too_large: "issueFileTooLarge",
-  file_unavailable: "issueFileUnavailable",
-  link_or_reparse_point_skipped: "issueLinkOrReparsePointSkipped",
-  metadata_unavailable: "issueMetadataUnavailable",
-  unsupported_file_type: "issueUnsupportedFileType",
-};
+function ElapsedTime({ startedAt, t }: { startedAt: number; t: TranslateFn }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(interval);
+  }, []);
+  const total = Math.max(0, Math.floor((now - startedAt) / 1_000));
+  const minutes = Math.floor(total / 60);
+  return (
+    <span className="scan-live-metrics" data-testid="scan-elapsed">
+      {minutes === 0
+        ? t("scanElapsedSeconds", { seconds: total })
+        : t("scanElapsedMinutes", { minutes, seconds: total % 60 })}
+    </span>
+  );
+}
+
+function SignatureSourceList({ sources, t }: { sources: SignatureSource[]; t: TranslateFn }) {
+  if (sources.length === 0) return null;
+  return (
+    <ul className="signature-sources">
+      {sources.map(({ name, identity }) => (
+        <li key={name}>
+          <span>{name}</span>{" "}
+          {identity.startsWith("version:") ? (
+            t("signatureVersion", { version: identity.slice("version:".length) })
+          ) : (
+            <code>{identity}</code>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function renderEngineError(message: string | null, t: TranslateFn): ReactNode {
+  return message ? (
+    <>
+      <p className="inline-error" role="alert">{t("engineRecheckFailed")}</p>
+      {renderTechnicalError(message, t)}
+    </>
+  ) : null;
+}
+
+function fileName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+}
 
 const agentErrorTranslationKeys: Record<AgentErrorCode, TranslationKey> = {
   agent_busy: "errorAgentBusy",
@@ -2202,8 +2602,8 @@ const agentErrorTranslationKeys: Record<AgentErrorCode, TranslationKey> = {
   scan_timed_out: "errorScanTimedOut",
 };
 
-function scanIssueLabel(code: ScanIssueCode, t: TranslateFn): string {
-  return t(scanIssueTranslationKeys[code] ?? "issueUnknown");
+function scanIssueLabel(code: CoverageIssueCode, t: TranslateFn): string {
+  return t(coverageIssueKeys[code] ?? "issueUnknown");
 }
 
 function agentErrorLabel(code: AgentErrorCode, t: TranslateFn): string {
