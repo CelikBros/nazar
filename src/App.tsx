@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   detectLanguage,
@@ -23,26 +23,39 @@ import {
   nextVisibleResultCount,
   remainingResultCount,
 } from "./resultPagination.js";
+import { groupCoverageIssues, scanHeadline } from "./scanHeadline.js";
+import {
+  coverageClasses,
+  coverageIssueKeys,
+  coverageSourceKeys,
+  engineNameKeys,
+  engineStateKeys,
+  engineStatusKeys,
+  type ContentEngineHealth,
+  type CoverageIssueCode,
+  type ScanReport,
+  type SignatureSource,
+} from "./scanReport";
 import nazarMarkUrl from "../assets/brand/nazar-mark.svg";
 import "./App.css";
 
 type ModuleId = "scanner" | "realtime" | "firewall" | "vpn";
 type ModuleState = "in_development" | "planned";
 type PageId = "home" | "scan" | ProductAreaId | "roadmap";
-type HomeStatus = "checking" | "database_required" | "ready" | "offline" | "degraded";
+type HomeStatus =
+  | "checking"
+  | "engine_checking"
+  | "database_required"
+  | "ready"
+  | "offline"
+  | "degraded"
+  | "engine_not_configured"
+  | "engine_unavailable";
 type ReadinessState = "checking" | "ready" | "warning" | "error";
+type Tone = "ready" | "warning" | "error" | "neutral";
 type ScanUiState = "idle" | "selecting" | "queued" | "running" | "cancellation_requested";
 type DatabaseUiState = "idle" | "running";
 type DatabaseTrustMode = "development_demo" | "preview" | "stable";
-type ScanIssueCode =
-  | "depth_limit_reached"
-  | "entry_unavailable"
-  | "file_changed"
-  | "file_too_large"
-  | "file_unavailable"
-  | "link_or_reparse_point_skipped"
-  | "metadata_unavailable"
-  | "unsupported_file_type";
 type AgentErrorCode =
   | "agent_busy"
   | "unauthorized"
@@ -81,30 +94,9 @@ type AgentStatus = {
   databaseReleaseSequence: number | null;
   databasePackageSha256: string | null;
   signatureCount: number;
+  contentEngine: ContentEngineHealth | null;
   processId: number | null;
   lastError: string | null;
-};
-
-type ScanReport = {
-  target: string;
-  databaseVersion: string | null;
-  databaseReleaseSequence: number | null;
-  databasePackageSha256: string | null;
-  signatureCount: number;
-  filesSeen: number;
-  filesScanned: number;
-  bytesScanned: number;
-  detections: Array<{
-    path: string;
-    sha256: string;
-    signatureId: string;
-    threatName: string;
-  }>;
-  issues: Array<{
-    path: string;
-    code: ScanIssueCode;
-  }>;
-  reportTruncated: boolean;
 };
 
 type ResultListKind = "detections" | "issues";
@@ -122,6 +114,7 @@ type ScanCommandResult = {
   report: ScanReport | null;
   errorCode: AgentErrorCode | null;
   databaseTrustMode: DatabaseTrustMode | null;
+  developmentFixture: boolean;
 };
 
 type ScanStartResult = {
@@ -180,31 +173,51 @@ type DevelopmentFixtureScanStartResult = {
 
 type IconName =
   | "activity"
+  | "alert"
+  | "check"
   | "chevron"
   | "database"
+  | "exclamation"
   | "firewall"
   | "home"
   | "lock"
   | "menu"
+  | "neutral"
+  | "planned"
+  | "progress"
   | "quarantine"
+  | "roadmap"
   | "scan"
-  | "settings"
   | "shield"
   | "sparkles"
   | "vpn";
 
-const navigation: Array<{
-  id: "home" | ProductAreaId;
-  labelKey: TranslationKey;
-  icon: IconName;
-  milestone?: string;
-}> = [
-  { id: "home", labelKey: "navHome", icon: "home" },
-  { id: "security", labelKey: "navSecurity", icon: "shield" },
-  { id: "network", labelKey: "navNetwork", icon: "vpn" },
-  { id: "intelligence", labelKey: "navIntelligence", icon: "sparkles", milestone: "M7" },
-  { id: "activity", labelKey: "navActivity", icon: "activity" },
+/** An area is planned while none of its modules can be used yet. */
+const navigationAreas = productAreas.map((area) => ({
+  ...area,
+  planned: area.moduleIds.every((moduleId) => {
+    const state = roadmapModules.find((module) => module.id === moduleId)?.state;
+    return state !== undefined && isPlannedState(state);
+  }),
+}));
+
+function isPlannedState(state: RoadmapModuleState): boolean {
+  return state === "planned" || state === "next" || state === "scope";
+}
+
+type ThemeChoice = "system" | "light" | "dark";
+
+const THEME_STORAGE_KEY = "nazar.theme";
+const themeOptions: ReadonlyArray<{ id: ThemeChoice; labelKey: TranslationKey }> = [
+  { id: "system", labelKey: "themeSystem" },
+  { id: "light", labelKey: "themeLight" },
+  { id: "dark", labelKey: "themeDark" },
 ];
+
+function savedTheme(): ThemeChoice {
+  const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+  return saved === "light" || saved === "dark" ? saved : "system";
+}
 
 const roadmapPhaseStateKeys: Record<RoadmapPhaseState, TranslationKey> = {
   completed: "roadmapPhaseCompleted",
@@ -229,7 +242,6 @@ const homeStatusContent: Record<
     titleKey: TranslationKey;
     descriptionKey: TranslationKey;
     actionLabelKey: TranslationKey;
-    icon: IconName;
   }
 > = {
   checking: {
@@ -237,46 +249,80 @@ const homeStatusContent: Record<
     titleKey: "statusCheckingTitle",
     descriptionKey: "statusCheckingDescription",
     actionLabelKey: "statusChecking",
-    icon: "shield",
+  },
+  engine_checking: {
+    eyebrowKey: "statusEngineChecking",
+    titleKey: "statusEngineCheckingTitle",
+    descriptionKey: "statusEngineCheckingDescription",
+    actionLabelKey: "statusEngineChecking",
+  },
+  engine_unavailable: {
+    eyebrowKey: "statusEngineUnavailable",
+    titleKey: "statusEngineUnavailableTitle",
+    descriptionKey: "statusEngineUnavailableDescription",
+    actionLabelKey: "recheckEngine",
+  },
+  engine_not_configured: {
+    eyebrowKey: "statusEngineNotConfigured",
+    titleKey: "statusEngineNotConfiguredTitle",
+    descriptionKey: "developmentManualScanBoundary",
+    actionLabelKey: "runHarmlessTestScan",
   },
   database_required: {
     eyebrowKey: "statusSetupRequired",
     titleKey: "statusDatabaseRequiredTitle",
     descriptionKey: "statusDatabaseRequiredDescription",
     actionLabelKey: "selectDatabasePackage",
-    icon: "database",
   },
   ready: {
     eyebrowKey: "statusScanReady",
     titleKey: "statusScanReadyTitle",
     descriptionKey: "statusScanReadyDescription",
     actionLabelKey: "openScan",
-    icon: "scan",
   },
   offline: {
     eyebrowKey: "statusAttention",
     titleKey: "statusOfflineTitle",
     descriptionKey: "statusOfflineDescription",
     actionLabelKey: "refreshStatus",
-    icon: "shield",
   },
   degraded: {
     eyebrowKey: "statusAttention",
     titleKey: "statusDatabaseErrorTitle",
     descriptionKey: "statusDatabaseErrorDescription",
     actionLabelKey: "refreshStatus",
-    icon: "database",
   },
 };
 
-function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
+function Icon({
+  className = "",
+  name,
+  size = 20,
+}: {
+  className?: string;
+  name: IconName;
+  size?: number;
+}) {
   const paths: Record<IconName, ReactNode> = {
     activity: <path d="M4 18V9m6 9V5m6 13v-6m6 6V3" />,
+    alert: <path d="M12 4 2.8 20h18.4L12 4Zm0 6v4.5m0 2.7v.1" />,
+    check: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="m8 12.3 2.7 2.7L16 9.6" />
+      </>
+    ),
     chevron: <path d="m9 18 6-6-6-6" />,
     database: (
       <>
         <ellipse cx="12" cy="5" rx="8" ry="3" />
         <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6" />
+      </>
+    ),
+    exclamation: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7.5v5m0 3.4v.1" />
       </>
     ),
     firewall: (
@@ -292,18 +338,26 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
       </>
     ),
     menu: <path d="M4 7h16M4 12h16M4 17h16" />,
+    neutral: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M8.5 12h7" />
+      </>
+    ),
+    planned: <circle cx="12" cy="12" r="9" strokeDasharray="3 3.28" />,
+    progress: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7v5l3.2 2" />
+      </>
+    ),
     quarantine: <path d="M4 7h16M6 7V4h12v3M7 7l1 14h8l1-14M10 11v6m4-6v6" />,
+    roadmap: <path d="M5 6h14M5 12h9M5 18h12" />,
     scan: (
       <>
         <path d="M4 8V4h4m8 0h4v4M4 16v4h4m8 0h4v-4" />
         <circle cx="11" cy="11" r="4" />
         <path d="m14 14 4 4" />
-      </>
-    ),
-    settings: (
-      <>
-        <circle cx="12" cy="12" r="3" />
-        <path d="M19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.4 1A7 7 0 0 0 15 6l-.3-2.6h-4L10.4 6A7 7 0 0 0 9 7.1l-2.4-1-2 3.4 2 1.5a7 7 0 0 0 0 2l-2 1.5 2 3.4 2.4-1a7 7 0 0 0 1.4 1.1l.3 2.6h4L15 18a7 7 0 0 0 1.5-1.1l2.4 1 2-3.4-2-1.5c.1-.3.1-.7.1-1Z" />
       </>
     ),
     shield: <path d="M12 3 4.5 6v5.5c0 4.6 3.2 8 7.5 9.5 4.3-1.5 7.5-4.9 7.5-9.5V6L12 3Zm-3 9h6" />,
@@ -323,7 +377,7 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   };
 
   return (
-    <svg aria-hidden="true" className="icon" fill="none" height={size} viewBox="0 0 24 24" width={size}>
+    <svg aria-hidden="true" className={`icon ${className}`} fill="none" height={size} viewBox="0 0 24 24" width={size}>
       <g stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7">
         {paths[name]}
       </g>
@@ -345,8 +399,117 @@ function BrandMark({ large = false }: { large?: boolean }) {
   );
 }
 
+function NavigationItem({
+  active,
+  icon,
+  label,
+  onSelect,
+  quiet = false,
+}: {
+  active: boolean;
+  icon: IconName;
+  label: string;
+  onSelect: () => void;
+  quiet?: boolean;
+}) {
+  return (
+    <button
+      aria-current={active ? "page" : undefined}
+      className={`navigation__item ${active ? "navigation__item--active" : ""} ${quiet ? "navigation__item--quiet" : ""}`}
+      onClick={onSelect}
+      type="button"
+    >
+      <Icon name={icon} size={16} />
+      <span>{label}</span>
+    </button>
+  );
+}
+
+const toneIcons: Record<Tone, IconName> = {
+  ready: "check",
+  warning: "exclamation",
+  error: "alert",
+  neutral: "neutral",
+};
+
+/** Colour and shape repeat a condition that the text beside the icon states. */
+function ToneIcon({ name, size = 16, tone }: { name?: IconName; size?: number; tone: Tone }) {
+  return (
+    <Icon className={`tone-icon tone-icon--${tone}`} name={name ?? toneIcons[tone]} size={size} />
+  );
+}
+
+/** A step of the plan: only a passed gate is green, and what does not exist yet stays grey. */
+function PlanIcon({ state }: { state: RoadmapPhaseState }) {
+  return (
+    <ToneIcon
+      name={state === "completed" ? "check" : state === "in_progress" ? "progress" : "planned"}
+      tone={state === "completed" ? "ready" : "neutral"}
+    />
+  );
+}
+
+/** One capability as a row: its icon, what it is, and its state in words. */
+function ModuleRow({
+  children,
+  heading: Heading,
+  id,
+  module,
+  selected = false,
+  t,
+}: {
+  children?: ReactNode;
+  heading: "h2" | "h4";
+  id?: string;
+  module: (typeof roadmapModules)[number];
+  selected?: boolean;
+  t: TranslateFn;
+}) {
+  return (
+    <article
+      className={`area-module ${isPlannedState(module.state) ? "area-module--planned" : ""} ${selected ? "area-module--selected" : ""}`}
+      data-state={module.state}
+      id={id}
+      tabIndex={selected ? -1 : undefined}
+    >
+      <Icon name={module.icon} size={18} />
+      <div className="area-module__copy">
+        <Heading>{t(module.nameKey)}</Heading>
+        <p>{t(module.descriptionKey)}</p>
+      </div>
+      <span className="area-module__state">
+        {module.phaseId && `${module.phaseId} · `}
+        {t(roadmapModuleStateKeys[module.state])}
+      </span>
+      {children}
+    </article>
+  );
+}
+
+function toneOf(state: ReadinessState): Tone {
+  return state === "checking" ? "neutral" : state;
+}
+
+/** A condition is always written out; the dot only repeats it. */
+function StatusText({
+  children,
+  state,
+  testId,
+}: {
+  children: ReactNode;
+  state: ReadinessState;
+  testId?: string;
+}) {
+  return (
+    <span className={`status-text status-text--${state}`} data-testid={testId}>
+      {children}
+    </span>
+  );
+}
+
 function App() {
   const [language, setLanguage] = useState<Language>(detectLanguage);
+  const [theme, setTheme] = useState<ThemeChoice>(savedTheme);
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
   const [agentStatus, setAgentStatus] = useState<AgentStatus | null>(null);
   const [databaseStatus, setDatabaseStatus] = useState<DatabaseStatus | null>(null);
@@ -357,12 +520,15 @@ function App() {
   const [activeScanId, setActiveScanId] = useState<string | null>(null);
   const [activeScanPath, setActiveScanPath] = useState<string | null>(null);
   const [activeScanProgress, setActiveScanProgress] = useState<ScanProgress | null>(null);
+  const [scanStartedAt, setScanStartedAt] = useState<number | null>(null);
   const [scanResult, setScanResult] = useState<ScanCommandResult | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [lastScanAt, setLastScanAt] = useState<number | null>(null);
   const [databaseState, setDatabaseState] = useState<DatabaseUiState>("idle");
   const [developmentTestRunning, setDevelopmentTestRunning] = useState(false);
   const [databaseActivation, setDatabaseActivation] = useState<DatabaseActivationResult | null>(null);
   const [databaseError, setDatabaseError] = useState<string | null>(null);
+  const [engineError, setEngineError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -382,6 +548,7 @@ function App() {
   const updateActiveScanId = (scanId: string | null) => {
     activeScanIdRef.current = scanId;
     setActiveScanId(scanId);
+    setScanStartedAt(scanId ? Date.now() : null);
   };
 
   const refreshAgentStatus = () =>
@@ -397,6 +564,7 @@ function App() {
           databaseReleaseSequence: null,
           databasePackageSha256: null,
           signatureCount: 0,
+          contentEngine: null,
           processId: null,
           lastError: formatInvokeError(error, t("unknownApplicationError")),
         }),
@@ -428,6 +596,19 @@ function App() {
     }
   };
 
+  const recheckContentEngine = async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    setEngineError(null);
+    try {
+      setAgentStatus(await invoke<AgentStatus>("recheck_content_engine"));
+    } catch (error) {
+      setEngineError(formatInvokeError(error, t("unknownApplicationError")));
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
   const startScan = async (target: "file" | "folder") => {
     setScanState("selecting");
     setScanError(null);
@@ -442,6 +623,7 @@ function App() {
           report: null,
           errorCode: null,
           databaseTrustMode: null,
+          developmentFixture: false,
         });
         setScanState("idle");
         return;
@@ -548,6 +730,13 @@ function App() {
     return () => window.clearInterval(interval);
   }, []);
 
+  const contentEngineState = agentStatus?.contentEngine?.state ?? null;
+  useEffect(() => {
+    if (contentEngineState !== "checking") return;
+    const interval = window.setInterval(() => void refreshAgentStatus(), 1_500);
+    return () => window.clearInterval(interval);
+  }, [contentEngineState]);
+
   useEffect(() => {
     if (!sidebarOpen) return;
 
@@ -607,7 +796,9 @@ function App() {
           continuePolling = true;
         } else {
           if (status.result) setScanResult(status.result);
-          if (status.error) setScanError(status.error);
+          setLastScanAt(Date.now());
+          // A finished scan also clears an earlier failed cancel request, so its result is not hidden.
+          setScanError(status.error ?? null);
           updateActiveScanId(null);
           setActiveScanPath(null);
           setActiveScanProgress(null);
@@ -640,10 +831,24 @@ function App() {
     window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
   }, [language]);
 
+  useLayoutEffect(() => {
+    const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+    const applyTheme = () => {
+      document.documentElement.dataset.theme =
+        theme === "system" ? (systemDark.matches ? "dark" : "light") : theme;
+    };
+    applyTheme();
+    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    systemDark.addEventListener("change", applyTheme);
+    return () => systemDark.removeEventListener("change", applyTheme);
+  }, [theme]);
+
   useEffect(() => {
     if (previousPageRef.current === activePage) return;
     previousPageRef.current = activePage;
     dashboardRef.current?.scrollTo({ top: 0 });
+    // The page element is reused between pages, so its own scroll position is reset too.
+    dashboardRef.current?.firstElementChild?.scrollTo({ top: 0 });
     const title =
       activePage === "home"
         ? homeTitleRef.current
@@ -696,6 +901,7 @@ function App() {
     databaseReady && databaseStatus?.trustMode === "development_demo";
   const scanIsDevelopmentDemo =
     scanResult?.state === "completed" &&
+    scanResult.developmentFixture &&
     scanResult.databaseTrustMode === "development_demo" &&
     Boolean(scanResult.report?.databasePackageSha256);
   const databaseVersion = databaseStatus?.version;
@@ -717,30 +923,63 @@ function App() {
     agentStatus.databaseReleaseSequence === databaseReleaseSequence &&
     agentStatus.databasePackageSha256 === databasePackageSha256 &&
     agentStatus.signatureCount === databaseSignatureCount;
+  const isDevelopmentBuild = snapshot.releaseChannel === "development";
+  const databaseAbsent =
+    databaseStatus?.state === "not_installed" &&
+    agentStatus?.state === "running" &&
+    agentStatus.databasePackageSha256 === null &&
+    agentStatus.signatureCount === 0;
+  // A broken database also keeps the Agent from starting, so it is named before the Agent.
+  // Mirrors ensure_general_scan_allowed: the demo database of development builds is a toy, so
+  // there the content engine decides; preview and stable builds need the signed database.
+  const engineScanReady =
+    isDevelopmentBuild &&
+    contentEngineState === "ready" &&
+    (databaseAbsent || agentDatabaseReady);
   const homeStatus: HomeStatus =
     !agentStatus || !databaseStatus
       ? "checking"
-      : agentStatus.state !== "running"
-        ? "offline"
-        : databaseStatus.state === "error"
-          ? "degraded"
-          : !databaseReady
-            ? "database_required"
-            : agentDatabaseReady
-              ? "ready"
-              : "degraded";
+      : databaseStatus.state === "error"
+        ? "degraded"
+        : agentStatus.state !== "running"
+          ? "offline"
+          : contentEngineState === "checking"
+            ? "engine_checking"
+            : isDevelopmentBuild && contentEngineState === "unavailable"
+              ? "engine_unavailable"
+              : isDevelopmentBuild && contentEngineState !== "ready"
+                ? "engine_not_configured"
+                : engineScanReady || (!isDevelopmentBuild && agentDatabaseReady)
+                  ? "ready"
+                  : !isDevelopmentBuild && !databaseReady
+                    ? "database_required"
+                    : "degraded";
   const homeContent =
-    homeStatus === "ready" && developmentDemoActive
+    homeStatus === "ready" && engineScanReady
       ? {
-          eyebrowKey: "statusDemoReady" as const,
-          titleKey: "statusDemoReadyTitle" as const,
-          descriptionKey: "statusDemoReadyDescription" as const,
+          eyebrowKey: "statusEngineReady" as const,
+          titleKey: "statusEngineReadyTitle" as const,
+          descriptionKey: "statusEngineReadyDescription" as const,
           actionLabelKey: "openScan" as const,
-          icon: "scan" as const,
         }
       : homeStatusContent[homeStatus];
-  const scanAvailable = homeStatus === "ready";
-  const manualScanAvailable = scanAvailable && !developmentDemoActive;
+  const manualScanAvailable = homeStatus === "ready";
+  const manualScanBlockKey: TranslationKey | null =
+    homeStatus === "ready"
+      ? null
+      : homeStatus === "engine_checking"
+        ? "engineCheckingReason"
+        : homeStatus === "engine_unavailable"
+          ? "engineUnavailableReason"
+          : homeStatus === "engine_not_configured"
+            ? "developmentManualScanBoundary"
+            : homeStatus === "checking"
+              ? "statusCheckingHint"
+              : homeStatus === "offline"
+                ? "statusOfflineHint"
+                : homeStatus === "degraded"
+                  ? "statusDatabaseErrorHint"
+                  : "databaseRequiredForScan";
   const scanIsActive =
     scanState === "queued" || scanState === "running" || scanState === "cancellation_requested";
   const databaseNeedsSync =
@@ -759,63 +998,49 @@ function App() {
           ? "warning"
           : "ready"
         : "warning";
-  const scanReadiness: ReadinessState = scanAvailable
+  const scanReadiness: ReadinessState = manualScanAvailable
     ? "ready"
-    : homeStatus === "checking"
+    : homeStatus === "checking" || homeStatus === "engine_checking"
       ? "checking"
-      : homeStatus === "offline" || homeStatus === "degraded"
+      : homeStatus === "offline" ||
+          homeStatus === "degraded" ||
+          homeStatus === "engine_unavailable"
         ? "error"
         : "warning";
-  const readinessItems: Array<{
-    icon: IconName;
-    labelKey: TranslationKey;
-    state: ReadinessState;
-    valueKey: TranslationKey;
-  }> = [
-    {
-      icon: "activity",
-      labelKey: "localScanService",
-      state: agentReadiness,
-      valueKey:
-        agentReadiness === "checking"
-          ? "componentChecking"
-          : agentReadiness === "ready"
-            ? "componentRunning"
-            : "componentUnavailable",
-    },
-    {
-      icon: "database",
-      labelKey: "knownHashDatabase",
-      state: databaseReadiness,
-      valueKey:
-        databaseReadiness === "checking"
-          ? "componentChecking"
-          : databaseReadiness === "error"
-            ? "componentNeedsAttention"
-            : !databaseReady
-              ? "componentSetupRequired"
-              : databaseNeedsSync
-                ? "componentOutOfSync"
-                : developmentDemoActive
-                  ? "componentDemoActive"
-                  : "componentActive",
-    },
-    {
-      icon: "scan",
-      labelKey: "onDemandScan",
-      state: scanReadiness,
-      valueKey:
-        scanReadiness === "checking"
-          ? "componentChecking"
-          : scanReadiness === "ready"
-            ? developmentDemoActive
-              ? "componentDemoAvailable"
-              : "componentAvailable"
-            : scanReadiness === "error"
-              ? "componentUnavailable"
-              : "componentLocked",
-    },
-  ];
+  const engineReadiness: ReadinessState =
+    contentEngineState === "ready"
+      ? "ready"
+      : contentEngineState === "checking" || contentEngineState === null
+        ? "checking"
+        : contentEngineState === "not_configured"
+          ? "warning"
+          : "error";
+  const contentEngineText = !agentStatus
+    ? t("componentChecking")
+    : contentEngineState === null
+      ? t("engineStateUnknown")
+      : contentEngineState === "ready" && agentStatus.contentEngine?.identity
+        ? t("engineReadyVersion", {
+            version: agentStatus.contentEngine.identity.programVersion,
+          })
+        : t(engineStateKeys[contentEngineState]);
+  const hashEngineText = !agentDatabaseReady
+    ? t("hashEngineEmpty")
+    : developmentDemoActive
+      ? t("hashEngineDemo")
+      : t("hashEngineRecords", { count: agentStatus.signatureCount.toLocaleString(language) });
+  const databaseValueKey: TranslationKey =
+    databaseReadiness === "checking"
+      ? "componentChecking"
+      : databaseReadiness === "error"
+        ? "componentNeedsAttention"
+        : !databaseReady
+          ? "databaseNotInstalled"
+          : databaseNeedsSync
+            ? "componentOutOfSync"
+            : developmentDemoActive
+              ? "componentDemoActive"
+              : "componentActive";
   const canManageDatabase = databaseStatus !== null;
   const scanStatusKey: TranslationKey =
     scanState === "cancellation_requested"
@@ -865,26 +1090,86 @@ function App() {
     openRoadmap(phaseId ?? "M4", moduleId);
   };
 
-  const activePageTitleKey: TranslationKey =
-    activePage === "scan"
-      ? "scanWorkspace"
-      : activePage === "roadmap"
-        ? "navRoadmap"
-        : selectedProductArea?.nameKey ?? "overview";
-
+  const lastScanFoundMatch =
+    manualScanAvailable &&
+    !scanError &&
+    !scanIsDevelopmentDemo &&
+    scanResult?.state === "completed" &&
+    (scanResult.report?.findings.length ?? 0) > 0;
+  // Green only says that a scan can be started; Nazar has no active protection to report.
+  const homeTone: Tone =
+    scanIsActive || homeStatus === "checking" || homeStatus === "engine_checking"
+      ? "neutral"
+      : lastScanFoundMatch
+        ? "error"
+        : manualScanAvailable
+          ? "ready"
+          : "warning";
+  const lastScanTone = scanTone(scanResult, scanError, scanIsDevelopmentDemo);
+  const lastScanTitle = scanError
+    ? t("scanGaveNoResult")
+    : scanResultTitle(scanResult, language, t, scanIsDevelopmentDemo);
+  const lastScanTime =
+    lastScanAt === null
+      ? null
+      : new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit" }).format(lastScanAt);
+  const lastReport = scanError ? null : (scanResult?.report ?? null);
+  // In development builds the hash database blocks nothing and its demo record protects nothing.
+  const hashTone: Tone =
+    isDevelopmentBuild &&
+    (databaseStatus?.state === "not_installed" || (developmentDemoActive && agentDatabaseReady))
+      ? "neutral"
+      : toneOf(databaseReadiness);
+  const engineWillExamine = contentEngineState === "ready" || contentEngineState === "checking";
+  const scanSteps = (
+    <>
+      <h3>{t("scanStepsTitle")}</h3>
+      <ol>
+        <li>{t("scanStepList")}</li>
+        {agentDatabaseReady && <li>{t("scanStepHashCompare")}</li>}
+        {engineWillExamine && (
+          <>
+            <li>{t("scanStepLoad")}</li>
+            <li>{t("scanStepExamine")}</li>
+          </>
+        )}
+      </ol>
+      {engineWillExamine && <p>{t("scanStepsUnknown")}</p>}
+    </>
+  );
+  const scanButtons = (
+    <div className="scan-actions">
+      <button
+        className={activePage === "scan" ? "primary-action" : "secondary-action"}
+        disabled={!manualScanAvailable || scanState !== "idle" || databaseState === "running"}
+        onClick={() => void startScan("file")}
+        type="button"
+      >
+        {t("selectFileAndScan")}
+      </button>
+      <button
+        className="secondary-action"
+        disabled={!manualScanAvailable || scanState !== "idle" || databaseState === "running"}
+        onClick={() => void startScan("folder")}
+        type="button"
+      >
+        {t("selectFolderAndScan")}
+      </button>
+    </div>
+  );
   const runHomeAction = () => {
     if (scanIsActive) {
       setActivePage("scan");
     } else if (homeStatus === "ready") {
       setActivePage("scan");
+    } else if (homeStatus === "engine_unavailable") {
+      void recheckContentEngine();
     } else if (homeStatus === "offline" || homeStatus === "degraded") {
       void refreshAllStatuses();
+    } else if (homeStatus === "engine_not_configured") {
+      void startDevelopmentFixtureScan();
     } else if (homeStatus === "database_required") {
-      if (snapshot?.releaseChannel === "development") {
-        void startDevelopmentFixtureScan();
-      } else {
-        void activateDatabasePackage();
-      }
+      void activateDatabasePackage();
     }
   };
 
@@ -904,74 +1189,53 @@ function App() {
         </div>
 
         <nav aria-label={t("securityCenter")} className="navigation">
-          {navigation.filter((item) => item.id === "home").map((item) => {
-            const isActive = item.id === activePage;
-            return (
-              <button
-                aria-current={isActive ? "page" : undefined}
-                className={`navigation__item ${isActive ? "navigation__item--active" : ""}`}
-                key={item.labelKey}
-                onClick={() => {
-                  setActivePage(item.id);
-                  setSidebarOpen(false);
-                }}
-                type="button"
-              >
-                <Icon name={item.icon} />
-                <span>{t(item.labelKey)}</span>
-              </button>
-            );
-          })}
-
-          <div className="navigation__group-label">{t("productNavigationGroup")}</div>
-          {navigation.filter((item) => item.id !== "home").map((item) => {
-            const isActive = item.id === activePage;
-            return (
-              <button
-                aria-current={isActive ? "page" : undefined}
-                className={`navigation__item ${isActive ? "navigation__item--active" : ""}`}
-                key={item.labelKey}
-                onClick={() => openProductArea(item.id as ProductAreaId)}
-                type="button"
-              >
-                <Icon name={item.icon} />
-                <span>{t(item.labelKey)}</span>
-                {item.milestone && <small className="navigation__milestone">{item.milestone}</small>}
-              </button>
-            );
-          })}
+          <NavigationItem
+            active={activePage === "home"}
+            icon="home"
+            label={t("navHome")}
+            onSelect={() => {
+              setActivePage("home");
+              setSidebarOpen(false);
+            }}
+          />
+          <NavigationItem
+            active={activePage === "scan"}
+            icon="scan"
+            label={t("navScan")}
+            onSelect={() => {
+              setActivePage("scan");
+              setSidebarOpen(false);
+            }}
+          />
+          {navigationAreas.filter((area) => !area.planned).map((area) => (
+            <NavigationItem
+              active={activePage === area.id}
+              icon={area.icon}
+              key={area.id}
+              label={t(area.nameKey)}
+              onSelect={() => openProductArea(area.id)}
+            />
+          ))}
 
           <div className="navigation__group-label">{t("roadmapNavigationGroup")}</div>
-          <button
-            aria-current={activePage === "roadmap" ? "page" : undefined}
-            className={`navigation__item ${activePage === "roadmap" ? "navigation__item--active" : ""}`}
-            onClick={() => openRoadmap()}
-            type="button"
-          >
-            <Icon name="activity" />
-            <span>{t("navRoadmap")}</span>
-          </button>
+          {navigationAreas.filter((area) => area.planned).map((area) => (
+            <NavigationItem
+              active={activePage === area.id}
+              icon={area.icon}
+              key={area.id}
+              label={t(area.nameKey)}
+              onSelect={() => openProductArea(area.id)}
+              quiet
+            />
+          ))}
+          <NavigationItem
+            active={activePage === "roadmap"}
+            icon="roadmap"
+            label={t("navRoadmap")}
+            onSelect={() => openRoadmap()}
+            quiet
+          />
         </nav>
-
-        <div className="sidebar__footer">
-          <div className="preview-notice" role="note">
-            <Icon name="shield" size={16} />
-            <div>
-              <strong>{t("developmentPreview")}</strong>
-              <span>{t("noActiveProtection")}</span>
-            </div>
-          </div>
-          <div className="secure-runtime">
-            <Icon name="lock" size={16} />
-            <span>{t("unprivilegedInterface")}</span>
-          </div>
-          <span aria-label={t("buildMetadata")} className="build-metadata">
-            v{snapshot.appVersion} · {t("buildLabel")} {snapshot.buildId} ·{" "}
-            {formatReleaseChannel(snapshot.releaseChannel, t)} ·{" "}
-            {formatBuildProfile(snapshot.buildProfile, t)} ·{" "}
-            {formatPlatform(snapshot.platform)}
-          </span>
-        </div>
       </aside>
 
       {sidebarOpen && (
@@ -996,26 +1260,28 @@ function App() {
           >
             <Icon name="menu" />
           </button>
-          <div className="topbar__copy">
-            <strong>{t(activePageTitleKey)}</strong>
+          <p className="preview-notice" role="note">
+            <strong>{t("developmentPreview")}</strong>
+            <span>{t("noActiveProtection")}</span>
+          </p>
+          <div aria-label={t("themeLabel")} className="segmented" role="group">
+            {themeOptions.map(({ id, labelKey }) => (
+              <button
+                aria-pressed={theme === id}
+                data-theme-option={id}
+                key={id}
+                onClick={() => setTheme(id)}
+                type="button"
+              >
+                {t(labelKey)}
+              </button>
+            ))}
           </div>
-          <div
-            aria-live="polite"
-            className={`runtime-status runtime-status--${scanIsActive ? "scanning" : homeStatus}`}
-            role="status"
-          >
-            <span className="runtime-status__dot" />
-            <span>{t("scanStatus")}</span>
-            <strong>
-              {t(scanStatusKey)}
-            </strong>
-          </div>
-          <div className="language-switch" aria-label="Language / Dil" role="group">
+          <div className="segmented" aria-label="Language / Dil" role="group">
             {(["tr", "en"] as const).map((option) => (
               <button
                 aria-label={option === "tr" ? "Türkçe" : "English"}
                 aria-pressed={language === option}
-                className={language === option ? "language-switch__active" : ""}
                 key={option}
                 lang={option}
                 onClick={() => setLanguage(option)}
@@ -1030,420 +1296,413 @@ function App() {
         <div className={`dashboard dashboard--${activePage}`} ref={dashboardRef}>
           {activePage === "home" ? (
             <div className="page page--home">
-              <section
-                aria-labelledby="protection-title"
-                className={`command-card command-card--${homeStatus}`}
-              >
-                <div className="command-card__main">
-                  <div className="command-emblem" aria-hidden="true">
-                    <span className="command-emblem__frame" />
-                    <Icon name={homeContent.icon} size={34} />
-                  </div>
-                  <div className="command-copy">
-                    <div className="status-label">
-                      <span className="status-dot" />
-                      {t(homeContent.eyebrowKey)}
-                    </div>
-                    <h1 id="protection-title" ref={homeTitleRef} tabIndex={-1}>
-                      {t(homeContent.titleKey)}
-                    </h1>
-                    <p>{t(homeContent.descriptionKey)}</p>
-                  </div>
-                </div>
-
-                <div className="command-card__action">
-                  <button
-                    className="primary-action"
-                    data-testid="home-primary-action"
-                    disabled={
-                      homeStatus === "checking" ||
-                      scanState === "selecting" ||
-                      isRefreshing ||
-                      databaseState === "running"
+              <section aria-labelledby="protection-title" className="pane home-state">
+                <div className={`state-mark state-mark--${homeTone}`}>
+                  <Icon
+                    name={
+                      homeTone === "error"
+                        ? "alert"
+                        : homeTone === "warning"
+                          ? "exclamation"
+                          : "scan"
                     }
-                    onClick={runHomeAction}
-                    type="button"
-                  >
-                    {databaseState === "running"
-                      ? t(
-                          developmentTestRunning
-                            ? "developmentTestPreparing"
-                            : "databaseActivating",
-                        )
-                      : scanState === "selecting"
-                        ? t("scanStarting")
-                        : scanIsActive
-                          ? t("viewActiveScan")
-                          : isRefreshing
-                            ? t("statusChecking")
-                            : homeStatus === "database_required" &&
-                                snapshot.releaseChannel === "development"
-                              ? t("runHarmlessTestScan")
-                              : t(homeContent.actionLabelKey)}
-                    <Icon name="chevron" size={16} />
-                  </button>
-                  <span className="local-processing-note">
-                    <Icon name="lock" size={14} />
-                    {t("localProcessingNote")}
-                  </span>
-                  <span className="preview-inline">
-                    <Icon name="shield" size={14} />
-                    {t("noActiveProtection")}
-                  </span>
+                    size={26}
+                  />
                 </div>
-
-                <div className="readiness-rail" aria-label={t("protectionReadiness")}>
-                  {readinessItems.map((item) => (
-                    <div className={`readiness-item readiness-item--${item.state}`} key={item.labelKey}>
-                      <div className="readiness-item__icon">
-                        <Icon name={item.icon} size={18} />
-                      </div>
-                      <div>
-                        <span>{t(item.labelKey)}</span>
-                        <strong>{t(item.valueKey)}</strong>
-                      </div>
-                      <span className="readiness-item__marker" />
-                    </div>
-                  ))}
+                <div aria-live="polite" className="home-state__text">
+                  <h1 id="protection-title" ref={homeTitleRef} tabIndex={-1}>
+                    {scanIsActive
+                      ? t(scanStatusKey)
+                      : lastScanFoundMatch
+                        ? lastScanTitle
+                        : t(homeContent.titleKey)}
+                  </h1>
+                  <p>
+                    {t(
+                      scanIsActive
+                        ? "scanMayLeave"
+                        : lastScanFoundMatch
+                          ? "verdictFinding"
+                          : homeContent.descriptionKey,
+                    )}
+                  </p>
                 </div>
+                <button
+                  className="primary-action"
+                  data-testid="home-primary-action"
+                  disabled={
+                    (homeStatus === "checking" && !scanIsActive) ||
+                    (homeStatus === "engine_checking" && !scanIsActive) ||
+                    scanState === "selecting" ||
+                    isRefreshing ||
+                    databaseState === "running"
+                  }
+                  onClick={runHomeAction}
+                  type="button"
+                >
+                  {databaseState === "running"
+                    ? t(
+                        developmentTestRunning
+                          ? "developmentTestPreparing"
+                          : "databaseActivating",
+                      )
+                    : scanState === "selecting"
+                      ? t("scanStarting")
+                      : scanIsActive
+                        ? t("viewActiveScan")
+                        : isRefreshing
+                          ? t("statusChecking")
+                          : t(homeContent.actionLabelKey)}
+                </button>
               </section>
 
-              <div className="home-grid">
-                <section className="console-panel module-panel" aria-labelledby="modules-title">
-                  <div className="panel-title">
-                    <div>
-                      <span>{t("productAreasEyebrow")}</span>
-                      <h2 id="modules-title">{t("productAreasTitle")}</h2>
-                    </div>
-                    <button
-                      className="panel-link"
-                      onClick={() => openRoadmap("M4")}
-                      type="button"
-                    >
-                      {t("openRoadmap")}
-                      <Icon name="chevron" size={14} />
-                    </button>
-                  </div>
-
-                  <div className="product-area-grid">
-                    {productAreas.map((area) => (
-                      <button
-                        className={`product-area-card product-area-card--${area.id}`}
-                        key={area.id}
-                        onClick={() => openProductArea(area.id)}
-                        type="button"
-                      >
-                        <div className="product-area-card__icon">
-                          <Icon name={area.icon} size={20} />
-                        </div>
-                        <div className="product-area-card__copy">
-                          <h3>{t(area.nameKey)}</h3>
-                          <p>{t(area.descriptionKey)}</p>
-                        </div>
-                        <div className="product-area-card__footer">
-                          <span>{t("productAreaModuleCount", { count: area.moduleIds.length })}</span>
-                          <Icon name="chevron" size={14} />
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-
-                </section>
-
-                <section className="console-panel health-panel" aria-labelledby="health-title">
-                  <div className="panel-title">
-                    <div>
-                      <span>{t("liveStatus")}</span>
-                      <h2 id="health-title">{t("systemHealth")}</h2>
-                    </div>
-                    <Icon name="activity" size={20} />
-                  </div>
-
-                  <div className="health-panel__body">
-                    <div className="health-list">
-                      <div className={`health-row health-row--${agentReadiness}`}>
-                        <div className="health-row__icon"><Icon name="activity" size={17} /></div>
-                        <div>
-                          <span>{t("localScanService")}</span>
-                          <strong>
-                            {!agentStatus
-                              ? t("componentChecking")
-                              : agentStatus.state === "running"
-                                ? t("componentRunning")
-                                : t("componentUnavailable")}
-                          </strong>
-                        </div>
-                      </div>
-                      <div className={`health-row health-row--${databaseReadiness}`}>
-                        <div className="health-row__icon"><Icon name="database" size={17} /></div>
-                        <div>
-                          <span>{t("knownHashDatabase")}</span>
-                          <strong>
-                            {databaseNeedsSync
-                              ? t("componentOutOfSync")
-                              : databaseStatusTitle(databaseStatus, t)}
-                          </strong>
-                        </div>
-                        <small>
-                          {(databaseStatus?.signatureCount ?? 0).toLocaleString(language)} {t("knownHashes")}
-                        </small>
-                      </div>
-                      <div className="health-row health-row--neutral">
-                        <div className="health-row__icon"><Icon name="scan" size={17} /></div>
-                        <div>
-                          <span>{t("lastScan")}</span>
-                          <strong>
-                            {scanResultTitle(scanResult, t, scanIsDevelopmentDemo)}
-                          </strong>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="health-method">
-                      <span>{t("scanMethod")}</span>
-                      <strong>{t("exactHashMatching")}</strong>
-                    </div>
-
-                    {canManageDatabase && (
-                      <button
-                        className="text-action"
-                        disabled={databaseState === "running" || scanState !== "idle"}
-                        onClick={activateDatabasePackage}
-                        type="button"
-                      >
-                        <Icon name="database" size={16} />
-                        {databaseState === "running"
-                          ? t("databaseActivating")
-                          : databaseStatus?.state === "active"
-                            ? t("selectNewDatabasePackage")
-                            : t("selectDatabasePackage")}
-                      </button>
-                    )}
-
-                    <details className="diagnostic-details home-diagnostics">
-                      <summary>{t("technicalDetails")}</summary>
-                      <dl className="diagnostic-grid">
-                        <div><dt>{t("agentVersion")}</dt><dd>{agentStatus?.agentVersion ?? "—"}</dd></div>
-                        <div><dt>{t("appVersion")}</dt><dd>{snapshot.appVersion}</dd></div>
-                        <div><dt>{t("buildId")}</dt><dd><code>{snapshot.buildId}</code></dd></div>
-                        <div>
-                          <dt>{t("releaseChannel")}</dt>
-                          <dd>{formatReleaseChannel(snapshot.releaseChannel, t)}</dd>
-                        </div>
-                        <div>
-                          <dt>{t("buildProfile")}</dt>
-                          <dd>{formatBuildProfile(snapshot.buildProfile, t)}</dd>
-                        </div>
-                        <div><dt>{t("databaseVersion")}</dt><dd>{databaseStatus?.version ?? "—"}</dd></div>
-                        {databaseStatus && (
-                          <div className="diagnostic-grid__wide">
-                            <dt>{t("databaseTrust")}</dt>
-                            <dd>
-                              {formatDatabaseTrustMode(databaseStatus.trustMode, t)} ·{" "}
-                              <code>{databaseStatus.publicKeyFingerprint}</code>
-                            </dd>
-                          </div>
-                        )}
-                        {databaseStatus?.packageSha256 && (
-                          <div className="diagnostic-grid__wide">
-                            <dt>{t("databasePackageDigest")}</dt>
-                            <dd><code>{databaseStatus.packageSha256}</code></dd>
-                          </div>
-                        )}
-                        {agentStatus?.lastError && (
-                          <div className="diagnostic-grid__wide">
-                            <dt>{t("technicalError")}</dt>
-                            <dd>{agentStatus.lastError}</dd>
-                          </div>
-                        )}
-                        {databaseStatus?.lastError && (
-                          <div className="diagnostic-grid__wide">
-                            <dt>{t("technicalError")}</dt>
-                            <dd>{databaseStatus.lastError}</dd>
-                          </div>
-                        )}
-                      </dl>
-                    </details>
-
-                    <div className="health-feedback">
-                      {databaseActivation && renderDatabaseActivation(databaseActivation, language, t)}
-                      {databaseError && (
-                        <>
-                          <p className="inline-error" role="alert">{t("databaseOperationFailed")}</p>
-                          {renderTechnicalError(databaseError, t)}
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </section>
-              </div>
-            </div>
-          ) : activePage === "scan" ? (
-            <div className="page page--scan">
-              <div className="page-heading">
-                <span>{t("onDemandScan")}</span>
-                <h1 id="scan-title" ref={scanTitleRef} tabIndex={-1}>
-                  {t("scanWorkspaceTitle")}
-                </h1>
-                <p>{t("scanWorkspaceIntro")}</p>
-              </div>
-
-              <div className="scan-workbench">
-                <section className="console-panel scan-controls" aria-labelledby="scan-controls-title">
-                  <div className="scan-controls__heading">
-                    <div className="scan-controls__icon"><Icon name="scan" size={22} /></div>
-                    <div>
-                      <span>{t("scanControlEyebrow")}</span>
-                      <h2 id="scan-controls-title">{t("scanControlTitle")}</h2>
-                    </div>
-                  </div>
-
-                  <div className={`scan-readiness scan-readiness--${scanReadiness}`}>
-                    <span className="scan-readiness__dot" />
-                    <div>
-                      <span>{t("scanStatus")}</span>
+              <section aria-labelledby="health-title" className="pane">
+                <h2 className="pane__title" id="health-title">{t("liveStatus")}</h2>
+                <div className="pane__body">
+                  <ul className="component-list">
+                    <li>
+                      <ToneIcon name="activity" size={18} tone={toneOf(agentReadiness)} />
+                      <span>{t("localScanService")}</span>
                       <strong>
-                        {t(scanStatusKey)}
+                        {!agentStatus
+                          ? t("componentChecking")
+                          : agentStatus.state === "running"
+                            ? t("componentRunning")
+                            : t("componentUnavailable")}
                       </strong>
-                    </div>
-                  </div>
-
-                  {snapshot.releaseChannel === "development" && (
-                    <div className="development-test-card" role="note">
-                      <div className="development-test-card__heading">
-                        <span className="development-test-card__icon">
-                          <Icon name="shield" size={17} />
-                        </span>
-                        <div>
-                          <small>{t("developmentTestBadge")}</small>
-                          <strong>{t("developmentTestTitle")}</strong>
-                        </div>
-                      </div>
-                      <p>{t("developmentTestDescription")}</p>
-                      <button
-                        className="secondary-action"
-                        data-testid="development-demo-scan"
-                        disabled={
-                          scanState !== "idle" ||
-                          databaseState === "running" ||
-                          developmentTestRunning
-                        }
-                        onClick={() => void startDevelopmentFixtureScan()}
-                        type="button"
-                      >
-                        {t(
-                          developmentTestRunning
-                            ? "developmentTestPreparing"
-                            : "runHarmlessTestScan",
-                        )}
-                      </button>
-                      <small>{t("developmentTestBoundary")}</small>
-                    </div>
-                  )}
-
-                  <div className="scan-actions">
-                    <button
-                      className="primary-action"
-                      disabled={
-                        !manualScanAvailable ||
-                        scanState !== "idle" ||
-                        databaseState === "running"
-                      }
-                      onClick={() => void startScan("file")}
-                      type="button"
-                    >
-                      <Icon name="scan" size={17} />
-                      {t("selectFileAndScan")}
-                    </button>
-                    <button
-                      className="secondary-action"
-                      disabled={
-                        !manualScanAvailable ||
-                        scanState !== "idle" ||
-                        databaseState === "running"
-                      }
-                      onClick={() => void startScan("folder")}
-                      type="button"
-                    >
-                      {t("selectFolderAndScan")}
-                    </button>
-                  </div>
-
-                  {databaseStatus && !databaseReady && (
-                    <button
-                      className="prerequisite-action prerequisite-action--database"
-                      disabled={databaseState === "running" || scanState !== "idle"}
-                      onClick={activateDatabasePackage}
-                      type="button"
-                    >
-                      <Icon name="database" size={16} />
-                      {databaseState === "running"
-                        ? t("databaseActivating")
-                        : t("selectDatabasePackage")}
-                    </button>
-                  )}
-                  {(homeStatus === "offline" || homeStatus === "degraded") && (
-                    <button
-                      className="prerequisite-action"
-                      disabled={scanState !== "idle" || isRefreshing}
-                      onClick={() => void refreshAllStatuses()}
-                      type="button"
-                    >
-                      {t(isRefreshing ? "statusChecking" : "refreshStatus")}
-                    </button>
-                  )}
-
-                  {!scanAvailable && (
-                    <p className="inline-warning">
-                      {homeStatus === "checking"
-                        ? t("statusCheckingHint")
-                        : homeStatus === "offline"
-                          ? t("statusOfflineHint")
-                          : homeStatus === "degraded"
-                            ? t("statusDatabaseErrorHint")
-                            : t("databaseRequiredForScan")}
-                    </p>
-                  )}
-                  {developmentDemoActive && (
-                    <p className="inline-warning">{t("developmentManualScanBoundary")}</p>
-                  )}
-                  <div className="scan-database-feedback">
-                    {databaseActivation &&
-                      renderDatabaseActivation(databaseActivation, language, t)}
+                      <small>
+                        {agentStatus?.agentVersion &&
+                          t("engineVersion", { version: agentStatus.agentVersion })}
+                      </small>
+                    </li>
+                    <li>
+                      <ToneIcon name="shield" size={18} tone={toneOf(engineReadiness)} />
+                      <span>{t("contentEngine")}</span>
+                      <strong>
+                        {contentEngineState
+                          ? t(engineStateKeys[contentEngineState])
+                          : agentStatus
+                            ? "–"
+                            : t("componentChecking")}
+                      </strong>
+                      <small>
+                        {agentStatus && !contentEngineState && t("engineStateUnknown")}
+                        {agentStatus?.contentEngine?.identity &&
+                          t("engineVersion", {
+                            version: agentStatus.contentEngine.identity.programVersion,
+                          })}
+                      </small>
+                    </li>
+                    <li>
+                      <ToneIcon name="database" size={18} tone={hashTone} />
+                      <span>{t("knownHashDatabase")}</span>
+                      <strong>{t(databaseValueKey)}</strong>
+                      <small>
+                        {developmentDemoActive
+                          ? t("hashEngineDemo")
+                          : `${(databaseStatus?.signatureCount ?? 0).toLocaleString(language)} ${t("knownHashes")}`}
+                      </small>
+                    </li>
+                  </ul>
+                  <div className="health-feedback">
+                    {renderEngineError(engineError, t)}
+                    {databaseActivation && renderDatabaseActivation(databaseActivation, language, t)}
                     {databaseError && (
                       <>
-                        <p className="inline-error" role="alert">
-                          {t("databaseOperationFailed")}
-                        </p>
+                        <p className="inline-error" role="alert">{t("databaseOperationFailed")}</p>
                         {renderTechnicalError(databaseError, t)}
                       </>
                     )}
                   </div>
-                  <details className="diagnostic-details scan-diagnostics">
+                  <details className="diagnostic-details">
                     <summary>{t("technicalDetails")}</summary>
                     <dl className="diagnostic-grid">
-                      <div><dt>{t("agentVersion")}</dt><dd>{agentStatus?.agentVersion ?? "—"}</dd></div>
-                      <div><dt>{t("knownHashes")}</dt><dd>{agentStatus?.signatureCount.toLocaleString(language) ?? "0"}</dd></div>
-                      <div><dt>{t("databaseVersion")}</dt><dd>{agentStatus?.databaseVersion ?? "—"}</dd></div>
+                      <div>
+                        <dt>{t("scanMethod")}</dt>
+                        <dd>
+                          {t(
+                            contentEngineState === "ready"
+                              ? "contentAndHashMatching"
+                              : "exactHashMatching",
+                          )}
+                        </dd>
+                      </div>
+                      <div><dt>{t("databaseVersion")}</dt><dd>{databaseStatus?.version ?? "—"}</dd></div>
+                      {agentStatus?.contentEngine?.identity && (
+                        <div className="diagnostic-grid__wide">
+                          <dt>{t("signatureSources")}</dt>
+                          <dd>
+                            <SignatureSourceList
+                              sources={agentStatus.contentEngine.identity.signatureSources}
+                              t={t}
+                            />
+                          </dd>
+                        </div>
+                      )}
+                      {databaseStatus && (
+                        <div className="diagnostic-grid__wide">
+                          <dt>{t("databaseTrust")}</dt>
+                          <dd>
+                            {formatDatabaseTrustMode(databaseStatus.trustMode, t)} ·{" "}
+                            <code>{databaseStatus.publicKeyFingerprint}</code>
+                          </dd>
+                        </div>
+                      )}
+                      {databaseStatus?.packageSha256 && (
+                        <div className="diagnostic-grid__wide">
+                          <dt>{t("databasePackageDigest")}</dt>
+                          <dd><code>{databaseStatus.packageSha256}</code></dd>
+                        </div>
+                      )}
                       {agentStatus?.lastError && (
                         <div className="diagnostic-grid__wide">
                           <dt>{t("technicalError")}</dt>
                           <dd>{agentStatus.lastError}</dd>
                         </div>
                       )}
+                      {databaseStatus?.lastError && (
+                        <div className="diagnostic-grid__wide">
+                          <dt>{t("technicalError")}</dt>
+                          <dd>{databaseStatus.lastError}</dd>
+                        </div>
+                      )}
                     </dl>
                   </details>
+                </div>
+                {canManageDatabase && homeStatus !== "database_required" && (
+                  <div className="pane__footer">
+                    <button
+                      className="secondary-action"
+                      disabled={databaseState === "running" || scanState !== "idle"}
+                      onClick={activateDatabasePackage}
+                      type="button"
+                    >
+                      {databaseState === "running"
+                        ? t("databaseActivating")
+                        : databaseStatus?.state === "active"
+                          ? t("selectNewDatabasePackage")
+                          : t("selectDatabasePackage")}
+                    </button>
+                  </div>
+                )}
+              </section>
+
+              <section aria-labelledby="last-scan-title" className="pane">
+                <h2 className="pane__title" id="last-scan-title">
+                  {t("lastScan")}
+                  {lastScanTime && !scanIsActive && <span>{lastScanTime}</span>}
+                </h2>
+                <div className="pane__body">
+                  {!lastScanFoundMatch && (
+                    <p className="last-scan__headline">
+                      <ToneIcon size={18} tone={scanIsActive ? "neutral" : lastScanTone} />
+                      <strong>{scanIsActive ? t("waitingForResult") : lastScanTitle}</strong>
+                    </p>
+                  )}
+                  <div className="path-row">
+                    <span>{t("path")}</span>
+                    <code>{(lastReport && (scanResult?.selectedPath ?? lastReport.target)) ?? "–"}</code>
+                  </div>
+                  <CoverageTable
+                    counts={lastReport?.coverageCounts ?? null}
+                    findingCount={lastReport?.findings.length ?? null}
+                    findingTone={scanIsDevelopmentDemo ? "neutral" : "error"}
+                    labelledBy="last-scan-title"
+                    language={language}
+                    t={t}
+                  />
+                  {!lastReport && !scanIsActive && manualScanAvailable && (
+                    <p className="muted">{t("noScanDescription")}</p>
+                  )}
+                  <p className="muted">{t("localProcessingNote")}</p>
+                </div>
+                <div className="pane__footer">{scanButtons}</div>
+              </section>
+            </div>
+          ) : activePage === "scan" ? (
+            <div className="page page--scan">
+              <div className="scan-workbench">
+                <section className="pane" aria-labelledby="scan-title">
+                  <h1 className="pane__title" id="scan-title" ref={scanTitleRef} tabIndex={-1}>
+                    {t("scanWorkspaceTitle")}
+                  </h1>
+                  <div className="pane__body scan-controls">
+                    <p className="muted">{t("scanWorkspaceIntro")}</p>
+
+                    <div className="scan-readiness">
+                      <StatusText state={scanIsActive ? "checking" : scanReadiness}>
+                        {t(scanStatusKey)}
+                      </StatusText>
+                    </div>
+
+                    {scanButtons}
+
+                    {databaseStatus && !databaseReady && !isDevelopmentBuild && (
+                      <button
+                        className="prerequisite-action prerequisite-action--database"
+                        disabled={databaseState === "running" || scanState !== "idle"}
+                        onClick={activateDatabasePackage}
+                        type="button"
+                      >
+
+                        {databaseState === "running"
+                          ? t("databaseActivating")
+                          : t("selectDatabasePackage")}
+                      </button>
+                    )}
+                    {(homeStatus === "offline" || homeStatus === "degraded") && (
+                      <button
+                        className="prerequisite-action"
+                        disabled={scanState !== "idle" || isRefreshing}
+                        onClick={() => void refreshAllStatuses()}
+                        type="button"
+                      >
+                        {t(isRefreshing ? "statusChecking" : "refreshStatus")}
+                      </button>
+                    )}
+
+                    {manualScanBlockKey === "developmentManualScanBoundary" ? (
+                      <p className="inline-warning">{t("developmentManualScanBoundary")}</p>
+                    ) : manualScanBlockKey ? (
+                      <p
+                        className={
+                          scanReadiness === "checking" ? "inline-note" : "inline-warning"
+                        }
+                        role="status"
+                      >
+                        {t(manualScanBlockKey)}
+                      </p>
+                    ) : null}
+                    {homeStatus === "engine_unavailable" && (
+                      <button
+                        className="prerequisite-action"
+                        data-testid="recheck-content-engine"
+                        disabled={
+                          scanState !== "idle" || isRefreshing || databaseState === "running"
+                        }
+                        onClick={() => void recheckContentEngine()}
+                        type="button"
+                      >
+                        {t(isRefreshing ? "statusEngineChecking" : "recheckEngine")}
+                      </button>
+                    )}
+                    {renderEngineError(engineError, t)}
+
+                    <section aria-labelledby="engines-now-title" className="scan-controls__part engine-list">
+                      <h3 id="engines-now-title">{t("enginesNow")}</h3>
+                      <ul>
+                        <li>
+                          <strong>{t("engineClamav")}</strong>
+                          <StatusText state={engineReadiness} testId="content-engine-state">
+                            {contentEngineText}
+                          </StatusText>
+                        </li>
+                        <li>
+                          <strong>{t("engineNazarHash")}</strong>
+                          <StatusText
+                            state={
+                              hashTone === "neutral"
+                                ? "checking"
+                                : agentDatabaseReady
+                                  ? "ready"
+                                  : databaseReadiness === "error"
+                                    ? "error"
+                                    : "warning"
+                            }
+                          >
+                            {hashEngineText}
+                          </StatusText>
+                        </li>
+                      </ul>
+                      <p>{t("enginesNowNote")}</p>
+                    </section>
+
+                    {snapshot.releaseChannel === "development" && (
+                      <section
+                        aria-labelledby="development-test-title"
+                        className="scan-controls__part development-test-card"
+                      >
+                        <h3 id="development-test-title">{t("developmentTestTitle")}</h3>
+                        <p>{t("developmentTestDescription")}</p>
+                        <button
+                          className="secondary-action"
+                          data-testid="development-demo-scan"
+                          disabled={
+                            scanState !== "idle" ||
+                            databaseState === "running" ||
+                            developmentTestRunning
+                          }
+                          onClick={() => void startDevelopmentFixtureScan()}
+                          type="button"
+                        >
+                          {developmentTestRunning
+                            ? t("developmentTestPreparing")
+                            : t("runHarmlessTestScan")}
+                        </button>
+                        <p>{t("developmentTestBoundary")}</p>
+                      </section>
+                    )}
+
+                    <div className="scan-database-feedback">
+                      {databaseActivation &&
+                        renderDatabaseActivation(databaseActivation, language, t)}
+                      {databaseError && (
+                        <>
+                          <p className="inline-error" role="alert">
+                            {t("databaseOperationFailed")}
+                          </p>
+                          {renderTechnicalError(databaseError, t)}
+                        </>
+                      )}
+                    </div>
+                    <details className="diagnostic-details scan-diagnostics">
+                      <summary>{t("technicalDetails")}</summary>
+                      <dl className="diagnostic-grid">
+                        <div><dt>{t("agentVersion")}</dt><dd>{agentStatus?.agentVersion ?? "—"}</dd></div>
+                        <div><dt>{t("knownHashes")}</dt><dd>{agentStatus?.signatureCount.toLocaleString(language) ?? "0"}</dd></div>
+                        <div><dt>{t("databaseVersion")}</dt><dd>{agentStatus?.databaseVersion ?? "—"}</dd></div>
+                        {agentStatus?.contentEngine?.identity && (
+                          <div className="diagnostic-grid__wide">
+                            <dt>{t("signatureSources")}</dt>
+                            <dd>
+                              <SignatureSourceList
+                                sources={agentStatus.contentEngine.identity.signatureSources}
+                                t={t}
+                              />
+                            </dd>
+                          </div>
+                        )}
+                        {isDevelopmentBuild &&
+                          (contentEngineState === "not_configured" ||
+                            contentEngineState === "unavailable") && (
+                            <div className="diagnostic-grid__wide">
+                              <dt>{t("contentEngine")}</dt>
+                              <dd>{t("engineSetupHint")}</dd>
+                            </div>
+                          )}
+                        {agentStatus?.lastError && (
+                          <div className="diagnostic-grid__wide">
+                            <dt>{t("technicalError")}</dt>
+                            <dd>{agentStatus.lastError}</dd>
+                          </div>
+                        )}
+                      </dl>
+                    </details>
+                  </div>
                 </section>
 
-                <section className="console-panel scan-results" aria-labelledby="scan-result-title">
-                  <div className="panel-title scan-results__header">
-                    <div>
-                      <span>{t("lastScan")}</span>
-                      <h2 aria-live="polite" id="scan-result-title">
-                        {scanResultTitle(scanResult, t, scanIsDevelopmentDemo)}
-                      </h2>
-                    </div>
-                    <Icon name="shield" size={21} />
+                <section className="pane scan-results" aria-labelledby="scan-result-title">
+                  <p className="pane__title">
+                    {t(scanIsActive ? "currentScan" : "lastScan")}
+                    {lastScanTime && !scanIsActive && <span>{lastScanTime}</span>}
+                  </p>
+                  <div className="scan-results__header">
+                    <ToneIcon size={22} tone={scanIsActive ? "neutral" : lastScanTone} />
+                    <h2 aria-live="polite" id="scan-result-title">
+                      {scanIsActive
+                        ? t("waitingForResult")
+                        : lastScanTitle}
+                    </h2>
                   </div>
 
                   {activeScanPath && scanState !== "idle" && (
@@ -1457,6 +1716,10 @@ function App() {
                               : t("scanInProgress")}
                         </strong>
                         <div className="progress-line" aria-hidden="true"><span /></div>
+                        {scanStartedAt !== null && <ElapsedTime startedAt={scanStartedAt} t={t} />}
+                        {activeScanProgress?.currentPath && (
+                          <span className="scan-live-metrics">{t("scanLastReportedFile")}</span>
+                        )}
                         <code>{activeScanProgress?.currentPath ?? activeScanPath}</code>
                         {activeScanProgress && (
                           <span className="scan-live-metrics">
@@ -1482,11 +1745,28 @@ function App() {
                         {renderTechnicalError(scanError, t)}
                       </>
                     )}
-                    {scanState === "idle" && !scanError && !scanResult && (
-                      <div className="empty-result">
-                        <div className="empty-result__icon"><Icon name="scan" size={27} /></div>
-                        <strong>{t("noScanYet")}</strong>
-                        <p>{t("noScanDescription")}</p>
+                    {scanIsActive && (
+                      <div className="scan-waiting" data-testid="scan-waiting">
+                        {scanSteps}
+                        <p>{t("scanMayLeave")}</p>
+                      </div>
+                    )}
+                    {!scanIsActive && !scanError && !scanResult && (
+                      <div className="scan-waiting">
+                        {manualScanAvailable && <p>{t("noScanDescription")}</p>}
+                        {(manualScanAvailable || engineWillExamine) && (
+                          <section className="report-part">{scanSteps}</section>
+                        )}
+                        <section aria-labelledby="scan-classes-title" className="report-part">
+                          <h3 id="scan-classes-title">{t("coverageHeading")}</h3>
+                          <CoverageTable
+                            counts={null}
+                            hints
+                            labelledBy="scan-classes-title"
+                            language={language}
+                            t={t}
+                          />
+                        </section>
                       </div>
                     )}
                     {!scanError &&
@@ -1498,233 +1778,200 @@ function App() {
             </div>
           ) : activePage === "roadmap" ? (
             <div className="page page--roadmap">
-              <div className="page-heading roadmap-heading">
-                <span>{t("roadmapEyebrow")}</span>
+              <header className="pane page-summary">
                 <h1 id="roadmap-title" ref={roadmapTitleRef} tabIndex={-1}>
                   {t("roadmapTitle")}
                 </h1>
                 <p>{t("roadmapIntro")}</p>
-              </div>
+                <p>{t("roadmapTruthNote")}</p>
+              </header>
 
-              <div className="roadmap-workbench">
-                <section
-                  aria-label={t("roadmapEyebrow")}
-                  className="console-panel roadmap-phase-panel"
+              <section aria-labelledby="roadmap-phases-title" className="pane">
+                <h2 className="pane__title" id="roadmap-phases-title">{t("roadmapEyebrow")}</h2>
+                <div className="pane__body roadmap-phase-list">
+                  {roadmapPhases.map((phase) => {
+                    const isSelected = phase.id === selectedRoadmapPhase.id;
+                    return (
+                      <button
+                        aria-controls="roadmap-phase-detail"
+                        aria-pressed={isSelected}
+                        className={`roadmap-phase ${isSelected ? "roadmap-phase--selected" : ""}`}
+                        data-state={phase.state}
+                        key={phase.id}
+                        onClick={() => {
+                          setRoadmapPhase(phase.id);
+                          setRoadmapModule(null);
+                        }}
+                        type="button"
+                      >
+                        <PlanIcon state={phase.state} />
+                        <strong>{phase.id}</strong>
+                        <span>{t(phase.titleKey)}</span>
+                        <small>{t(roadmapPhaseStateKeys[phase.state])}</small>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="pane__footer muted">{t("roadmapSource")}</p>
+              </section>
+
+              <section
+                aria-labelledby={`roadmap-phase-${selectedRoadmapPhase.id}`}
+                aria-live="polite"
+                className="pane"
+                id="roadmap-phase-detail"
+              >
+                <h2
+                  className="pane__title"
+                  id={`roadmap-phase-${selectedRoadmapPhase.id}`}
+                  ref={roadmapPhaseTitleRef}
+                  tabIndex={-1}
                 >
-                  <div className="roadmap-phase-list">
-                    {roadmapPhases.map((phase) => {
-                      const isSelected = phase.id === selectedRoadmapPhase.id;
-                      return (
-                        <button
-                          aria-controls="roadmap-phase-detail"
-                          aria-pressed={isSelected}
-                          className={`roadmap-phase roadmap-phase--${phase.state} ${isSelected ? "roadmap-phase--selected" : ""}`}
-                          key={phase.id}
-                          onClick={() => {
-                            setRoadmapPhase(phase.id);
-                            setRoadmapModule(null);
-                          }}
-                          type="button"
-                        >
-                          <strong>{phase.id}</strong>
-                          <span>{t(phase.titleKey)}</span>
-                          <small>{t(roadmapPhaseStateKeys[phase.state])}</small>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <p className="roadmap-source">{t("roadmapSource")}</p>
-                </section>
-
-                <section
-                  aria-labelledby={`roadmap-phase-${selectedRoadmapPhase.id}`}
-                  aria-live="polite"
-                  className="console-panel roadmap-detail"
-                  id="roadmap-phase-detail"
-                >
-                  <header className="roadmap-detail__header">
-                    <div className="roadmap-detail__meta">
-                      <span>{selectedRoadmapPhase.id}</span>
-                      <strong className={`roadmap-status roadmap-status--${selectedRoadmapPhase.state}`}>
-                        {t(roadmapPhaseStateKeys[selectedRoadmapPhase.state])}
-                      </strong>
-                    </div>
-                    <h2
-                      id={`roadmap-phase-${selectedRoadmapPhase.id}`}
-                      ref={roadmapPhaseTitleRef}
-                      tabIndex={-1}
-                    >
-                      {t(selectedRoadmapPhase.titleKey)}
-                    </h2>
-                    <p>{t(selectedRoadmapPhase.summaryKey)}</p>
-                  </header>
-
-                  <dl className="roadmap-detail__facts">
+                  {selectedRoadmapPhase.id} · {t(selectedRoadmapPhase.titleKey)}
+                  <span>{t(roadmapPhaseStateKeys[selectedRoadmapPhase.state])}</span>
+                </h2>
+                <div className="pane__body">
+                  <p>{t(selectedRoadmapPhase.summaryKey)}</p>
+                  <dl className="roadmap-facts">
                     <div>
                       <dt>{t("roadmapDependencies")}</dt>
                       <dd>{t(selectedRoadmapPhase.dependencyKey)}</dd>
                     </div>
-                    <div className="roadmap-detail__gate">
+                    <div>
                       <dt>{t("roadmapCompletionGate")}</dt>
                       <dd>{t(selectedRoadmapPhase.gateKey)}</dd>
                     </div>
                   </dl>
-
-                  <div className="roadmap-related">
-                    <h3>{t("roadmapRelatedModules")}</h3>
-                    <div className="roadmap-module-grid">
-                      {selectedRoadmapModules.map((module) => (
-                        <article
-                          className={`roadmap-module roadmap-module--${module.state} ${roadmapModule === module.id ? "roadmap-module--selected" : ""}`}
-                          id={`roadmap-module-${module.id}`}
-                          key={module.id}
-                          tabIndex={roadmapModule === module.id ? -1 : undefined}
-                        >
-                          <div className="roadmap-module__icon">
-                            <Icon name={module.icon} size={18} />
-                          </div>
-                          <div className="roadmap-module__copy">
-                            <div>
-                              <span>{module.phaseId ?? "—"}</span>
-                              <small>{t(roadmapModuleStateKeys[module.state])}</small>
-                            </div>
-                            <h4>{t(module.nameKey)}</h4>
-                            <p>{t(module.descriptionKey)}</p>
-                          </div>
-                        </article>
-                      ))}
-                    </div>
+                  <h3>{t("roadmapRelatedModules")}</h3>
+                  <div className="area-module-grid">
+                    {selectedRoadmapModules.map((module) => (
+                      <ModuleRow
+                        heading="h4"
+                        id={`roadmap-module-${module.id}`}
+                        key={module.id}
+                        module={module}
+                        selected={roadmapModule === module.id}
+                        t={t}
+                      />
+                    ))}
                   </div>
-
-                  <div className="roadmap-truth-note">
-                    <Icon name="shield" size={17} />
-                    <p>{t("roadmapTruthNote")}</p>
-                  </div>
-                </section>
-              </div>
+                </div>
+              </section>
             </div>
           ) : selectedProductArea ? (
-            <div className={`page page--area page--area-${selectedProductArea.id}`}>
-              <div className="page-heading area-heading">
-                <span>{t("productAreaEyebrow")}</span>
-                <h1 id={`area-title-${selectedProductArea.id}`} ref={areaTitleRef} tabIndex={-1}>
-                  {t(selectedProductArea.nameKey)}
-                </h1>
-                <p>{t(selectedProductArea.descriptionKey)}</p>
-              </div>
-
+            <div className="page page--area">
               <section
                 aria-labelledby={`area-title-${selectedProductArea.id}`}
-                className={`console-panel area-workbench ${
-                  showAreaDatabaseFeedback ? "area-workbench--has-feedback" : ""
-                }`}
+                className="pane"
               >
-                <header className="area-workbench__header">
-                  <div className={`area-emblem area-emblem--${selectedProductArea.id}`}>
-                    <Icon name={selectedProductArea.icon} size={24} />
-                  </div>
-                  <div>
-                    <span>{t("productAreasEyebrow")}</span>
-                    <strong>
-                      {t("productAreaModuleCount", { count: selectedAreaModules.length })}
-                    </strong>
-                  </div>
-                  <button className="panel-link" onClick={() => openRoadmap()} type="button">
-                    {t("openRoadmap")}
-                    <Icon name="chevron" size={14} />
-                  </button>
-                </header>
-
-                {selectedProductArea.id === "intelligence" && (
-                  <div className="intelligence-boundary">
-                    <div className="intelligence-boundary__icon">
-                      <Icon name="sparkles" size={21} />
-                    </div>
-                    <div>
-                      <strong>{t("intelligenceBoundaryTitle")}</strong>
-                      <p>{t("intelligenceBoundaryDescription")}</p>
-                    </div>
-                    <span>M7 · {t("roadmapModulePlanned")}</span>
-                  </div>
-                )}
-
-                {showAreaDatabaseFeedback && (
-                  <div className="health-feedback area-feedback">
-                    {databaseActivation &&
-                      renderDatabaseActivation(databaseActivation, language, t)}
-                    {databaseError && (
-                      <>
-                        <p className="inline-error" role="alert">
-                          {t("databaseOperationFailed")}
-                        </p>
-                        {renderTechnicalError(databaseError, t)}
-                      </>
-                    )}
-                  </div>
-                )}
-
-                <div
-                  className={`area-module-grid area-module-grid--${selectedProductArea.id}`}
+                <h1
+                  className="pane__title"
+                  id={`area-title-${selectedProductArea.id}`}
+                  ref={areaTitleRef}
+                  tabIndex={-1}
                 >
-                  {selectedAreaModules.map((module) => (
-                    <article
-                      className={`area-module area-module--${module.state}`}
-                      data-state={module.state}
-                      key={module.id}
-                    >
-                      <div className="area-module__topline">
-                        <div className="area-module__icon">
-                          <Icon name={module.icon} size={22} />
-                        </div>
-                        <span className={`roadmap-status roadmap-status--${module.state}`}>
-                          {t(roadmapModuleStateKeys[module.state])}
-                        </span>
+                  {t(selectedProductArea.nameKey)}
+                  <span>{t("productAreaModuleCount", { count: selectedAreaModules.length })}</span>
+                </h1>
+                <div className="pane__body">
+                  <p className="muted">{t(selectedProductArea.descriptionKey)}</p>
+
+                  {selectedProductArea.id === "intelligence" && (
+                    <div className="notice intelligence-boundary">
+                      <ToneIcon name="planned" tone="neutral" />
+                      <div>
+                        <strong>{t("intelligenceBoundaryTitle")}</strong>
+                        <p>{t("intelligenceBoundaryDescription")}</p>
                       </div>
-                      <div className="area-module__copy">
-                        <small>{module.phaseId ?? "—"}</small>
-                        <h2>{t(module.nameKey)}</h2>
-                        <p>{t(module.descriptionKey)}</p>
+                      <span>M7 · {t("roadmapModulePlanned")}</span>
+                    </div>
+                  )}
+
+                  {showAreaDatabaseFeedback && (
+                    <div className="health-feedback">
+                      {databaseActivation &&
+                        renderDatabaseActivation(databaseActivation, language, t)}
+                      {databaseError && (
+                        <>
+                          <p className="inline-error" role="alert">
+                            {t("databaseOperationFailed")}
+                          </p>
+                          {renderTechnicalError(databaseError, t)}
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {[false, true].map((planned) => {
+                    const modules = selectedAreaModules.filter(
+                      (module) => isPlannedState(module.state) === planned,
+                    );
+                    if (modules.length === 0) return null;
+                    return (
+                      <div className="area-module-grid" key={String(planned)}>
+                        {planned && (
+                          <p className="area-module-grid__label">{t("roadmapNavigationGroup")}</p>
+                        )}
+                        {modules.map((module) => (
+                          <ModuleRow heading="h2" key={module.id} module={module} t={t}>
+                            <button
+                              className="secondary-action"
+                              disabled={
+                                module.id === "threat_database" &&
+                                (databaseState === "running" || scanState !== "idle")
+                              }
+                              onClick={() => runAreaModuleAction(module.id, module.phaseId)}
+                              type="button"
+                            >
+                              {module.id === "on_demand_scan"
+                                ? t("openScan")
+                                : module.id === "threat_database"
+                                  ? t(
+                                      databaseState === "running"
+                                        ? "databaseActivating"
+                                        : "selectDatabasePackage",
+                                    )
+                                  : t("viewRoadmapDetail")}
+                            </button>
+                          </ModuleRow>
+                        ))}
                       </div>
-                      <button
-                        className="area-module__action"
-                        disabled={
-                          module.id === "threat_database" &&
-                          (databaseState === "running" || scanState !== "idle")
-                        }
-                        onClick={() => runAreaModuleAction(module.id, module.phaseId)}
-                        type="button"
-                      >
-                        {module.id === "on_demand_scan"
-                          ? t("openScan")
-                          : module.id === "threat_database"
-                            ? t(
-                                databaseState === "running"
-                                  ? "databaseActivating"
-                                  : "selectDatabasePackage",
-                              )
-                            : t("viewRoadmapDetail")}
-                        <Icon name="chevron" size={14} />
-                      </button>
-                    </article>
-                  ))}
+                    );
+                  })}
+                </div>
+                <div className="pane__footer">
+                  <button className="secondary-action" onClick={() => openRoadmap()} type="button">
+                    {t("openRoadmap")}
+                  </button>
                 </div>
               </section>
             </div>
           ) : null}
         </div>
       </main>
+
+      <footer className="status-bar">
+        <StatusText state={engineReadiness}>
+          {t("engineClamav")}: {contentEngineText}
+        </StatusText>
+        <span aria-live="polite" role="status">
+          {scanIsActive
+            ? t(scanStatusKey)
+            : lastScanTime
+              ? `${t("lastScan")}: ${lastScanTime}`
+              : t("noScanYet")}
+        </span>
+        <span aria-label={t("buildMetadata")} className="build-metadata">
+          v{snapshot.appVersion} · {t("buildLabel")} {snapshot.buildId} ·{" "}
+          {formatReleaseChannel(snapshot.releaseChannel, t)} ·{" "}
+          {formatBuildProfile(snapshot.buildProfile, t)} · {formatPlatform(snapshot.platform)}
+        </span>
+      </footer>
     </div>
   );
 }
 
 type TranslateFn = (key: TranslationKey, variables?: Record<string, string | number>) => string;
-
-function databaseStatusTitle(status: DatabaseStatus | null, t: TranslateFn): string {
-  if (!status) return t("databaseChecking");
-  if (status.state === "active") return t("databaseActive");
-  if (status.state === "error") return t("databaseErrorTitle");
-  return t("databaseNotInstalled");
-}
 
 function renderDatabaseActivation(
   result: DatabaseActivationResult,
@@ -1773,35 +2020,125 @@ function renderDatabaseActivation(
   );
 }
 
+/** Findings and gaps stand side by side in the title: neither hides the other. */
+function headlineText(report: ScanReport, language: Language, t: TranslateFn): string {
+  const { kind, coverage, matchedFiles, atLeast } = scanHeadline(report);
+  if (kind === "no_files") return t("headlineNoFiles");
+  if (kind === "no_known_gap") return t("headlineNoKnownGap");
+  if (kind === "unverified") return t("headlineUnverified");
+  if (kind === "incomplete") return t("headlineIncomplete");
+  const finding = t(
+    atLeast
+      ? "headlineFindingAtLeast"
+      : matchedFiles === 1
+        ? "headlineFindingOne"
+        : "headlineFindingMany",
+    { count: matchedFiles.toLocaleString(language) },
+  );
+  if (coverage === "no_known_gap") return finding;
+  return `${finding}; ${t(
+    coverage === "incomplete" ? "headlineAlsoIncomplete" : "headlineAlsoUnverified",
+  )}`;
+}
+
 function scanResultTitle(
   result: ScanCommandResult | null,
+  language: Language,
   t: TranslateFn,
   developmentDemoActive: boolean,
 ): string {
   if (!result) return t("noScanYet");
   if (result.state === "cancelled_by_user") return t("scanCancelled");
   if (result.state === "timed_out") return t("scanTimedOut");
-  if (result.state === "agent_rejected") return t("scanRejected");
-  if (!result.report) return t("scanRejected");
-  const detectionCount = result.report?.detections.length ?? 0;
-  const incomplete =
-    (result.report?.issues.length ?? 0) > 0 || result.report?.reportTruncated === true;
-  if (developmentDemoActive) {
-    return detectionCount > 0
-      ? t(
-          detectionCount === 1
-            ? "developmentScanCompletedDetectionOne"
-            : "developmentScanCompletedDetectionMany",
-          { count: detectionCount },
-        )
-      : t(incomplete ? "scanCompletedIncomplete" : "developmentScanCompletedNoMatch");
+  if (result.state === "agent_rejected" || !result.report) return t("scanRejected");
+  const findingCount = result.report.findings.length;
+  if (developmentDemoActive && findingCount > 0) {
+    return t(
+      findingCount === 1
+        ? "developmentScanCompletedDetectionOne"
+        : "developmentScanCompletedDetectionMany",
+      { count: findingCount },
+    );
   }
-  return detectionCount > 0
-    ? t(
-        detectionCount === 1 ? "scanCompletedDetectionOne" : "scanCompletedDetectionMany",
-        { count: detectionCount },
-      )
-    : t(incomplete ? "scanCompletedIncomplete" : "scanCompletedNoKnownMatch");
+  if (developmentDemoActive && scanHeadline(result.report).coverage !== "incomplete") {
+    return t("developmentScanCompletedNoMatch");
+  }
+  return headlineText(result.report, language, t);
+}
+
+function scanTone(
+  result: ScanCommandResult | null,
+  scanError: string | null,
+  developmentDemo: boolean,
+): Tone {
+  if (scanError) return "warning";
+  if (!result || result.state === "cancelled_by_user") return "neutral";
+  if (!result.report) return "warning";
+  const { kind, coverage } = scanHeadline(result.report);
+  if (developmentDemo) {
+    return result.report.findings.length > 0 && coverage !== "incomplete" ? "neutral" : "warning";
+  }
+  if (kind === "finding") return "error";
+  if (kind === "no_files") return "neutral";
+  return coverage === "no_known_gap" ? "ready" : "warning";
+}
+
+/** The five classes with their counts; a dash stands where there is no result yet. */
+function CoverageTable({
+  counts,
+  findingCount,
+  findingTone = "error",
+  hints = false,
+  labelledBy,
+  language,
+  t,
+}: {
+  counts: ScanReport["coverageCounts"] | null;
+  findingCount?: number | null;
+  findingTone?: Tone;
+  hints?: boolean;
+  labelledBy: string;
+  language: Language;
+  t: TranslateFn;
+}) {
+  return (
+    <table aria-labelledby={labelledBy} className="coverage-table">
+      <tbody>
+        {coverageClasses.map(({ id, labelKey, hintKey }) => {
+          const count = counts?.[id] ?? 0;
+          const tone: Tone =
+            count === 0 || id === "structureVerified"
+              ? "neutral"
+              : id === "examined"
+                ? "ready"
+                : "warning";
+          return (
+            <tr
+              className={count === 0 ? "coverage-table__none" : undefined}
+              data-coverage={id}
+              key={id}
+            >
+              <th scope="row">
+                <ToneIcon name={count > 0 && tone === "neutral" ? "check" : undefined} tone={tone} />
+                {t(labelKey)}
+              </th>
+              {hints && <td>{t(hintKey)}</td>}
+              <td className="count">{counts ? count.toLocaleString(language) : "–"}</td>
+            </tr>
+          );
+        })}
+        {findingCount !== undefined && (
+          <tr className={findingCount ? undefined : "coverage-table__none"}>
+            <th scope="row">
+              <ToneIcon tone={findingCount ? findingTone : "neutral"} />
+              {t("detections")}
+            </th>
+            <td className="count">{findingCount?.toLocaleString(language) ?? "–"}</td>
+          </tr>
+        )}
+      </tbody>
+    </table>
+  );
 }
 
 function ScanResultView({
@@ -1853,6 +2190,7 @@ function ScanResultView({
   return (
     <CompletedScanReport
       databaseTrustMode={result.databaseTrustMode}
+      developmentFixture={result.developmentFixture}
       language={language}
       report={result.report}
       selectedPath={result.selectedPath}
@@ -1863,17 +2201,20 @@ function ScanResultView({
 
 function CompletedScanReport({
   databaseTrustMode,
+  developmentFixture,
   language,
   report,
   selectedPath,
   t,
 }: {
   databaseTrustMode: DatabaseTrustMode | null;
+  developmentFixture: boolean;
   language: Language;
   report: ScanReport;
   selectedPath: string | null;
   t: TranslateFn;
 }) {
+  const gaps = useMemo(() => groupCoverageIssues(report.coverageIssues), [report]);
   const [pagination, setPagination] = useState<ResultPaginationState>(() =>
     createResultPagination(report),
   );
@@ -1902,8 +2243,8 @@ function CompletedScanReport({
         : issueActionRef.current;
     const remaining =
       pagination.focusTarget === "detections"
-        ? remainingResultCount(pagination.visibleDetections, report.detections.length)
-        : remainingResultCount(pagination.visibleIssues, report.issues.length);
+        ? remainingResultCount(pagination.visibleDetections, report.findings.length)
+        : remainingResultCount(pagination.visibleIssues, gaps.length);
     if (remaining === 0) {
       statusTarget?.focus({ preventScroll: true });
       statusTarget?.scrollIntoView({ block: "nearest" });
@@ -1913,12 +2254,12 @@ function CompletedScanReport({
     setPagination((current) =>
       current.report === report ? { ...current, focusTarget: null } : current,
     );
-  }, [pagination.focusTarget, pagination.report, report]);
+  }, [gaps, pagination.focusTarget, pagination.report, report]);
 
   const revealMore = (kind: ResultListKind) => {
     setPagination((current) => {
       const active = current.report === report ? current : createResultPagination(report);
-      const total = kind === "detections" ? report.detections.length : report.issues.length;
+      const total = kind === "detections" ? report.findings.length : gaps.length;
       const visible =
         kind === "detections" ? active.visibleDetections : active.visibleIssues;
       const next = nextVisibleResultCount(visible, total);
@@ -1943,14 +2284,13 @@ function CompletedScanReport({
     Number.isSafeInteger(report.signatureCount) &&
     report.signatureCount > 0;
   const developmentDemoScan =
-    databaseTrustMode === "development_demo" && hasDatabaseIdentity;
+    developmentFixture && databaseTrustMode === "development_demo" && hasDatabaseIdentity;
+  const headline = scanHeadline(report);
+  const matchedNames = [...new Set(report.findings.map((finding) => finding.path))].map(fileName);
+  const contentEngineReport = report.engines.find((engine) => engine.id === "clamav");
   return (
     <div className="scan-result">
-      <div className="path-row">
-        <span>{t("path")}</span>
-        <code>{selectedPath ?? report.target}</code>
-      </div>
-      {developmentDemoScan && (
+      {developmentDemoScan ? (
         <p
           className="inline-warning"
           data-testid="development-result-boundary"
@@ -1958,140 +2298,257 @@ function CompletedScanReport({
         >
           {t("developmentResultBoundary")}
         </p>
+      ) : (
+        <div className="result-verdict" data-headline={headline.kind} data-testid="scan-verdict">
+          {headline.kind === "finding" && (
+            <p className="notice">
+              <ToneIcon tone="error" />
+              <span>
+                <strong>
+                  {matchedNames.slice(0, 3).join(", ")}
+                  {matchedNames.length > 3 && " …"}
+                </strong>
+                {t("verdictFinding")}
+              </span>
+            </p>
+          )}
+          {headline.kind === "no_files" ? (
+            <p className="notice">
+              <ToneIcon tone="neutral" />
+              <span>{t("verdictNoFiles")}</span>
+            </p>
+          ) : headline.coverage !== "no_known_gap" ? (
+            <p className="notice">
+              <ToneIcon tone="warning" />
+              <span>
+                {t(headline.coverage === "incomplete" ? "verdictIncomplete" : "verdictUnverified")}
+              </span>
+            </p>
+          ) : (
+            headline.kind === "no_known_gap" && (
+              <p className="notice">
+                <ToneIcon tone="ready" />
+                <span>{t("noKnownMatchDescription")}</span>
+              </p>
+            )
+          )}
+        </div>
       )}
-      {hasDatabaseIdentity && databaseTrustMode && (
-        <details
-          className="diagnostic-details scan-result-provenance"
-          data-testid="scan-result-provenance"
-          data-trust-mode={databaseTrustMode}
-        >
-          <summary>{t("technicalDetails")}</summary>
-          <dl className="diagnostic-grid">
-            <div>
-              <dt>{t("databaseTrust")}</dt>
-              <dd data-testid="scan-result-trust-mode">
-                {formatDatabaseTrustMode(databaseTrustMode, t)}
-              </dd>
-            </div>
-            <div>
-              <dt>{t("databaseVersion")}</dt>
-              <dd data-testid="scan-result-database-version">{report.databaseVersion}</dd>
-            </div>
-            <div>
-              <dt>{t("releaseSequence")}</dt>
-              <dd data-testid="scan-result-release-sequence">
-                {report.databaseReleaseSequence?.toLocaleString(language)}
-              </dd>
-            </div>
-            <div>
-              <dt>{t("activeSignatures")}</dt>
-              <dd data-testid="scan-result-signature-count">
-                {report.signatureCount.toLocaleString(language)}
-              </dd>
-            </div>
-            <div className="diagnostic-grid__wide">
-              <dt>{t("databasePackageDigest")}</dt>
-              <dd>
-                <code data-testid="scan-result-package-sha256">
-                  {report.databasePackageSha256}
-                </code>
-              </dd>
-            </div>
-          </dl>
-        </details>
-      )}
-      <div className="scan-stats">
-        <div>
-          <strong>{report.filesSeen.toLocaleString(language)}</strong>
-          <span>{t("filesSeen")}</span>
-        </div>
-        <div>
-          <strong>{report.filesScanned.toLocaleString(language)}</strong>
-          <span>{t("filesScanned")}</span>
-        </div>
-        <div>
-          <strong>{formatBytes(report.bytesScanned, language)}</strong>
-          <span>{t("bytesScanned")}</span>
-        </div>
+      <div className="path-row">
+        <span>{t("path")}</span>
+        <code>{selectedPath ?? report.target}</code>
       </div>
       {report.reportTruncated && <p className="inline-warning" role="status">{t("reportTruncated")}</p>}
-      {report.detections.length > 0 ? (
-        <div className="result-list result-list--danger">
-          <strong id="scan-result-detections-heading">{t("detections")}</strong>
-          <div
-            aria-labelledby="scan-result-detections-heading"
-            className="result-list__entries"
-            id="scan-result-detections-list"
-            role="list"
-          >
-            {report.detections
-              .slice(0, activePagination.visibleDetections)
-              .map((detection, index) => (
-                <article
-                  data-result-index={index}
-                  key={`${detection.path}-${detection.signatureId}`}
-                  role="listitem"
-                >
-                  <span>{detection.threatName}</span>
-                  <code>{detection.path}</code>
-                  <code>{detection.sha256}</code>
+
+      <section aria-labelledby="scan-coverage-title" className="report-part">
+        <h3 id="scan-coverage-title">{t("coverageHeading")}</h3>
+        <p className="report-part__summary" data-testid="scan-coverage-summary">
+          {t("coverageSummary", {
+            examined: report.coverageCounts.examined.toLocaleString(language),
+            total: report.filesSeen.toLocaleString(language),
+          })}
+        </p>
+        <CoverageTable
+          counts={report.coverageCounts}
+          hints
+          labelledBy="scan-coverage-title"
+          language={language}
+          t={t}
+        />
+        {contentEngineReport && contentEngineReport.status !== "ran" && (
+          <p className="inline-warning">
+            {contentEngineReport.status === "not_configured"
+              ? t("coverageEngineNotConfigured")
+              : t("coverageEngineProblem", {
+                  engine: t("engineClamav"),
+                  status: t(engineStatusKeys[contentEngineReport.status] ?? "unknownValue"),
+                })}
+          </p>
+        )}
+        {gaps.length > 0 && (
+          <div className="result-list">
+            <strong id="scan-result-issues-heading">{t("issues")}</strong>
+            <div
+              aria-labelledby="scan-result-issues-heading"
+              className="result-list__entries"
+              id="scan-result-issues-list"
+              role="list"
+            >
+              {gaps.slice(0, activePagination.visibleIssues).map((gap, index) => (
+                <article className="gap" data-result-index={index} key={gap.path} role="listitem">
+                  <ToneIcon tone="warning" />
+                  <strong>{fileName(gap.path)}</strong>
+                  <div>
+                    {gap.reasons.map(({ code, sources }) => (
+                      <p key={code}>
+                        {scanIssueLabel(code, t)}{" "}
+                        <small>
+                          {t("noticedBy", {
+                            sources: sources
+                              .map((source) => t(coverageSourceKeys[source] ?? "unknownValue"))
+                              .join(", "),
+                          })}
+                        </small>
+                      </p>
+                    ))}
+                    <code>{gap.path}</code>
+                  </div>
                 </article>
               ))}
+            </div>
+            <ResultPager
+              actionRef={issueActionRef}
+              kind="issues"
+              listId="scan-result-issues-list"
+              onShowMore={() => revealMore("issues")}
+              statusRef={issueStatusRef}
+              t={t}
+              totalCount={gaps.length}
+              visibleCount={activePagination.visibleIssues}
+            />
           </div>
-          <ResultPager
-            actionRef={detectionActionRef}
-            kind="detections"
-            listId="scan-result-detections-list"
-            onShowMore={() => revealMore("detections")}
-            statusRef={detectionStatusRef}
-            t={t}
-            totalCount={report.detections.length}
-            visibleCount={activePagination.visibleDetections}
-          />
+        )}
+        {report.coverageCounts.coverageUnverified > 0 && (
+          <p className="report-part__note">{t("coverageUnlistedNote")}</p>
+        )}
+      </section>
+
+      <section aria-labelledby="scan-result-detections-heading" className="report-part">
+        <h3 id="scan-result-detections-heading">{t("findingsHeading")}</h3>
+        {report.findings.length > 0 ? (
+          <div className="result-list result-list--danger">
+            <div
+              aria-labelledby="scan-result-detections-heading"
+              className="result-list__entries"
+              id="scan-result-detections-list"
+              role="list"
+            >
+              {report.findings
+                .slice(0, activePagination.visibleDetections)
+                .map((finding, index) => (
+                  <article
+                    className="finding"
+                    data-result-index={index}
+                    key={`${finding.path}-${finding.engineId}-${finding.ruleName}`}
+                    role="listitem"
+                  >
+                    <ToneIcon tone={developmentDemoScan ? "neutral" : "error"} />
+                    <div>
+                      <strong>{fileName(finding.path)}</strong>
+                      <code>{finding.path}</code>
+                      <dl className="fact-list">
+                        <div>
+                          <dt>{t("findingRule")}</dt>
+                          <dd><span>{finding.ruleName}</span></dd>
+                        </div>
+                        <div>
+                          <dt>{t("findingEngine")}</dt>
+                          <dd>{t(engineNameKeys[finding.engineId])}</dd>
+                        </div>
+                        <div>
+                          <dt>SHA-256</dt>
+                          <dd><code>{finding.sha256}</code></dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </article>
+                ))}
+            </div>
+            <ResultPager
+              actionRef={detectionActionRef}
+              kind="detections"
+              listId="scan-result-detections-list"
+              onShowMore={() => revealMore("detections")}
+              statusRef={detectionStatusRef}
+              t={t}
+              totalCount={report.findings.length}
+              visibleCount={activePagination.visibleDetections}
+            />
+          </div>
+        ) : (
+          <p className="report-part__note">
+            {t(
+              developmentDemoScan
+                ? "developmentDemoNoMatchDescription"
+                : "noKnownMatchDescription",
+            )}
+          </p>
+        )}
+      </section>
+
+      <section aria-labelledby="scan-action-title" className="report-part">
+        <h3 id="scan-action-title">{t("actionHeading")}</h3>
+        <div className="notice">
+          <ToneIcon tone="neutral" />
+          <p data-testid="scan-action-statement">{t("actionReportOnly")}</p>
         </div>
-      ) : report.issues.length > 0 || report.reportTruncated ? (
-        <p className="inline-warning" role="status">{t("noKnownMatchIncompleteDescription")}</p>
-      ) : (
-        <p className="inline-success" role="status">
-          {t(
-            developmentDemoScan
-              ? "developmentDemoNoMatchDescription"
-              : "noKnownMatchDescription",
+      </section>
+
+      <details
+        className="diagnostic-details scan-result-provenance"
+        data-testid="scan-result-provenance"
+        data-trust-mode={databaseTrustMode ?? undefined}
+      >
+        <summary>{t("examinedByHeading")}</summary>
+        <dl className="diagnostic-grid">
+          {report.engines.map((engine) => (
+            <div className="diagnostic-grid__wide" data-engine={engine.id} key={engine.id}>
+              <dt>{t(engineNameKeys[engine.id])}</dt>
+              <dd>
+                {t(engineStatusKeys[engine.status] ?? "unknownValue")}
+                {engine.programVersion &&
+                  ` · ${t("engineVersion", { version: engine.programVersion })}`}
+                {engine.id === "nazar-hash" &&
+                  report.signatureCount === 0 &&
+                  ` · ${t("hashEngineNoRecords")}`}
+                <SignatureSourceList sources={engine.signatureSources} t={t} />
+              </dd>
+            </div>
+          ))}
+          <div>
+            <dt>{t("filesScanned")}</dt>
+            <dd>{report.filesScanned.toLocaleString(language)}</dd>
+          </div>
+          <div>
+            <dt>{t("bytesScanned")}</dt>
+            <dd>{formatBytes(report.bytesScanned, language)}</dd>
+          </div>
+          {hasDatabaseIdentity && databaseTrustMode && (
+            <>
+              <div>
+                <dt>{t("databaseTrust")}</dt>
+                <dd data-testid="scan-result-trust-mode">
+                  {formatDatabaseTrustMode(databaseTrustMode, t)}
+                </dd>
+              </div>
+              <div>
+                <dt>{t("databaseVersion")}</dt>
+                <dd data-testid="scan-result-database-version">{report.databaseVersion}</dd>
+              </div>
+              <div>
+                <dt>{t("releaseSequence")}</dt>
+                <dd data-testid="scan-result-release-sequence">
+                  {report.databaseReleaseSequence?.toLocaleString(language)}
+                </dd>
+              </div>
+              <div>
+                <dt>{t("activeSignatures")}</dt>
+                <dd data-testid="scan-result-signature-count">
+                  {report.signatureCount.toLocaleString(language)}
+                </dd>
+              </div>
+              <div className="diagnostic-grid__wide">
+                <dt>{t("databasePackageDigest")}</dt>
+                <dd>
+                  <code data-testid="scan-result-package-sha256">
+                    {report.databasePackageSha256}
+                  </code>
+                </dd>
+              </div>
+            </>
           )}
-        </p>
-      )}
-      {report.issues.length > 0 && (
-        <div className="result-list">
-          <strong id="scan-result-issues-heading">{t("issues")}</strong>
-          <div
-            aria-labelledby="scan-result-issues-heading"
-            className="result-list__entries"
-            id="scan-result-issues-list"
-            role="list"
-          >
-            {report.issues.slice(0, activePagination.visibleIssues).map((issue, index) => (
-              <article
-                data-result-index={index}
-                key={`${issue.path}-${issue.code}`}
-                role="listitem"
-              >
-                <span>{scanIssueLabel(issue.code, t)}</span>
-                <code>{issue.path}</code>
-              </article>
-            ))}
-          </div>
-          <ResultPager
-            actionRef={issueActionRef}
-            kind="issues"
-            listId="scan-result-issues-list"
-            onShowMore={() => revealMore("issues")}
-            statusRef={issueStatusRef}
-            t={t}
-            totalCount={report.issues.length}
-            visibleCount={activePagination.visibleIssues}
-          />
-        </div>
-      )}
+        </dl>
+      </details>
     </div>
   );
 }
@@ -2099,8 +2556,8 @@ function CompletedScanReport({
 function createResultPagination(report: ScanReport): ResultPaginationState {
   return {
     report,
-    visibleDetections: initialVisibleResultCount(report.detections.length),
-    visibleIssues: initialVisibleResultCount(report.issues.length),
+    visibleDetections: initialVisibleResultCount(report.findings.length),
+    visibleIssues: initialVisibleResultCount(groupCoverageIssues(report.coverageIssues).length),
     focusTarget: null,
   };
 }
@@ -2171,16 +2628,53 @@ function ResultPager({
   );
 }
 
-const scanIssueTranslationKeys: Record<ScanIssueCode, TranslationKey> = {
-  depth_limit_reached: "issueDepthLimitReached",
-  entry_unavailable: "issueEntryUnavailable",
-  file_changed: "issueFileChanged",
-  file_too_large: "issueFileTooLarge",
-  file_unavailable: "issueFileUnavailable",
-  link_or_reparse_point_skipped: "issueLinkOrReparsePointSkipped",
-  metadata_unavailable: "issueMetadataUnavailable",
-  unsupported_file_type: "issueUnsupportedFileType",
-};
+function ElapsedTime({ startedAt, t }: { startedAt: number; t: TranslateFn }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(interval);
+  }, []);
+  const total = Math.max(0, Math.floor((now - startedAt) / 1_000));
+  const minutes = Math.floor(total / 60);
+  return (
+    <span className="scan-live-metrics" data-testid="scan-elapsed">
+      {minutes === 0
+        ? t("scanElapsedSeconds", { seconds: total })
+        : t("scanElapsedMinutes", { minutes, seconds: total % 60 })}
+    </span>
+  );
+}
+
+function SignatureSourceList({ sources, t }: { sources: SignatureSource[]; t: TranslateFn }) {
+  if (sources.length === 0) return null;
+  return (
+    <ul className="signature-sources">
+      {sources.map(({ name, identity }) => (
+        <li key={name}>
+          <span>{name}</span>{" "}
+          {identity.startsWith("version:") ? (
+            t("signatureVersion", { version: identity.slice("version:".length) })
+          ) : (
+            <code>{identity}</code>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function renderEngineError(message: string | null, t: TranslateFn): ReactNode {
+  return message ? (
+    <>
+      <p className="inline-error" role="alert">{t("engineRecheckFailed")}</p>
+      {renderTechnicalError(message, t)}
+    </>
+  ) : null;
+}
+
+function fileName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+}
 
 const agentErrorTranslationKeys: Record<AgentErrorCode, TranslationKey> = {
   agent_busy: "errorAgentBusy",
@@ -2195,8 +2689,8 @@ const agentErrorTranslationKeys: Record<AgentErrorCode, TranslationKey> = {
   scan_timed_out: "errorScanTimedOut",
 };
 
-function scanIssueLabel(code: ScanIssueCode, t: TranslateFn): string {
-  return t(scanIssueTranslationKeys[code] ?? "issueUnknown");
+function scanIssueLabel(code: CoverageIssueCode, t: TranslateFn): string {
+  return t(coverageIssueKeys[code] ?? "issueUnknown");
 }
 
 function agentErrorLabel(code: AgentErrorCode, t: TranslateFn): string {

@@ -1,15 +1,20 @@
+mod content_engine;
+mod examination;
+#[cfg(test)]
+mod scan_tests;
+
+use content_engine::{ContentEngine, check_control};
+use examination::Examination;
 use interprocess::local_socket::{
     GenericNamespaced, Listener, ListenerOptions, Stream, prelude::*,
 };
-use nazar_core::{
-    CancellationToken, ScanError, ScanIssueCode as CoreScanIssueCode, ScanLimits, Scanner,
-};
+use nazar_core::{CancellationToken, ScanError, ScanLimits, Scanner};
 use nazar_protocol::{
-    AgentRequest, AgentResponse, CancelScanRequest, CancellationResponse, DetectionResponse,
-    ErrorCode, ErrorResponse, HealthResponse, MAX_PATH_BYTES, MAX_SCAN_DURATION_MS,
+    AgentRequest, AgentResponse, CancelScanRequest, CancellationResponse, EngineId, EngineReport,
+    EngineStatus, ErrorCode, ErrorResponse, HealthResponse, MAX_PATH_BYTES, MAX_SCAN_DURATION_MS,
     PROTOCOL_VERSION, ProtocolError, RequestEnvelope, ResponseEnvelope, SESSION_TOKEN_HEX_BYTES,
-    ScanIssueCode, ScanIssueResponse, ScanPathRequest, ScanProgressResponse, ScanReportResponse,
-    decode_request, read_frame, write_frame,
+    ScanPathRequest, ScanProgressResponse, SignatureSourceResponse, decode_request, read_frame,
+    write_frame,
 };
 use nazar_threat_db::{
     ExactHashDatabase, PackageVerifier, StoreError, ThreatDatabaseStore, VerifiedDatabase,
@@ -17,7 +22,10 @@ use nazar_threat_db::{
 use std::collections::HashMap;
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    mpsc::{self, RecvTimeoutError},
+};
 use std::{
     thread,
     time::{Duration, Instant},
@@ -35,6 +43,9 @@ const INVALID_REQUEST_ID: &str = "invalid";
 const MAX_ENDPOINT_BYTES: usize = 120;
 const MAX_ACTIVE_SCANS: usize = 2;
 const PROGRESS_EVENT_INTERVAL: Duration = Duration::from_millis(100);
+/// While the files are examined the last progress is repeated, because the content engine is
+/// silent while it loads its signatures and the desktop gives up after 10 seconds without news.
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Error)]
 pub enum AgentError {
@@ -67,6 +78,8 @@ pub struct AgentSession {
     expected_token: String,
     database_identity: DatabaseIdentity,
     scanner: Scanner<Arc<ExactHashDatabase>>,
+    max_reported_entries: usize,
+    content_engine: ContentEngine,
     active_scans: Arc<Mutex<HashMap<String, CancellationToken>>>,
 }
 
@@ -122,20 +135,26 @@ impl AgentSession {
             signature_count: summary.signature_count,
         };
         let database = Arc::new(database);
-        let scanner = Scanner::new(
-            Arc::clone(&database),
-            ScanLimits {
-                max_duration_ms: MAX_SCAN_DURATION_MS,
-                ..ScanLimits::default()
-            },
-        )
-        .map_err(|_| AgentError::InvalidScanConfiguration)?;
+        let limits = ScanLimits {
+            max_duration_ms: MAX_SCAN_DURATION_MS,
+            ..ScanLimits::default()
+        };
+        let max_reported_entries = limits.max_reported_entries;
+        let scanner = Scanner::new(Arc::clone(&database), limits)
+            .map_err(|_| AgentError::InvalidScanConfiguration)?;
         Ok(Self {
             expected_token,
             database_identity,
             scanner,
+            max_reported_entries,
+            content_engine: ContentEngine::not_configured(),
             active_scans: Arc::new(Mutex::new(HashMap::new())),
         })
+    }
+
+    fn with_content_engine(mut self, content_engine: ContentEngine) -> Self {
+        self.content_engine = content_engine;
+        self
     }
 
     pub fn handle(&self, request: RequestEnvelope) -> ResponseEnvelope {
@@ -177,6 +196,7 @@ impl AgentSession {
                     database_release_sequence: self.database_identity.release_sequence,
                     database_package_sha256: self.database_identity.package_sha256.clone(),
                     signature_count: self.database_identity.signature_count,
+                    content_engine: self.content_engine.health(),
                 }),
             },
             AgentRequest::ScanPath(scan) => self.scan_path(request_id, scan, &mut progress),
@@ -222,7 +242,7 @@ impl AgentSession {
         let mut last_progress_event = Some(Instant::now());
         let mut final_progress = None;
         let remaining = deadline.saturating_duration_since(Instant::now());
-        let mut result = self.scanner.scan_path_with_progress_for(
+        let walked = self.scanner.scan_path_with_progress_for(
             Path::new(&scan.path),
             &cancellation,
             remaining,
@@ -245,29 +265,39 @@ impl AgentSession {
                 progress(update);
             },
         );
-        if let Some(update) = final_progress {
-            progress(update);
+        if let Some(update) = &final_progress {
+            progress(update.clone());
         }
-        if result.is_ok() {
-            if cancellation.is_cancelled() {
-                result = Err(ScanError::Cancelled);
-            } else if Instant::now() >= deadline {
-                result = Err(ScanError::TimedOut);
-            }
-        }
+        let result = walked
+            .map_err(|error| scan_error_code(&error))
+            .and_then(|walked| {
+                let current_path = Mutex::new(None);
+                let examination = Examination {
+                    request_id: &request_id,
+                    database: &self.database_identity,
+                    content_engine: &self.content_engine,
+                    cancellation: &cancellation,
+                    deadline,
+                    max_reported_entries: self.max_reported_entries,
+                    on_file: &|path| {
+                        *current_path.lock().unwrap_or_else(PoisonError::into_inner) =
+                            Some(display_path(path));
+                    },
+                };
+                let heartbeat = || {
+                    if let Some(mut update) = final_progress.clone() {
+                        let path = current_path.lock().unwrap_or_else(PoisonError::into_inner);
+                        update.current_path = path.clone().or(update.current_path);
+                        drop(path);
+                        progress(update);
+                    }
+                };
+                run_with_heartbeat(|| examination.run(walked), heartbeat)?
+            })
+            .and_then(|response| check_control(&cancellation, deadline).map(|()| response));
         self.unregister_scan(&scan.scan_id);
 
-        match result {
-            Ok(report) => ResponseEnvelope {
-                protocol_version: PROTOCOL_VERSION,
-                request_id,
-                response: AgentResponse::ScanCompleted(scan_report_response(
-                    report,
-                    &self.database_identity,
-                )),
-            },
-            Err(error) => error_response(request_id, scan_error_code(&error)),
-        }
+        result.unwrap_or_else(|code| error_response(request_id, code))
     }
 
     fn cancel_scan(&self, request_id: String, cancel: CancelScanRequest) -> ResponseEnvelope {
@@ -316,9 +346,30 @@ impl AgentSession {
     }
 }
 
+/// Runs `work` on its own thread and calls `heartbeat` regularly on this one until it ends.
+fn run_with_heartbeat<T: Send>(
+    work: impl FnOnce() -> T + Send,
+    mut heartbeat: impl FnMut(),
+) -> Result<T, ErrorCode> {
+    thread::scope(|scope| {
+        let (running, ended) = mpsc::channel::<()>();
+        let worker = thread::Builder::new()
+            .name("nazar-examination".to_owned())
+            .spawn_scoped(scope, move || {
+                // Dropped at the end of the work, also by a panic.
+                let _running = running;
+                work()
+            })
+            .map_err(|_| ErrorCode::ScanFailed)?;
+        while let Err(RecvTimeoutError::Timeout) = ended.recv_timeout(HEARTBEAT_INTERVAL) {
+            heartbeat();
+        }
+        worker.join().map_err(|_| ErrorCode::ScanFailed)
+    })
+}
+
 pub fn serve(endpoint: &str, session_token: String) -> Result<(), AgentError> {
-    let session = Arc::new(AgentSession::new(session_token)?);
-    serve_session(endpoint, session)
+    serve_session(endpoint, AgentSession::new(session_token)?)
 }
 
 pub fn serve_with_database_store(
@@ -333,15 +384,17 @@ pub fn serve_with_database_store(
         public_key_hex,
         expected_package_sha256,
     )?;
-    let session = Arc::new(match database {
+    let session = match database {
         Some(verified) => AgentSession::with_verified_database(session_token, verified)?,
         None => AgentSession::new(session_token)?,
-    });
+    };
     serve_session(endpoint, session)
 }
 
-fn serve_session(endpoint: &str, session: Arc<AgentSession>) -> Result<(), AgentError> {
+fn serve_session(endpoint: &str, session: AgentSession) -> Result<(), AgentError> {
     let listener = create_listener(endpoint)?;
+    // The check of the engine goes on in the background, so health is answered at once.
+    let session = Arc::new(session.with_content_engine(ContentEngine::from_environment()));
 
     loop {
         let stream = listener.accept()?;
@@ -638,60 +691,29 @@ fn scan_error_code(error: &ScanError) -> ErrorCode {
         ScanError::FileLimitExceeded { .. } | ScanError::FileTooLarge { .. } => {
             ErrorCode::ScanLimitExceeded
         }
-        ScanError::RootLinkOrReparsePoint | ScanError::UnsupportedRootType => {
-            ErrorCode::InvalidPath
-        }
+        ScanError::RootLinkOrReparsePoint
+        | ScanError::UnsupportedRootPath
+        | ScanError::UnsupportedRootType => ErrorCode::InvalidPath,
         ScanError::FileChanged | ScanError::InvalidLimits | ScanError::Io { .. } => {
             ErrorCode::ScanFailed
         }
     }
 }
 
-fn scan_report_response(
-    report: nazar_core::ScanReport,
-    database_identity: &DatabaseIdentity,
-) -> ScanReportResponse {
-    ScanReportResponse {
-        target: display_path(&report.target),
-        database_version: database_identity.version.clone(),
-        database_release_sequence: database_identity.release_sequence,
-        database_package_sha256: database_identity.package_sha256.clone(),
-        signature_count: database_identity.signature_count,
-        files_seen: report.files_seen,
-        files_scanned: report.files_scanned,
-        bytes_scanned: report.bytes_scanned,
-        detections: report
-            .detections
-            .into_iter()
-            .map(|detection| DetectionResponse {
-                path: display_path(&detection.path),
-                sha256: detection.sha256,
-                signature_id: detection.threat.signature_id,
-                threat_name: detection.threat.threat_name,
+/// The exact-hash engine always runs; the walker reads and looks up every file.
+fn hash_engine_report(database_identity: &DatabaseIdentity) -> EngineReport {
+    EngineReport {
+        id: EngineId::NazarHash,
+        program_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
+        signature_sources: database_identity
+            .package_sha256
+            .iter()
+            .map(|digest| SignatureSourceResponse {
+                name: "etdb".to_owned(),
+                identity: format!("sha256:{digest}"),
             })
             .collect(),
-        issues: report
-            .issues
-            .into_iter()
-            .map(|issue| ScanIssueResponse {
-                path: display_path(&issue.path),
-                code: scan_issue_code(issue.code),
-            })
-            .collect(),
-        report_truncated: report.report_truncated,
-    }
-}
-
-fn scan_issue_code(code: CoreScanIssueCode) -> ScanIssueCode {
-    match code {
-        CoreScanIssueCode::DepthLimitReached => ScanIssueCode::DepthLimitReached,
-        CoreScanIssueCode::EntryUnavailable => ScanIssueCode::EntryUnavailable,
-        CoreScanIssueCode::FileChanged => ScanIssueCode::FileChanged,
-        CoreScanIssueCode::FileTooLarge => ScanIssueCode::FileTooLarge,
-        CoreScanIssueCode::FileUnavailable => ScanIssueCode::FileUnavailable,
-        CoreScanIssueCode::LinkOrReparsePointSkipped => ScanIssueCode::LinkOrReparsePointSkipped,
-        CoreScanIssueCode::MetadataUnavailable => ScanIssueCode::MetadataUnavailable,
-        CoreScanIssueCode::UnsupportedFileType => ScanIssueCode::UnsupportedFileType,
+        status: EngineStatus::Ran,
     }
 }
 
@@ -808,12 +830,13 @@ mod tests {
     #[test]
     fn unsupported_protocol_is_rejected() {
         let session = AgentSession::new(TOKEN.to_owned()).expect("token should be valid");
-        let response = session.handle(request(TOKEN, PROTOCOL_VERSION + 1));
-
-        assert!(matches!(
-            response.response,
-            AgentResponse::Error(error) if error.code == ErrorCode::UnsupportedProtocol
-        ));
+        for version in [5, PROTOCOL_VERSION + 1] {
+            let response = session.handle(request(TOKEN, version));
+            assert!(matches!(
+                response.response,
+                AgentResponse::Error(error) if error.code == ErrorCode::UnsupportedProtocol
+            ));
+        }
     }
 
     #[test]
@@ -963,7 +986,7 @@ mod tests {
 
         assert!(matches!(
             response.response,
-            AgentResponse::ScanCompleted(report) if report.detections.len() == 1
+            AgentResponse::ScanCompleted(report) if report.findings.len() == 1
         ));
     }
 
@@ -1027,8 +1050,8 @@ mod tests {
         assert!(matches!(
             response.response,
             AgentResponse::ScanCompleted(report)
-                if report.detections.len() == 1
-                    && report.detections[0].threat_name == "Development.Sample.Detection"
+                if report.findings.len() == 1
+                    && report.findings[0].rule_name == "Development.Sample.Detection"
                     && report.database_version.as_deref() == Some("development-sample-1")
                     && report.database_release_sequence == Some(expected_release_sequence)
                     && report.database_package_sha256.as_deref()

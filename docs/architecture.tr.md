@@ -34,16 +34,35 @@ bu otoritenin trust root veya store yolunu seçemez. Masaüstü şu anda önizle
 oturuma özel rastgele anahtar ve beklenen süreç kimliği ile bağlanır.
 
 Agent başlatılırken doğrulanmış veritabanının değişmez kimlik özetini tutar. Sağlık
-yanıtı ile tamamlanan IPC v4 tarama raporları aynı sürüm, imza sayısı, yayın sırası ve
+yanıtı ile tamamlanan IPC v6 tarama raporları aynı sürüm, imza sayısı, yayın sırası ve
 kesin paket SHA-256 değerini bildirir. Bir taramayı hangi veritabanının yaptığına ilişkin
 yetkili kayıt frontend durum kopyası değil, tamamlanan rapordur. Bu izlenebilirlik,
 zararsız geliştirme fixture'ını malware kapsamına veya etkin uç nokta korumasına
 dönüştürmez.
 
+### Tarama motoru sınırı
+
+Agent'ın harici bir tarama motorunu çalıştırdığı `nazar-engine` crate'idir. Hangi dosyaların
+taranacağına Agent karar verir; motor yalnız bu listeyi alır ve tek bir tarama süresince ayrı,
+sınırlandırılmış bir süreç olarak çalışır. İlk motor ClamAV'dır ve Nazar'ın içine bağlanmaz. Bir
+çalışma ancak listedeki her dosyanın sonucu varsa ve motor düzgün bitmişse tam sayılır. Bu parça
+yalnız geliştirme içindir: hiçbir motor dağıtılmaz ve ClamAV bugün yalnız Windows'ta
+kullanılabilir. Ayrıntılar [tarama motorunun bağlanması](engine-integration.tr.md) belgesindedir.
+
+### Kapsam denetleyicisi
+
+Agent'ın kapsayıcı dosyaları tanıdığı ve ZIP arşivlerinin yapısını onları açmadan denetlediği
+`nazar-coverage` crate'idir. Motorun "OK" demesi her şeyin incelendiğini kanıtlamadığı için
+vardır. İçeriği değil yapıyı değerlendirir: düzgün yapılı bir arşivin içindeki bozuk
+sıkıştırılmış veri fark edilmez. Agent bu sonucu motorun sonucuyla birleştirir; kapsamı, bulguyu
+ve eylemi ayrı ayrı bildirir.
+
 ### Threat database
 
-İmzalanmış, sürümlenmiş ve geri alınabilir Nazar tehdit veritabanıdır. Ham
-üçüncü taraf verisi doğrudan istemcilere gönderilmeyecektir. Masaüstü arayüzü
+İmzalanmış, sürümlenmiş ve geri alınabilir Nazar tehdit veritabanıdır. Nazar, kendi `.etdb`
+paketlerinde istemcilere ham üçüncü taraf verisi göndermez. ClamAV imzaları bu paketlerden
+ayrıdır: [yol haritasının](roadmap.tr.md) 3. aşaması tamamlandığında onları cihaz resmî kaynaktan
+indirecek, Nazar yeniden dağıtmayacaktır. Masaüstü arayüzü
 yalnızca derleme sırasında seçilen public key ile doğrulanmış `.etdb` paketlerini
 kanala özel yerel store'a aktive eder. Geliştirme derlemeleri,
 `threat-database/demo` altında tam paket özeti sabitlenmiş zararsız demo paketini
@@ -78,11 +97,15 @@ gerektiren veri toplama işleri, ham zararlı yazılım örnekleri ve çevrimdı
 anahtarları bu depoya girmez. Bu depo ağ erişimsiz veritabanı builder sözleşmelerini ve
 zararsız sentetik fixture'ları içerebilir; sağlayıcı kimlik bilgilerini, gerçek feed
 snapshot'larını, zararlı örneklerini veya özel-anahtar imzalama işlemlerini içermez.
-İstemcilere yalnızca kökeni izlenebilir, derlenmiş ve kriptografik olarak doğrulanabilir
-Nazar veri paketleri ulaşır.
+Nazar'ın istemcilere kendisinin ulaştırdığı tehdit verisi yalnızca kökeni izlenebilir,
+derlenmiş ve kriptografik olarak doğrulanabilir Nazar veri paketleridir.
 
 ## Platform yönü
 
 - Windows: Rust kullanıcı modu servisi, ileride minifilter ve WFP entegrasyonu.
 - macOS: Rust çekirdeği, Endpoint Security ve Network Extension köprüsü.
 - Linux: Rust systemd servisi, fanotify ve nftables entegrasyonu.
+
+macOS sürekli entegrasyonda derlenir ve test edilir, ancak onun için henüz bir söz verilmez.
+Bilinen bir eksik vardır: macOS'ta yerel soket istemcisi karşı sürecin kimliğini öğrenemez; bu
+yüzden masaüstünün beklenen Agent süreci denetimi orada çalışamaz.

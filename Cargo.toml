@@ -2,6 +2,8 @@
 members = [
     "crates/nazar-agent",
     "crates/nazar-core",
+    "crates/nazar-coverage",
+    "crates/nazar-engine",
     "crates/nazar-ipc-client",
     "crates/nazar-protocol",
     "crates/nazar-threat-db",

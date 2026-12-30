@@ -892,9 +892,9 @@ mod tests {
         GenericNamespaced, ListenerOptions, Stream as LocalStream, prelude::*,
     };
     use nazar_protocol::{
-        AgentRequest, AgentResponse, ErrorCode, ErrorResponse, HealthResponse,
-        MAX_SCAN_DURATION_MS, PROTOCOL_VERSION, ResponseEnvelope, ScanPathRequest,
-        ScanProgressResponse, decode_request, read_frame, write_frame,
+        AgentRequest, AgentResponse, ContentEngineHealth, ContentEngineState, ErrorCode,
+        ErrorResponse, HealthResponse, MAX_SCAN_DURATION_MS, PROTOCOL_VERSION, ResponseEnvelope,
+        ScanPathRequest, ScanProgressResponse, decode_request, read_frame, write_frame,
     };
     use std::collections::VecDeque;
     use std::io::{self, BufReader, Read, Write};
@@ -1170,6 +1170,10 @@ mod tests {
                 database_release_sequence: None,
                 database_package_sha256: None,
                 signature_count: 0,
+                content_engine: ContentEngineHealth {
+                    state: ContentEngineState::NotConfigured,
+                    identity: None,
+                },
             }),
         }
     }

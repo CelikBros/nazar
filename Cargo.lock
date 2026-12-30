@@ -1895,6 +1895,7 @@ dependencies = [
  "nazar-protocol",
  "nazar-threat-db",
  "serde",
+ "serde_json",
  "sha2",
  "tauri",
  "tauri-build",
@@ -1910,9 +1911,12 @@ dependencies = [
  "interprocess",
  "libc",
  "nazar-core",
+ "nazar-coverage",
+ "nazar-engine",
  "nazar-ipc-client",
  "nazar-protocol",
  "nazar-threat-db",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.18",
@@ -1928,6 +1932,14 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror 2.0.18",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "nazar-coverage"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.18",
 ]
 
 [[package]]
@@ -1941,6 +1953,19 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "nazar-engine"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "libc",
+ "nazar-core",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.18",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

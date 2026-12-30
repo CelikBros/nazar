@@ -52,7 +52,9 @@ arasındaki aşamalar ise çalışma sırasını gösterir ve hiçbir güvenlik 
 
 > **Not:** Bu yön kararıyla M5'te anlatılan, Nazar'ın kendi algılama motoru
 > ertelenmiştir; iptal edilmemiştir. Uygulama içindeki yol haritası kataloğu, 2. aşama
-> ürünü değiştirdiğinde bu kararla uyumlu hale getirilecektir.
+> ürünü değiştirdiğinde bu kararla uyumlu hale getirilecektir. M5'teki "harici kuralları
+> doğrudan çalıştırmak yerine" dönüştürme maddesi Nazar'ın kendi motorunu anlatır; kendi
+> imzalarıyla ayrı çalışan ClamAV için geçerli değildir.
 
 ## Sürüm 0.2'ye giden aşamalar
 
@@ -71,6 +73,11 @@ aşama proje sahibinin "devam" kararıyla biter.
 | 7 | Klasör değişikliği takibi | Seçilen klasörün başlangıç kaydı alınır; sonraki denetimler eklenen, değişen ve silinen dosyaları gösterir | Başlangıç kaydı kullanıcının onayı olmadan hiç değişmediğinde |
 | 8 | Karantina ve geri yükleme | Yalnızca kullanıcının onayıyla yapılır | 100 zararsız dosyanın tamamı kayıpsız geri döndüğünde ve var olan hiçbir dosyanın üzerine yazılmadığında |
 
+**30 Aralık 2026 itibarıyla durum:** 0. ve 1. aşamalar bitti; 1. aşama raporundan sonra proje
+sahibi "devam" kararı verdi. 2. aşama yalnız geliştirme için sürüyor; ayrıntılar
+[tarama motorunun bağlanması](engine-integration.tr.md) belgesindedir. 3–8. aşamalar başlamadı.
+Yukarıdaki yön kararı, 1. aşamadan önce yazıldığı biçimiyle korunmuştur.
+
 Tarih sözü verilmez: 1. aşamanın ölçümlerinden önce verilecek her tarih tahmin olur.
 
 ## Kurum yolu
@@ -86,6 +93,26 @@ alınır:
 5. Karantina ve gerçek zamanlı koruma.
 6. Ağ tarafı (firewall): en son ve en büyük iş.
 
+## Bağımsızlık kolu: Nazar motoru ClamAV veritabanını okur
+
+30 Aralık 2026 kararı. 2. aşama ClamAV motoruyla başlar; onun yanında Nazar'ın kendi motoru,
+cihaza resmî kaynaktan inen ClamAV veritabanını adım adım kendisi okumayı öğrenir. Böylece
+"ClamAV başlangıçtır, temel değil" kararı somutlaşır. Nazar veritabanını yeniden dağıtmaz.
+
+1. aşamada veritabanı açılıp sayıldı (ClamAV 1.5.5 ile inen 3,63 milyon imza):
+
+| Adım | İmza türü | Yaklaşık adet | Zorluk |
+|---|---|---|---|
+| Bugün | Dosyanın tam SHA-256 kimliği | 228 | Hazır |
+| 1 | Dosyanın tam MD5 kimliği | 542 bin | Kolay |
+| 2 | Program dosyasının bölüm kimlikleri | 2,67 milyon | Orta: program dosyası ayrıştırması gerekir |
+| 3 | Desen ve mantık kuralları; arşiv ve belge açma | 430 bin | Zor: M5'teki asıl motor işi |
+
+Adet payı koruma payı değildir: günlük güncellemedeki imzaların çoğu 3. adımın türündendir.
+Bu kol 2. aşamadan sonra başlar ve sürüm 0.2'yi bekletmez. Bağımlı olunan şey motor değil
+veridir: imzaları iki yolda da ClamAV projesi üretir; veride bağımsızlık Nazar'ın kendi
+imzalı veritabanı (`.etdb`) hattının işidir.
+
 ## Ertelenenler
 
 Bunlar "planlanan" olarak görünmeye devam eder; hiçbiri bugün çalışmaz: gerçek zamanlı
@@ -94,8 +121,13 @@ algılama motoru.
 
 ## Başlıca riskler
 
-- **Bellek ve açılış süresi.** ClamAV'ın bellek kullanımı ve başlama süresi 1. aşamada
-  ölçülür; kabul edilemez çıkarsa plan orada durur.
+- **Motorun "OK" demesi "incelendi" demek değildir.** 1. aşama, ClamAV'ın bazı içerikleri
+  sessizce atladığını gösterdi. Buna Nazar'ın kendi kapsam denetimi yanıt verir; bilinen sınırları
+  vardır: düzgün yapılı bir arşivdeki bozuk sıkıştırılmış veri ve iç içe arşivlerin içindeki
+  eksikler fark edilmez.
+- **Bellek ve açılış süresi.** 1. aşamada tarama sırasında yaklaşık 1 GB bellek ve imzaların
+  yüklenmesi için yaklaşık 9–13 saniye ölçüldü. Aynı anda iki tarama bu belleği iki kez kullanır;
+  bu, küçük bir bilgisayar için fazla olabilir. Boş bir makinede tarama hızı ölçülmedi.
 - **İmza kullanım koşulları.** Koşullar cihazda indirmeye izin vermeyebilir; bu yüzden
   ürüne bir şey eklenmeden önce, 1. aşamada okunur.
 - **İşletim sisteminin kendi koruması.** Test dosyasını Nazar'dan önce yakalayabilir.

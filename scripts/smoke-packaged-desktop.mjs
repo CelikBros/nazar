@@ -108,6 +108,11 @@ try {
     // LOCALAPPDATA'yı koru: GitHub runner'ları WebView2'yi kullanıcı kapsamında buraya kurabilir.
   };
   for (const override of [
+    // With a content engine the general scan is allowed and would open a file dialog here.
+    // İçerik motoruyla genel tarama açılır ve burada bir dosya penceresi belirirdi.
+    "NAZAR_CLAMAV_DB_DIR",
+    "NAZAR_CLAMAV_ENGINE_DIR",
+    "NAZAR_CLAMAV_TEMP_DIR",
     "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
     "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
     "WEBVIEW2_RELEASE_CHANNEL_PREFERENCE",

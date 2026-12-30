@@ -30,7 +30,7 @@ const ciWorkflow = read(".github/workflows/ci.yml");
 const completedScanReport =
   app.match(/function CompletedScanReport\([\s\S]*?\n}\n\nfunction createResultPagination/)?.[0] ?? "";
 const resultPager =
-  app.match(/function ResultPager\([\s\S]*?\n}\n\nconst scanIssueTranslationKeys/)?.[0] ?? "";
+  app.match(/function ResultPager\([\s\S]*?\n}\n\nfunction ElapsedTime/)?.[0] ?? "";
 
 const expectedUserCapabilities = [
   "activity",
@@ -183,7 +183,11 @@ assertContract(
 );
 assertContract(
     tauriLibrary.includes("start_development_fixture_scan") &&
-    tauriLibrary.includes("ensure_general_scan_allowed(database_trust_mode())") &&
+    tauriLibrary.includes("ensure_general_scan_allowed(") &&
+    tauriLibrary.includes("agent.content_engine.as_ref().map(|engine| engine.state)") &&
+    tauriLibrary.split("ensure_general_scan_runtime_ready(&app, &database_runtime, &agent_runtime)?")
+      .length === 5 &&
+    agentRuntime.includes("fn content_engine_matches_report(") &&
     tauriLibrary.includes("start_scan_path_after_database_update") &&
     tauriLibrary.includes("ensure_general_scan_database_binding") &&
     tauriLibrary.includes("start_scan_path_with_verified_agent_after_database_update") &&
@@ -207,7 +211,7 @@ assertContract(
     agentLibrary.includes("expected_package_sha256") &&
     agentLibrary.includes("struct DatabaseIdentity") &&
     agentLibrary.includes("database_identity: &DatabaseIdentity") &&
-    protocolLibrary.includes("PROTOCOL_VERSION: u16 = 5") &&
+    protocolLibrary.includes("PROTOCOL_VERSION: u16 = 6") &&
     protocolLibrary.includes("ScanTimedOut") &&
     agentRuntime.includes("ScanCommandState::TimedOut") &&
     agentRuntime.includes("AGENT_GENERATION_COUNTER") &&
@@ -328,6 +332,55 @@ assertContract(
     read("docs/interface-design.tr.md").includes("build kimliğini"),
   "The bilingual interface contract is incomplete.",
   "İki dilli arayüz sözleşmesi eksik.",
+);
+
+const reportTexts = read("src/scanReport.ts");
+const snakeCase = (name) =>
+  name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+const coverageCodes = Array.from(
+  (protocolLibrary.match(/pub enum CoverageIssueCode \{([\s\S]*?)\n\}/)?.[1] ?? "").matchAll(
+    /^ {4}([A-Z][A-Za-z0-9]*),$/gm,
+  ),
+  (match) => snakeCase(match[1]),
+);
+const mappedCodes = Array.from(
+  (reportTexts.match(/coverageIssueKeys[^=]*= \{([\s\S]*?)\n\};/)?.[1] ?? "").matchAll(
+    /^ {2}([a-z0-9_]+): "/gm,
+  ),
+  (match) => match[1],
+);
+assertContract(
+  coverageCodes.length > 0 &&
+    JSON.stringify(coverageCodes.slice().sort()) === JSON.stringify(mappedCodes.slice().sort()),
+  "A coverage code of the Agent protocol has no text in the interface.",
+  "Agent protokolündeki bir kapsam kodunun arayüzde metni yok.",
+);
+assertContract(
+  app.includes('t("actionReportOnly")') &&
+    app.includes('t("noKnownMatchDescription")') &&
+    app.includes('data-testid="scan-coverage-summary"') &&
+    i18n.includes("Bu sonuç dosyaların güvenli olduğunu garanti etmez") &&
+    i18n.includes("This does not guarantee the files are safe"),
+  "The result no longer states its limits or that nothing was done to the files.",
+  "Sonuç artık sınırlarını veya dosyalara bir şey yapılmadığını söylemiyor.",
+);
+
+const catalogue = (source) =>
+  new Map(
+    Array.from(
+      source.matchAll(/^ {2}([A-Za-z0-9]+):\s*"((?:[^"\\]|\\.)*)",$/gm),
+      (match) => [match[1], (match[2].match(/\{[a-zA-Z]+\}/g) ?? []).sort().join()],
+    ),
+  );
+const [turkishSource, englishSource] = i18n.split("\nconst en:");
+const turkish = catalogue(turkishSource);
+const english = catalogue(englishSource);
+assertContract(
+  turkish.size > 300 &&
+    turkish.size === english.size &&
+    [...turkish].every(([key, placeholders]) => english.get(key) === placeholders),
+  "The Turkish and English texts differ in their keys or placeholders.",
+  "Türkçe ve İngilizce metinlerin anahtarları veya yer tutucuları farklı.",
 );
 
 console.log(

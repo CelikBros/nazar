@@ -9,11 +9,14 @@ description = "Separate local Nazar security Agent / Ayrı yerel Nazar güvenlik
 
 [dependencies]
 nazar-core = { path = "../nazar-core" }
+nazar-coverage = { path = "../nazar-coverage" }
+nazar-engine = { path = "../nazar-engine" }
 nazar-ipc-client = { path = "../nazar-ipc-client" }
 nazar-protocol = { path = "../nazar-protocol" }
 nazar-threat-db = { path = "../nazar-threat-db" }
 hex.workspace = true
 interprocess.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 

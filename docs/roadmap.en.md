@@ -52,7 +52,9 @@ the working order and remove none of those gates.
 
 > **Note:** This direction decision defers Nazar's own detection engine, described in M5;
 > it is not cancelled. The in-app roadmap catalog will be aligned with this decision when
-> stage 2 changes the product.
+> stage 2 changes the product. The M5 bullet about converting external inputs "instead of
+> executing foreign rules directly" describes Nazar's own engine; it does not apply to ClamAV,
+> which runs separately with its own signatures.
 
 ## Stages to release 0.2
 
@@ -71,6 +73,11 @@ stage ends with the project owner's "continue".
 | 7 | Folder change tracking | A baseline of a chosen folder is recorded; later checks show added, changed, and deleted files | The baseline never changes without the user's approval |
 | 8 | Quarantine and restore | Done only with the user's approval | All of 100 harmless files return without loss and no existing file is overwritten |
 
+**State on 30 December 2026:** stages 0 and 1 are done; after the stage 1 report the project
+owner decided "continue". Stage 2 is in progress, for development only; see
+[scan engine integration](engine-integration.en.md). Stages 3–8 have not started. The direction
+decision above is kept as it was written before stage 1.
+
 No dates are promised: any date given before stage 1's measurements would be a guess.
 
 ## Institution path
@@ -86,6 +93,27 @@ this order:
 5. Quarantine and real-time protection.
 6. The network side (firewall): the last and largest piece of work.
 
+## Independence track: Nazar's engine reads the ClamAV database
+
+Decision of 30 December 2026. Stage 2 starts with the ClamAV engine; beside it, Nazar's own
+engine learns step by step to read the ClamAV database that the device fetches from the
+official source. This makes "ClamAV is a start, not the foundation" concrete. Nazar does
+not redistribute the database.
+
+Stage 1 unpacked and counted the database (3.63 million signatures fetched with ClamAV 1.5.5):
+
+| Step | Signature type | Approximate count | Difficulty |
+|---|---|---|---|
+| Today | Exact SHA-256 identity of a file | 228 | Ready |
+| 1 | Exact MD5 identity of a file | 542 thousand | Easy |
+| 2 | Section identities of program files | 2.67 million | Medium: needs program-file parsing |
+| 3 | Pattern and logical rules; opening archives and documents | 430 thousand | Hard: the real engine work of M5 |
+
+Share of count is not share of protection: most signatures in the daily update are of the
+step 3 kind. This track starts after stage 2 and does not hold back release 0.2. The
+dependency is on the data, not the engine: on both paths the ClamAV project produces the
+signatures; independence in data is the job of Nazar's own signed database (`.etdb`) line.
+
 ## Deferred
 
 These remain visible as "planned"; none of them works today: real-time protection,
@@ -94,8 +122,12 @@ detection engine.
 
 ## Main risks
 
-- **Memory and start-up time.** ClamAV's memory use and start-up time are measured in
-  stage 1; if they are unacceptable, the plan stops there.
+- **The engine's "OK" does not mean "examined".** Stage 1 showed that ClamAV silently skips some
+  content. Nazar's own coverage check answers this, with known limits: damaged compressed data
+  inside a well-formed archive and gaps inside nested archives are not noticed.
+- **Memory and start-up time.** Stage 1 measured about 1 GB of memory during a scan and about
+  9–13 seconds to load the signatures. Two scans at once need this memory twice, which can be too
+  much for a small computer. Scan speed on an idle machine has not been measured.
 - **Signature usage terms.** The terms may not allow fetching on the device; they are
   therefore read in stage 1, before anything is added to the product.
 - **The operating system's own protection.** It may catch the test file before Nazar

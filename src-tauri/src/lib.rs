@@ -10,10 +10,10 @@ use agent_runtime::{
 use dashboard::DashboardSnapshot;
 use database_runtime::{
     DatabaseActivationResult, DatabaseActivationState, DatabaseRuntime, DatabaseStatusDto,
-    DatabaseTrustModeDto, cancelled_database_activation, database_trust_mode,
-    pick_database_package,
+    DatabaseTrustModeDto, cancelled_database_activation, pick_database_package,
 };
 use development_fixture::{DATABASE_PACKAGE, materialize_sample_file};
+use nazar_protocol::ContentEngineState;
 use serde::Serialize;
 use tauri::Manager;
 
@@ -25,21 +25,52 @@ struct DevelopmentFixtureScanStartResult {
     scan_error: Option<String>,
 }
 
-fn ensure_general_scan_allowed(trust_mode: DatabaseTrustModeDto) -> Result<(), String> {
-    if trust_mode == DatabaseTrustModeDto::DevelopmentDemo {
-        return Err(
-            "general file and folder scans are disabled for the harmless development database / zararsız geliştirme veritabanıyla genel dosya ve klasör taraması devre dışıdır"
-                .to_owned(),
-        );
-    }
-    Ok(())
+/// The demo database of development builds recognizes one harmless file, so there a scan of
+/// real files needs a ready content engine. An engine that is still being checked blocks a scan
+/// in every build: the report could not be bound to it.
+fn ensure_general_scan_allowed(
+    trust_mode: DatabaseTrustModeDto,
+    content_engine: Option<ContentEngineState>,
+) -> Result<(), String> {
+    let reason = match content_engine {
+        Some(ContentEngineState::Ready) => return Ok(()),
+        Some(ContentEngineState::Checking) => {
+            "the content engine is still being checked / içerik motoru hâlâ denetleniyor"
+        }
+        _ if trust_mode != DatabaseTrustModeDto::DevelopmentDemo => return Ok(()),
+        Some(ContentEngineState::Unavailable) => {
+            "the content engine is unavailable / içerik motoru kullanılamıyor"
+        }
+        Some(ContentEngineState::NotConfigured) | None => {
+            "no content engine is configured / içerik motoru ayarlanmamış"
+        }
+    };
+    Err(format!(
+        "general file and folder scans are disabled / genel dosya ve klasör taraması kapalı: {reason}"
+    ))
 }
 
 fn ensure_general_scan_database_binding(
     database: &DatabaseStatusDto,
     agent: &AgentStatusDto,
 ) -> Result<(), String> {
-    ensure_general_scan_allowed(database.trust_mode)?;
+    ensure_general_scan_allowed(
+        database.trust_mode,
+        agent.content_engine.as_ref().map(|engine| engine.state),
+    )?;
+
+    // Without an installed database only the content engine examines; the Agent must agree
+    // that there is none.
+    if database.trust_mode == DatabaseTrustModeDto::DevelopmentDemo
+        && database.state == database_runtime::DatabaseStateDto::NotInstalled
+        && agent.state == AgentStateDto::Running
+        && agent.database_version.is_none()
+        && agent.database_release_sequence.is_none()
+        && agent.database_package_sha256.is_none()
+        && agent.signature_count == 0
+    {
+        return Ok(());
+    }
 
     let database_is_ready = database.state == database_runtime::DatabaseStateDto::Active
         && database
@@ -113,6 +144,18 @@ fn get_agent_status(
     agent_runtime.health(&app)
 }
 
+/// Starts the Agent again, because it checks the content engine only at its start.
+#[tauri::command]
+async fn recheck_content_engine(
+    app: tauri::AppHandle,
+    agent_runtime: tauri::State<'_, AgentRuntime>,
+) -> Result<AgentStatusDto, String> {
+    // Refused during a scan or a database update; keeps both from starting meanwhile.
+    let _no_other_work = agent_runtime.begin_database_update()?;
+    agent_runtime.restart(&app)?;
+    Ok(agent_runtime.health(&app))
+}
+
 #[tauri::command]
 fn get_database_status(
     app: tauri::AppHandle,
@@ -127,7 +170,6 @@ async fn pick_file_and_start_scan(
     database_runtime: tauri::State<'_, DatabaseRuntime>,
     agent_runtime: tauri::State<'_, AgentRuntime>,
 ) -> Result<ScanStartResult, String> {
-    ensure_general_scan_allowed(database_trust_mode())?;
     // Reject before native UI; repeat authoritatively under the handoff guard after selection.
     // Native arayüzden önce reddet; seçimden sonra devir kilidi altında kesin doğrulamayı tekrarla.
     let _ = ensure_general_scan_runtime_ready(&app, &database_runtime, &agent_runtime)?;
@@ -152,7 +194,6 @@ async fn pick_folder_and_start_scan(
     database_runtime: tauri::State<'_, DatabaseRuntime>,
     agent_runtime: tauri::State<'_, AgentRuntime>,
 ) -> Result<ScanStartResult, String> {
-    ensure_general_scan_allowed(database_trust_mode())?;
     // Reject before native UI; repeat authoritatively under the handoff guard after selection.
     // Native arayüzden önce reddet; seçimden sonra devir kilidi altında kesin doğrulamayı tekrarla.
     let _ = ensure_general_scan_runtime_ready(&app, &database_runtime, &agent_runtime)?;
@@ -379,6 +420,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_dashboard_snapshot,
             get_agent_status,
+            recheck_content_engine,
             get_database_status,
             pick_file_and_start_scan,
             pick_folder_and_start_scan,
@@ -421,6 +463,14 @@ mod tests {
         agent_runtime::{AgentStateDto, AgentStatusDto},
         database_runtime::{DatabaseStateDto, DatabaseStatusDto, DatabaseTrustModeDto},
     };
+    use nazar_protocol::{ContentEngineHealth, ContentEngineState};
+
+    fn engine(state: ContentEngineState) -> ContentEngineHealth {
+        ContentEngineHealth {
+            state,
+            identity: None,
+        }
+    }
 
     fn ready_database() -> DatabaseStatusDto {
         DatabaseStatusDto {
@@ -445,16 +495,35 @@ mod tests {
             database_release_sequence: Some(7),
             database_package_sha256: Some("ab".repeat(32)),
             signature_count: 42,
+            content_engine: Some(engine(ContentEngineState::NotConfigured)),
             process_id: Some(42),
             last_error: None,
         }
     }
 
     #[test]
-    fn general_scan_is_rejected_only_for_the_harmless_demo_trust_mode() {
-        assert!(ensure_general_scan_allowed(DatabaseTrustModeDto::DevelopmentDemo).is_err());
-        assert!(ensure_general_scan_allowed(DatabaseTrustModeDto::Preview).is_ok());
-        assert!(ensure_general_scan_allowed(DatabaseTrustModeDto::Stable).is_ok());
+    fn general_scan_permission_follows_the_content_engine_state() {
+        use ContentEngineState::{Checking, NotConfigured, Ready, Unavailable};
+        use DatabaseTrustModeDto::{DevelopmentDemo, Preview, Stable};
+
+        for (trust_mode, state, allowed) in [
+            (DevelopmentDemo, Some(Ready), true),
+            (DevelopmentDemo, Some(NotConfigured), false),
+            (DevelopmentDemo, Some(Checking), false),
+            (DevelopmentDemo, Some(Unavailable), false),
+            (DevelopmentDemo, None, false),
+            (Preview, Some(NotConfigured), true),
+            (Preview, Some(Unavailable), true),
+            (Preview, Some(Checking), false),
+            (Stable, Some(NotConfigured), true),
+            (Stable, Some(Ready), true),
+        ] {
+            assert_eq!(
+                ensure_general_scan_allowed(trust_mode, state).is_ok(),
+                allowed,
+                "{trust_mode:?} {state:?}"
+            );
+        }
     }
 
     #[test]
@@ -552,11 +621,42 @@ mod tests {
     }
 
     #[test]
-    fn general_scan_binding_still_rejects_the_development_demo_channel() {
+    fn the_development_channel_scans_with_a_ready_engine_only() {
         let mut database = ready_database();
         database.trust_mode = DatabaseTrustModeDto::DevelopmentDemo;
+        let mut agent = ready_agent();
+        assert!(ensure_general_scan_database_binding(&database, &agent).is_err());
 
-        assert!(ensure_general_scan_database_binding(&database, &ready_agent()).is_err());
+        agent.content_engine = Some(engine(ContentEngineState::Ready));
+        assert!(ensure_general_scan_database_binding(&database, &agent).is_ok());
+        agent.signature_count += 1;
+        assert!(ensure_general_scan_database_binding(&database, &agent).is_err());
+    }
+
+    #[test]
+    fn a_missing_database_is_accepted_only_in_development_and_when_the_agent_agrees() {
+        let mut database = ready_database();
+        database.trust_mode = DatabaseTrustModeDto::DevelopmentDemo;
+        database.state = DatabaseStateDto::NotInstalled;
+        database.version = None;
+        database.release_sequence = None;
+        database.package_sha256 = None;
+        database.signature_count = 0;
+        let mut agent = ready_agent();
+        agent.content_engine = Some(engine(ContentEngineState::Ready));
+        assert!(ensure_general_scan_database_binding(&database, &agent).is_err());
+
+        agent.database_version = None;
+        agent.database_release_sequence = None;
+        agent.database_package_sha256 = None;
+        agent.signature_count = 0;
+        assert!(ensure_general_scan_database_binding(&database, &agent).is_ok());
+
+        let mut broken = database.clone();
+        broken.state = DatabaseStateDto::Error;
+        assert!(ensure_general_scan_database_binding(&broken, &agent).is_err());
+        database.trust_mode = DatabaseTrustModeDto::Preview;
+        assert!(ensure_general_scan_database_binding(&database, &agent).is_err());
     }
 
     #[cfg(all(target_os = "windows", feature = "desktop-smoke"))]

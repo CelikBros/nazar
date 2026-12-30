@@ -8,7 +8,7 @@
 Hedef: Kurumların kendi sunucusunda çalıştırabildiği, açık kaynak bilgisayar koruma
 platformu.
 
-Nazar; Windows, macOS ve Linux için geliştirilen, açık kaynak çekirdekli bir
+Nazar; Windows, macOS ve Linux için geliştirilen, açık kaynak bir
 siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini içerir.
 
 ## Mevcut temel
@@ -26,6 +26,10 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
 - Sınırlı dosya/dizin okuma ve SHA-256 eşleştirmeli ilk tarama çekirdeği
 - Gerçek imzalı-veritabanı ve Agent zincirini kullanan, yalnız geliştirmeye açık tek tık
   zararsız tespit; bu bir motor testidir, malware koruması değildir
+- Yalnız geliştirme için: ayrı çalıştırılan ClamAV motoruyla içerik taraması, bugün yalnız
+  Windows'ta; Nazar ile birlikte motor dağıtılmaz ve bu bir koruma değildir
+- Neyin incelenemediğini, ne bulunduğundan ayrı bildiren Nazar'ın kendi kapsam denetimi; ZIP
+  arşivlerinin içeriğini değil yapısını denetler
 - Build kanalına göre ayrılmış veritabanı güven store'ları; preview/stable build'ler
   yeniden üretilebilir geliştirme demo köküne geri dönemez
 - Native dosya veya klasör seçimi, arka plan tarama durumu ve kullanıcı tarafından istenen tarama iptali
@@ -40,6 +44,7 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
 - [Geliştirme yol haritası](docs/roadmap.tr.md)
 - [Masaüstü arayüz sözleşmesi](docs/interface-design.tr.md)
 - [Tehdit modeli](docs/threat-model.tr.md)
+- [Tarama motorunun bağlanması](docs/engine-integration.tr.md)
 - [Yerel IPC protokolü](docs/ipc-protocol.tr.md)
 - [Tehdit veritabanı paket formatı](docs/threat-database-format.tr.md)
 - [Tehdit veritabanı güncelleme güven tasarımı](docs/threat-database-update-trust.tr.md)

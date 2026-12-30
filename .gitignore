@@ -15,6 +15,10 @@ src-tauri/target
 src-tauri/binaries/*
 !src-tauri/binaries/.gitkeep
 
+# Development scan engine fetched by `npm run fetch:clamav`; engine files are never committed.
+# `npm run fetch:clamav` ile alınan geliştirme motoru; motor dosyaları depoya girmez.
+.nazar-dev/
+
 # Tauri's icon generator also emits unused mobile catalogs; Nazar currently targets desktop systems.
 # Tauri ikon üreticisi kullanılmayan mobil katalogları da üretir; Nazar şu anda masaüstü sistemlerini hedefler.
 src-tauri/icons/android/
