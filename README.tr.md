@@ -2,6 +2,12 @@
 
 [English](README.en.md)
 
+> "Dürüst insanların endişe duymadan, güvenle yaşayabileceği bir dünya için; açık,
+> denetlenebilir ve kimseye bağımlı olmayan güvenlik."
+
+Hedef: Kurumların kendi sunucusunda çalıştırabildiği, açık kaynak bilgisayar koruma
+platformu.
+
 Nazar; Windows, macOS ve Linux için geliştirilen, açık kaynak çekirdekli bir
 siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini içerir.
 
@@ -42,6 +48,8 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
 - [Güncel geliştirme durumu](docs/status.tr.md)
 - [Üçüncü taraf tehdit verisi politikası](docs/third-party-data-policy.tr.md)
 - [Geliştirme tarama örneği](examples/development/README.tr.md)
+- [Katkı rehberi](CONTRIBUTING.tr.md)
+- [Güvenlik açığı bildirme rehberi](SECURITY.tr.md)
 
 ## Güven sınırı
 

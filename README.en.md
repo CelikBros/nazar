@@ -2,6 +2,12 @@
 
 [Türkçe](README.tr.md)
 
+> "For a world where honest people can live safely and without worry: security that is
+> open, verifiable, and dependent on no one."
+
+Target: an open-source endpoint protection platform that institutions can run on their own
+servers.
+
 Nazar is an open-core cybersecurity platform for Windows, macOS, and Linux.
 This repository currently contains the first desktop foundation of the product.
 
@@ -43,6 +49,8 @@ This repository currently contains the first desktop foundation of the product.
 - [Current development status](docs/status.en.md)
 - [Third-party threat data policy](docs/third-party-data-policy.en.md)
 - [Development scan fixture](examples/development/README.en.md)
+- [Contribution guide](CONTRIBUTING.en.md)
+- [Security-reporting guide](SECURITY.en.md)
 
 ## Security boundary
 

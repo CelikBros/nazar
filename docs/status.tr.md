@@ -2,7 +2,15 @@
 
 [English](status.en.md)
 
-Son güncelleme: 28 Temmuz 2026
+Son güncelleme: 30 Aralık 2026
+
+## Yön kararı
+
+Projenin yönü 30 Aralık 2026'da kararlaştırıldı; amaç, aşamalar ve riskler
+[yol haritasındadır](roadmap.tr.md). Karar yalnızca belgeleri değiştirdi: aşağıda anlatılan
+Temmuz 2026 durumundan bu yana kod değişmedi. Aşağıdaki test sayıları bu tarihte yeniden
+çalıştırılarak doğrulanmadı. Bugün üründe ClamAV ile ilgili hiçbir şey yoktur;
+değerlendirilmesi, ürünün dışında yapılacak 1. aşama deneyiyle başlayacaktır.
 
 ## Tamamlanan temel
 

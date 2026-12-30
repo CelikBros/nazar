@@ -10,6 +10,99 @@ Planlanan yetenekler uygulamanın Yol Haritası çalışma alanında görünür 
 ancak güvenlik kapıları geçilmeden çalışan kontrol, etkin koruma veya tamamlanmış
 ürün yeteneği olarak gösterilmez.
 
+## Amaç
+
+> "Dürüst insanların endişe duymadan, güvenle yaşayabileceği bir dünya için; açık,
+> denetlenebilir ve kimseye bağımlı olmayan güvenlik."
+
+Hedef: Kurumların kendi sunucusunda çalıştırabildiği, açık kaynak bilgisayar koruma
+platformu. İlk kullanıcılar kendi bilgisayarını yöneten kişilerdir; kurumlar aynı
+çekirdek üzerinde sonra gelir.
+
+İlk ilke: Program, sağlamadığı korumayı asla varmış gibi göstermez; eksik bir tarama
+hiçbir zaman tamamlanmış gibi gösterilmez. Her sonuç üç bilgiyi ayrı tutar:
+
+- **Kapsam:** neyin incelenebildiği.
+- **Bulgu:** ne gözlemlendiği.
+- **Eylem:** ne yapıldığı.
+
+## Yön kararı — 30 Aralık 2026
+
+1. **Tarama motoru (koşullu).** Gerçek tehdit verisine en kısa yoldan ulaşmak için
+   ClamAV, Nazar'ın yanında çalışan **ayrı ve düşük yetkili bir program** olarak
+   değerlendirilecek; Nazar'ın içine bağlanmayacak. 1. aşama ürünün dışında yapılan bir
+   deneydir. Yazılı raporundan sonra proje sahibi "devam" ya da "dur" kararı verir.
+   Bugün üründe ClamAV ile ilgili hiçbir şey yoktur.
+2. **Bağımsızlık.** ClamAV temel değil, başlangıçtır. Motorlar değiştirilebilecek biçimde
+   bağlanır; ClamAV kullanılamaz hale gelirse ürün ayakta kalmalıdır. Nazar'ın kendi
+   imzalı tehdit veritabanı (`.etdb`) ve veri hattı bırakılmaz; ikinci ve bağımsız hat
+   olarak, 0.2 sürümüne kadar daha düşük öncelikle sürer.
+3. **İmzalar.** Nazar, ClamAV imzalarını yeniden dağıtmaz. 1. aşama geçilirse imzalar
+   kullanıcının cihazında resmî kaynaktan indirilir; koşulların buna izin verip vermediği
+   1. aşamada okunur. Ayrıntılar
+   [üçüncü taraf veri politikasındadır](third-party-data-policy.tr.md).
+4. **Lisans.** Nazar MPL-2.0 olarak kalır. GPLv2 lisanslı ClamAV'ın ayrı bir program
+   olarak birlikte sunulması 1. aşamada incelenir. Bu bir mühendislik görüşüdür, hukuki
+   görüş değildir.
+5. **İlk sistemler.** Windows 11 x64 ve bir Ubuntu LTS x64 sürümü. macOS sürekli
+   entegrasyonda derlenmeye devam eder, ancak onun için henüz bir söz verilmez.
+
+Aşağıdaki M0–M7 bölümleri teknik güvenlik kapıları olarak geçerliliğini korur; 0–8
+arasındaki aşamalar ise çalışma sırasını gösterir ve hiçbir güvenlik kapısını kaldırmaz.
+
+> **Not:** Bu yön kararıyla M5'te anlatılan, Nazar'ın kendi algılama motoru
+> ertelenmiştir; iptal edilmemiştir. Uygulama içindeki yol haritası kataloğu, 2. aşama
+> ürünü değiştirdiğinde bu kararla uyumlu hale getirilecektir.
+
+## Sürüm 0.2'ye giden aşamalar
+
+Sürüm 0.2 kapalı bir önizlemedir ve 6. aşamada çıkar; 7. ve 8. aşamalar onu izler. Her
+aşama proje sahibinin "devam" kararıyla biter.
+
+| # | Aşama | Ne yapılır | Ne zaman biter |
+|---|---|---|---|
+| 0 | Kararların yazılması | Yol haritası, veri politikası, durum belgesi, katkı ve güvenlik bildirimi rehberleri güncellenir | Türkçe ve İngilizce belgeler aynı şeyi söylediğinde |
+| 1 | ClamAV deneyi | Ürünün dışında, komut satırında: zararsız EICAR test dosyası, parola korumalı arşiv, çok büyük arşiv, motorun çökmesi. Süre ve bellek ölçülür; lisans ve imza indirme koşulları okunur | Yazılı rapor ve proje sahibinin "devam" ya da "dur" kararı verildiğinde |
+| 2 | Motorun bağlanması | Agent, motoru düşük yetkiyle ayrı bir süreç olarak çalıştırır. Rapor kapsamı, bulguyu ve eylemi ayırır. Motor durursa sonuç "eksik" olur | Parola korumalı arşiv, zaman aşımı ve motor çökmesinin hiçbiri tamamlanmış tarama olarak görünmediğinde |
+| 3 | İmza güncellemeleri | İmzalar cihazda resmî kaynaktan indirilir. Son başarılı denetim ve imza sürümü görünür; çevrimdışı taramalar son doğrulanmış imzaları kullanır | Bozuk veya yarım inmiş bir güncelleme çalışan kurulumu bozmadığında |
+| 4 | Sonuç ekranı ve geçmiş | Ekran kapsamı "12 dosyanın 11'i incelendi" gibi açıkça söyler. Geçmiş cihazda kalır; dışa aktarılan rapordan dosya yolları ve kullanıcı adları çıkarılabilir | Beş deneme kullanıcısından dördü eksik taramayı yardım almadan fark ettiğinde |
+| 5 | Ubuntu | Aynı akış Ubuntu'da baştan sona doğrulanır | Aynı örnek klasör iki sistemde de aynı sonucu verdiğinde |
+| 6 | Sürüm 0.2 | Kurulum programı, kod imzalama, üçüncü taraf lisans bildirimleri; 1.000 zararsız dosyada yanlış alarm sayımı | Zararsız test uyarısı Nazar'ın kendi zincirinden geldiğinde; hiçbir eksik inceleme tam görünmediğinde; varsayılan taramada imza güncellemesi dışında dışarıya bağlantı kurulmadığında; yanlış alarm sayısı ile süre ve bellek ölçümleri raporlandığında |
+| 7 | Klasör değişikliği takibi | Seçilen klasörün başlangıç kaydı alınır; sonraki denetimler eklenen, değişen ve silinen dosyaları gösterir | Başlangıç kaydı kullanıcının onayı olmadan hiç değişmediğinde |
+| 8 | Karantina ve geri yükleme | Yalnızca kullanıcının onayıyla yapılır | 100 zararsız dosyanın tamamı kayıpsız geri döndüğünde ve var olan hiçbir dosyanın üzerine yazılmadığında |
+
+Tarih sözü verilmez: 1. aşamanın ölçümlerinden önce verilecek her tarih tahmin olur.
+
+## Kurum yolu
+
+Aşağıdakiler planlanmaktadır; hiçbiri bugün yoktur. 0.2 sürümünden sonra bu sırayla ele
+alınır:
+
+1. Sessiz/toplu kurulum ve yöneticinin kilitleyebildiği ayarlar.
+2. Kurumun kendi sunucusunda çalışan bir yönetim merkezi.
+3. İnternete kapalı ağları da kapsayan, kurum içinde imza dağıtımı.
+4. Sonradan değiştirilirse belli olan etkinlik kaydı ve denetimler için dışa
+   aktarılabilir raporlar.
+5. Karantina ve gerçek zamanlı koruma.
+6. Ağ tarafı (firewall): en son ve en büyük iş.
+
+## Ertelenenler
+
+Bunlar "planlanan" olarak görünmeye devam eder; hiçbiri bugün çalışmaz: gerçek zamanlı
+koruma, firewall, VPN, Nazar Zekâsı (AI), ikinci bir motor (YARA-X) ve Nazar'ın kendi
+algılama motoru.
+
+## Başlıca riskler
+
+- **Bellek ve açılış süresi.** ClamAV'ın bellek kullanımı ve başlama süresi 1. aşamada
+  ölçülür; kabul edilemez çıkarsa plan orada durur.
+- **İmza kullanım koşulları.** Koşullar cihazda indirmeye izin vermeyebilir; bu yüzden
+  ürüne bir şey eklenmeden önce, 1. aşamada okunur.
+- **İşletim sisteminin kendi koruması.** Test dosyasını Nazar'dan önce yakalayabilir.
+  Testler buna göre kurulur; böyle bir sonuç Nazar'ın tespiti sayılmaz.
+- **Motoru çökerten kötü niyetli arşiv.** Motor bu yüzden ayrı ve düşük yetkili bir
+  süreçte çalışır; çökme, eksik tarama demektir.
+
 ## İlk kullanılabilir dikey dilim
 
 İlk hedef, GUI tarafından seçilen bir dosyanın ayrı Nazar Agent süreci

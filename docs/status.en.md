@@ -2,7 +2,15 @@
 
 [Türkçe](status.tr.md)
 
-Last updated: July 28, 2026
+Last updated: 30 December 2026
+
+## Direction decision
+
+The project's direction was decided on 30 December 2026; the purpose, stages, and risks
+are in the [roadmap](roadmap.en.md). The decision changed documents only: no code has
+changed since the July 2026 state described below. The test counts below were not re-run
+on this date. Nothing about ClamAV is in the product today; its evaluation will begin with
+the stage 1 experiment, outside the product.
 
 ## Completed foundation
 

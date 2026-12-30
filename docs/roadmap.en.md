@@ -10,6 +10,99 @@ Planned capabilities remain visible in the application's Roadmap workspace, but
 they are not presented as working controls, active protection, or completed product
 capabilities before their security gates have passed.
 
+## Purpose
+
+> "For a world where honest people can live safely and without worry: security that is
+> open, verifiable, and dependent on no one."
+
+Target: an open-source endpoint protection platform that institutions can run on their
+own servers. The first users are individuals managing their own computer; institutions
+follow on the same core.
+
+First principle: the program never shows protection it does not provide, and an
+incomplete scan is never shown as a complete one. Every result keeps three things apart:
+
+- **Coverage:** what could be examined.
+- **Finding:** what was observed.
+- **Action:** what was done.
+
+## Direction decision — 30 December 2026
+
+1. **Scan engine (conditional).** To reach real threat data by the shortest path, ClamAV
+   will be evaluated as a **separate, low-privilege program** running beside Nazar; it
+   will not be linked into Nazar. Stage 1 is an experiment outside the product. After
+   its written report, the project owner decides "continue" or "stop". Nothing about
+   ClamAV is in the product today.
+2. **Independence.** ClamAV is a start, not the foundation. Engines are attached so that
+   they can be replaced; if ClamAV becomes unavailable, the product must stand. Nazar's
+   own signed threat database (`.etdb`) and its data pipeline are not abandoned: they
+   continue as the second, independent line, at lower priority until release 0.2.
+3. **Signatures.** Nazar does not redistribute ClamAV signatures. If stage 1 passes,
+   signatures are fetched on the user's device from the official source; whether the
+   terms allow this is read in stage 1. Details are in the
+   [third-party data policy](third-party-data-policy.en.md).
+4. **License.** Nazar stays under MPL-2.0. Shipping ClamAV, which is licensed under
+   GPLv2, as a separate program is reviewed in stage 1. This is an engineering position,
+   not legal advice.
+5. **First systems.** Windows 11 x64 and one Ubuntu LTS x64 release. macOS keeps building
+   in continuous integration, but nothing is promised for it yet.
+
+The M0–M7 sections below remain in force as the technical security gates; stages 0–8 show
+the working order and remove none of those gates.
+
+> **Note:** This direction decision defers Nazar's own detection engine, described in M5;
+> it is not cancelled. The in-app roadmap catalog will be aligned with this decision when
+> stage 2 changes the product.
+
+## Stages to release 0.2
+
+Release 0.2 is a closed preview and arrives in stage 6; stages 7 and 8 follow it. Each
+stage ends with the project owner's "continue".
+
+| # | Stage | What is done | Done when |
+|---|---|---|---|
+| 0 | Decisions written down | Roadmap, data policy, status document, contribution guide, and security-reporting guide are updated | The Turkish and English documents say the same thing |
+| 1 | ClamAV experiment | Outside the product, on the command line: harmless EICAR test file, password-protected archive, very large archive, engine crash. Time and memory are measured; license and signature-download terms are read | The written report and the project owner's "continue" or "stop" are given |
+| 2 | Attaching the engine | The Agent runs the engine with low privilege as a separate process. The report separates coverage, finding, and action. If the engine stops, the result is "incomplete" | None of password-protected archive, timeout, or engine crash shows as a complete scan |
+| 3 | Signature updates | Signatures are fetched on the device from the official source. The last successful check and signature version are visible; offline scans use the last verified signatures | A corrupt or half-downloaded update does not break the working installation |
+| 4 | Result screen and history | The screen states coverage plainly, such as "11 of 12 files examined". History stays on the device; file paths and user names can be removed from an exported report | Four of five trial users recognize an incomplete scan without help |
+| 5 | Ubuntu | The same flow is verified end to end on Ubuntu | The same sample folder gives the same result on both systems |
+| 6 | Release 0.2 | Installer, code signing, third-party license notices; false alarms counted on 1,000 harmless files | The harmless test alert comes from Nazar's own chain; no incomplete scan shows as complete; a default scan opens no outbound connection other than signature updates; the false-alarm count and the time and memory measurements are reported |
+| 7 | Folder change tracking | A baseline of a chosen folder is recorded; later checks show added, changed, and deleted files | The baseline never changes without the user's approval |
+| 8 | Quarantine and restore | Done only with the user's approval | All of 100 harmless files return without loss and no existing file is overwritten |
+
+No dates are promised: any date given before stage 1's measurements would be a guess.
+
+## Institution path
+
+The following is planned; none of it exists today. It is taken up after release 0.2, in
+this order:
+
+1. Silent/bulk installation and settings an administrator can lock.
+2. A management center that runs on the institution's own server.
+3. Signature distribution inside the institution, including networks closed to the
+   internet.
+4. A tamper-evident activity record and exportable reports for audits.
+5. Quarantine and real-time protection.
+6. The network side (firewall): the last and largest piece of work.
+
+## Deferred
+
+These remain visible as "planned"; none of them works today: real-time protection,
+firewall, VPN, Nazar Intelligence (AI), a second engine (YARA-X), and Nazar's own
+detection engine.
+
+## Main risks
+
+- **Memory and start-up time.** ClamAV's memory use and start-up time are measured in
+  stage 1; if they are unacceptable, the plan stops there.
+- **Signature usage terms.** The terms may not allow fetching on the device; they are
+  therefore read in stage 1, before anything is added to the product.
+- **The operating system's own protection.** It may catch the test file before Nazar
+  does. Tests are built around this; such a result is not counted as Nazar's detection.
+- **A hostile archive that crashes the engine.** This is why the engine runs in a
+  separate, low-privilege process; a crash means an incomplete scan.
+
 ## First usable vertical slice
 
 The first target is a file selected in the GUI being scanned by a separate Nazar

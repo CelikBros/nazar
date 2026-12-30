@@ -2,9 +2,23 @@
 
 [English](third-party-data-policy.en.md)
 
-Nazar, üçüncü taraf motorlarını ürün motoru olarak kullanmaz. Uygun kaynaklardan
-alınan hash, kural, metadata ve sınıflandırma bilgileri kendi doğrulama ve derleme
-hattımızın girdileridir.
+**30 Aralık 2026 kararı — 1. aşamanın sonucuna bağlıdır.** Bugün üründe üçüncü taraf
+motor yoktur. ClamAV'ın, Nazar'ın yanında ayrı ve düşük yetkili bir program olarak
+çalıştırılması [yol haritasının](roadmap.tr.md) 1. aşamasında değerlendirilecektir; motor
+Nazar'ın içine bağlanmaz. Proje sahibi, deneyin yazılı raporundan sonra "devam" ya da
+"dur" kararı verir. Bu karar, "Nazar üçüncü taraf motorlarını ürün motoru olarak
+kullanmaz" kuralının yerini alır.
+
+- **Bağımsızlık:** Motorlar değiştirilebilecek biçimde bağlanır; ClamAV kullanılamaz hale
+  gelirse ürün ayakta kalmalıdır. Nazar'ın kendi imzalı veritabanı (`.etdb`) ve veri hattı
+  ikinci, bağımsız hat olarak sürer.
+- **İmzalar:** Nazar, ClamAV imzalarını yeniden dağıtmaz. 1. aşama geçilirse imzalar
+  kullanıcının cihazında resmî kaynaktan indirilir; koşulların buna izin verip vermediği
+  1. aşamada okunur.
+
+`.etdb` hattı için uygun kaynaklardan alınan hash, kural, metadata ve sınıflandırma
+bilgileri kendi doğrulama ve derleme hattımızın girdileridir. Aşağıdaki kabul koşulları ve
+depolama katmanları bu hat için geçerlidir.
 
 Toplayıcı, builder, harici imzalama ve yayınlama sınırının tamamı
 [tehdit verisi üretim hattında](threat-data-pipeline.tr.md) tanımlanır.
@@ -36,7 +50,9 @@ Her kayıt aşağıdaki alanlar olmadan yayın veritabanına giremez:
 - ClamAV `review_required`/`pending` durumunda kalır: seçilen materyal ve dağıtım modeli
   için ticari kullanım, türetilmiş gösterge, özgün veriyi yeniden dağıtma ve türetilmiş
   veriyi yeniden dağıtma hakları açıkça belgelenip onaylanmadan hiçbir ClamAV veritabanı
-  kaydı yayına giremez. ClamAV motoru çalıştırılmaz.
+  kaydı yayına giremez. Bugün üründe hiçbir ClamAV motoru çalışmaz; ayrı bir program olarak
+  çalıştırılması [yol haritasının](roadmap.tr.md) 1. aşamasında değerlendirilmektedir ve
+  Nazar, ClamAV imzalarını yeniden dağıtmaz.
 - YARA kuralının açık olması yeniden dağıtım için yeterli sayılmaz; her depo lisansı,
   kural-özelindeki override ve atıf yükümlülüğü ayrı izlenir.
 - Lisansı belirsiz veya geri çekilemeyen veri yayın paketine giremez.
