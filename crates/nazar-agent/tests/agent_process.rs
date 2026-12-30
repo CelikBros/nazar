@@ -5,194 +5,26 @@
 //! returns. All fixtures are harmless; the password of the zip is `nazar`.
 //! Gerçek ClamAV taramaları yalnız iki ayar verilmişse çalışır; bütün örnekler zararsızdır.
 
+use common::{Agent, MARKED, RealEngine};
 use nazar_engine::clamav::{ENGINE_DIR_SETTING, SIGNATURE_DIR_SETTING, TEMP_DIR_SETTING};
-use nazar_ipc_client::AgentClient;
 use nazar_protocol::{
-    AgentResponse, ContentEngineHealth, ContentEngineState, CoverageCounts, CoverageIssueCode,
-    CoverageSource, EngineId, EngineStatus, HealthResponse, OverallCoverage, ScanReportResponse,
+    ContentEngineState, CoverageCounts, CoverageIssueCode, CoverageSource, EngineId, EngineStatus,
+    OverallCoverage,
 };
 use std::ffi::OsString;
 use std::fs;
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::thread;
+use std::path::Path;
 use std::time::{Duration, Instant};
-use tempfile::{TempDir, tempdir};
 use zips::{item, parts, zip};
 
+mod common;
 #[path = "../../nazar-coverage/tests/common/mod.rs"]
 mod zips;
 
-const TOKEN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 /// The desktop gives the Agent this long to answer for the first time.
 const START_LIMIT: Duration = Duration::from_millis(2_500);
-const SIGNATURES: &str =
-    "Nazar.Test.Body:0:*:4e415a41522d4841524d4c4553532d424f44592d4d41524b45522d3766336139316332\n";
-const MARKED: &[u8] = b"before NAZAR-HARMLESS-BODY-MARKER-7f3a91c2 after";
 const ENCRYPTED: &[u8] = include_bytes!("../../nazar-engine/tests/fixtures/encrypted.zip");
 const PLAIN_ZIP: &[u8] = include_bytes!("../../nazar-engine/tests/fixtures/two-files.zip");
-
-static ENDPOINTS: AtomicU32 = AtomicU32::new(1);
-
-/// Ends the program however the test ends.
-struct Program(Child);
-
-impl Drop for Program {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-struct Agent {
-    program: Program,
-    client: AgentClient,
-    first_health: ContentEngineHealth,
-    first_answer: Duration,
-}
-
-impl Agent {
-    fn start(settings: &[(&str, OsString)]) -> Self {
-        let endpoint = format!(
-            "nazar-agent-process-{}-{}",
-            std::process::id(),
-            ENDPOINTS.fetch_add(1, Ordering::Relaxed)
-        );
-        let mut command = Command::new(env!("CARGO_BIN_EXE_nazar-agent"));
-        command
-            .args(["serve", &endpoint, TOKEN])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
-        for name in [ENGINE_DIR_SETTING, SIGNATURE_DIR_SETTING, TEMP_DIR_SETTING] {
-            command.env_remove(name);
-        }
-        command.envs(settings.iter().map(|(name, value)| (name, value)));
-        let started = Instant::now();
-        let program = Program(command.spawn().unwrap());
-        // macOS does not tell a local-socket client the process id of its peer, so the check
-        // of the expected Agent process cannot be used there (a known gap of the macOS build).
-        // macOS yerel soket istemcisine karşı sürecin kimliğini vermez; denetim orada kullanılamaz.
-        let expected_agent = (!cfg!(target_os = "macos")).then(|| program.0.id());
-        let client = AgentClient::new(endpoint, TOKEN.to_owned(), expected_agent).unwrap();
-        loop {
-            if let Ok(response) = client.health() {
-                let AgentResponse::Health(health) = response.response else {
-                    panic!("expected health");
-                };
-                return Self {
-                    program,
-                    client,
-                    first_health: health.content_engine,
-                    first_answer: started.elapsed(),
-                };
-            }
-            assert!(started.elapsed() < Duration::from_secs(20), "no answer");
-            thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    fn health(&self) -> HealthResponse {
-        match self.client.health().unwrap().response {
-            AgentResponse::Health(health) => health,
-            other => panic!("expected health, got {other:?}"),
-        }
-    }
-
-    fn checked_health(&self) -> ContentEngineHealth {
-        let limit = Instant::now() + Duration::from_secs(120);
-        loop {
-            let health = self.health().content_engine;
-            if health.state != ContentEngineState::Checking {
-                return health;
-            }
-            assert!(Instant::now() < limit);
-            thread::sleep(Duration::from_millis(50));
-        }
-    }
-
-    /// The report and the longest time without news; the client itself gives up after 10 s.
-    fn scan(&self, path: &Path) -> (ScanReportResponse, Duration) {
-        let mut last = Instant::now();
-        let mut longest = Duration::ZERO;
-        let response = self
-            .client
-            .scan_path_with_progress(
-                "scan-1".to_owned(),
-                path.to_str().unwrap().to_owned(),
-                |_| {
-                    longest = longest.max(last.elapsed());
-                    last = Instant::now();
-                },
-            )
-            .unwrap();
-        match response.response {
-            AgentResponse::ScanCompleted(report) => (report, longest),
-            other => panic!("expected a report, got {other:?}"),
-        }
-    }
-
-    /// Ends the Agent and returns what it wrote to its error output.
-    fn log(mut self) -> String {
-        self.program.0.kill().unwrap();
-        let mut log = String::new();
-        let mut output = self.program.0.stderr.take().unwrap();
-        output.read_to_string(&mut log).unwrap();
-        log
-    }
-}
-
-struct RealEngine {
-    root: TempDir,
-    engine_dir: OsString,
-    official_signatures: OsString,
-}
-
-impl RealEngine {
-    fn new() -> Option<Self> {
-        let (Some(engine_dir), Some(official_signatures)) = (
-            std::env::var_os(ENGINE_DIR_SETTING),
-            std::env::var_os(SIGNATURE_DIR_SETTING),
-        ) else {
-            eprintln!("NOT RUN / ÇALIŞTIRILMADI: {ENGINE_DIR_SETTING}, {SIGNATURE_DIR_SETTING}");
-            return None;
-        };
-        let root = tempdir().unwrap();
-        for name in ["temp", "signatures", "files"] {
-            fs::create_dir(root.path().join(name)).unwrap();
-        }
-        fs::write(root.path().join("signatures/nazar.ndb"), SIGNATURES).unwrap();
-        Some(Self {
-            root,
-            engine_dir,
-            official_signatures,
-        })
-    }
-
-    fn files(&self) -> PathBuf {
-        self.root.path().join("files")
-    }
-
-    fn file(&self, name: &str, content: &[u8]) -> String {
-        let path = self.files().join(name);
-        fs::write(&path, content).unwrap();
-        path.to_str().unwrap().to_owned()
-    }
-
-    fn agent(&self, signatures: OsString) -> Agent {
-        Agent::start(&[
-            (ENGINE_DIR_SETTING, self.engine_dir.clone()),
-            (SIGNATURE_DIR_SETTING, signatures),
-            (TEMP_DIR_SETTING, self.root.path().join("temp").into()),
-        ])
-    }
-
-    fn no_temporary_files_left(&self) -> bool {
-        fs::read_dir(self.root.path().join("temp")).unwrap().count() == 0
-    }
-}
 
 #[test]
 fn without_settings_the_engine_is_not_configured() {
