@@ -17,9 +17,13 @@ fn say(line: &str) {
 }
 
 fn summary() {
+    summary_of(2);
+}
+
+fn summary_of(signatures: u64) {
     say("");
     say("----------- SCAN SUMMARY -----------");
-    say("Known viruses: 2");
+    say(&format!("Known viruses: {signatures}"));
     say("Engine version: 1.5.5");
     say("Scanned directories: 0");
     say("Scanned files: 1");
@@ -41,6 +45,76 @@ fn option(name: &str) -> PathBuf {
     std::env::args()
         .find_map(|argument| argument.strip_prefix(name).map(PathBuf::from))
         .unwrap_or_else(|| exit(40))
+}
+
+/// Every signature file of every `--database=` option.
+fn signature_files() -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for source in std::env::args()
+        .filter_map(|argument| argument.strip_prefix("--database=").map(PathBuf::from))
+    {
+        if source.is_dir() {
+            files.extend(
+                fs::read_dir(source)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path()),
+            );
+        } else {
+            files.push(source);
+        }
+    }
+    files
+}
+
+/// Loads the signatures like the real one, as far as the update tests need it: official files
+/// count what their header says and must not contain `broken`; rules are looked for in the files.
+fn scan_with_signatures(files: &[&str]) -> ! {
+    let mut signatures = 0;
+    let mut rules = Vec::new();
+    for path in signature_files() {
+        let content = fs::read(&path).unwrap_or_else(|_| exit(43));
+        let text = String::from_utf8_lossy(&content);
+        match path.extension().and_then(|extension| extension.to_str()) {
+            Some("cvd" | "cld") if text.contains("broken") => {
+                say("LibClamAV Error: Can't load");
+                exit(2);
+            }
+            Some("cvd" | "cld") => {
+                signatures += text
+                    .split(':')
+                    .nth(3)
+                    .and_then(|count| count.parse::<u64>().ok())
+                    .unwrap_or_else(|| exit(44));
+            }
+            Some("ndb") => {
+                for line in text.lines() {
+                    let fields: Vec<&str> = line.split(':').collect();
+                    let pattern: Vec<u8> = (0..fields[3].len() / 2)
+                        .map(|at| u8::from_str_radix(&fields[3][2 * at..2 * at + 2], 16).unwrap())
+                        .collect();
+                    rules.push((fields[0].to_owned(), pattern));
+                    signatures += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = 0;
+    for file in files {
+        let content = fs::read(file).unwrap_or_else(|_| exit(45));
+        let hit = rules
+            .iter()
+            .find(|(_, pattern)| content.windows(pattern.len()).any(|part| part == pattern));
+        match hit {
+            Some((name, _)) => {
+                found = 1;
+                say(&format!("{file}: {name}.UNOFFICIAL FOUND"));
+            }
+            None => say(&format!("{file}: OK")),
+        }
+    }
+    summary_of(signatures);
+    exit(found);
 }
 
 fn can_write(path: &Path) -> bool {
@@ -76,6 +150,7 @@ fn main() {
     let found = i32::from(files.iter().any(|file| file.contains("marker")));
 
     match scenario {
+        "signatures" => scan_with_signatures(&files),
         "crash" => {
             result(files[0]);
             std::process::abort();

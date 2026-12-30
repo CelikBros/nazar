@@ -1,4 +1,4 @@
-//! Starts and confines the scanner process / Tarayıcı sürecini başlatır ve sınırlar
+//! Starts and confines the scanner and the updater / Tarayıcıyı ve güncelleyiciyi başlatır, sınırlar
 
 #[cfg(unix)]
 mod unix;
@@ -6,9 +6,9 @@ mod unix;
 mod windows;
 
 #[cfg(unix)]
-pub(super) use unix::{EngineProcess, allow_engine_writes};
+pub(super) use unix::{EngineProcess, allow_engine_writes, free_space};
 #[cfg(windows)]
-pub(super) use windows::{EngineProcess, allow_engine_writes};
+pub(super) use windows::{EngineProcess, allow_engine_writes, free_space};
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -17,6 +17,21 @@ pub(super) struct LaunchSpec<'a> {
     pub program: &'a Path,
     pub arguments: &'a [OsString],
     pub working_dir: &'a Path,
-    #[cfg_attr(unix, allow(dead_code))]
+    /// On Windows for both programs, on Linux for the updater only.
+    #[cfg_attr(
+        not(any(windows, target_os = "linux", target_os = "android")),
+        allow(dead_code)
+    )]
     pub memory_cap: u64,
+    pub rights: Rights,
+}
+
+/// What a program may do; everything else about its start is the same.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Rights {
+    /// Reads the user's files and writes only where [`allow_engine_writes`] was called.
+    Scanner,
+    /// Runs like an ordinary program without any privilege. It needs this for HTTPS: at the
+    /// scanner's level Windows refuses it the user's certificate store.
+    Updater,
 }

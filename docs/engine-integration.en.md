@@ -178,6 +178,87 @@ not been measured; this is planned for stage 6.
 There is a pinned manifest only for Windows x64. On Linux and macOS a configured ClamAV engine
 is therefore reported as `unavailable`; today it can be used only on Windows.
 
+## Signature updates (not connected yet)
+
+`nazar-engine` contains the part that fetches official signatures and keeps them. **Nothing calls it
+yet:** the Agent does not start it, there is no setting for it, and scans still use
+`NAZAR_CLAMAV_DB_DIR`. Consent, schedule, messages, and screens are the next steps of stage 3.
+
+First principle: a damaged or half-downloaded update never breaks the working installation, and
+nothing is called current, checked, or updated without proof.
+
+**Where the data comes from.** Only the official program `freshclam` 1.5.5 downloads, once per
+update, from `database.clamav.net`. It asks the system's DNS for the newest versions, uses HTTPS, and
+sends its version, operating system, architecture, and a random identifier. Nazar adds nothing.
+
+**The store.** Every set of signatures is a *generation* in a directory of its own, with a record of
+names, sizes, and SHA-256. A small file, `active`, names the one that is used. One earlier generation
+is kept. A scan holds its generation by a lock: it is neither changed nor removed meanwhile.
+
+**Steps of an update**
+
+1. Take the store's lock; only one update runs, also with two Agents. Remove what killed runs left:
+   only directories with Nazar's own mark, without following links.
+2. Respect a wait time: the one the server gave, or Nazar's own of 4 hours after a refusal without
+   such a time or a missing patch. Then nothing is started.
+3. Check the updater's 15 pinned files and 1 GiB of free disk space.
+4. Copy the active generation to a staging directory and compare it with its record on the way.
+5. Run the updater on the copy. Its state file with the identifier and the wait time is kept outside
+   after every run, also after a failed one.
+6. Decide the outcome from the versions in the file headers before and after, together with known
+   output lines. Exit code 0 alone is "unknown", because `freshclam` also returns it for a missing
+   patch, a refusal, or a damaged file.
+7. Verify: exactly one form of each of the three databases, a detached signature beside each `.cvd`,
+   nothing else, no version lower than in the active generation or than was ever active, no content
+   that was refused before. Then the real scanner loads the set and examines two harmless samples, one
+   of which it must find by a rule of ours that exists only for this run. The conditions for a
+   complete run apply.
+8. Write the record, move the directory into its place, and replace `active` in one step.
+
+A process that ends at any point leaves `active` naming a verified generation. If `active` is
+missing or damaged, or its generation was altered, the newest other one that verifies is used, and the
+store says so.
+
+**Outcomes.** Updated; already current; waiting until a time; or a failure: offline or name not
+resolved, connection failed, refused by the server, unexpected answer, patch missing, damaged or
+unverifiable data, lower version, content refused before, not enough space, cancelled, timed out,
+updater files missing or altered, scanner could not verify, another update running, store failed,
+unknown. None of them contains the identifier, an address, or a path. "Last check" is set only when it
+is proved that the server offered nothing newer.
+
+**Way back.** If the scanner cannot load the active generation, the caller can ask the store to go
+back. It verifies the previous generation with the scanner, switches to it, and never activates the
+content of the failed one again. If no other works, the failed one is tried once more; if it fails
+again, the store is empty and the next update starts from nothing.
+
+**The clock.** Versions are never compared by time, so a wrong clock does not stop updates by itself.
+The status says when the clock is earlier than the build date of the signatures or than a recorded
+time. Nazar's own wait never lasts longer than 4 hours from now. A wait time from the server is
+obeyed as given: if it was received while the clock was far ahead, updates wait until that date.
+
+**The updater process**
+
+| | Windows | Linux | macOS |
+|---|---|---|---|
+| Rights | The user's account at medium integrity, without the privileges that can be removed | Same as the Agent | Same as the Agent |
+| Ends with the Agent | Yes, Job object with a single process | Yes, by a parent-death signal | No |
+| Memory | At most 1 GiB | At most 1 GiB of address space | No limit |
+| Time | At most 15 minutes, can be cancelled | Same | Same |
+| Environment | `SystemRoot`, and `OPENSSL_CONF=NUL` | `OPENSSL_CONF=/dev/null` | Same as Linux |
+
+It does not run at the scanner's low integrity level, because Windows then refuses it the user's
+certificate store and HTTPS fails. The system therefore does not limit where it writes. The scanner's
+own confinement is unchanged. On Linux and macOS only the start and the end were built, for a stand-in
+program; there is no pinned manifest for these systems, so no update can run there.
+
+**Named limits**
+
+- If a mirror consistently claims an old version to be the newest, "already current" is wrong. The build
+  date shows this.
+- The checksums in the store show damage, not a deliberate change by a program of the same user.
+- The free disk space is checked before the start only.
+- The switch survives the end of a process at every step; a power failure has not been tried.
+
 ## Configuration
 
 The Agent reads three absolute directories from its own environment:
@@ -220,7 +301,7 @@ reads them; nothing in the repository sets them for a shipped build.
   could forge a result line. A finding is reported for the archive as a whole.
 - **Paths** that are longer than 1,000 bytes, contain a line break, or (on Windows) are not
   valid Unicode are not handed to the engine; those files are `notExamined`.
-- **Not done yet:** signature updates (stage 3), result screen and history (stage 4), the same
+- **Not done yet:** connecting the signature updates (stage 3), result screen and history (stage 4), the same
   flow on Ubuntu (stage 5), bundling and licence notices (stage 6).
 
 ## Tests
@@ -229,6 +310,11 @@ reads them; nothing in the repository sets them for a shipped build.
   unknown lines, wrong version, changed program files. These tests need no ClamAV and run
   everywhere, including continuous integration.
 - **Coverage inspector.** Tests build archives in memory and also check randomly altered ones.
+- **Updates.** Two small programs imitate the updater and the scanner. The tests cover every outcome,
+  planted links, two stores at once, a scan that holds a generation, and a process that ends after
+  each single step of an update. With the real programs the tests ask a server on `127.0.0.1` that
+  hands out official files; they need `freshclam` and its libraries in the engine directory and never
+  ask the official server.
 - **Agent.** Tests cover the classes, the overall level, the report limits, timeout, and
   cancellation.
 - **Real engine.** These tests use harmless files and signatures of our own; some also load the

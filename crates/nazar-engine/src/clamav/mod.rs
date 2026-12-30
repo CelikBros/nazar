@@ -13,9 +13,11 @@
 //! - Without `--allmatch` a detection hides a notice about encrypted content or a limit in the
 //!   same file; with it both are printed.
 
+mod database;
 mod manifest;
 mod parser;
 mod process;
+pub mod updates;
 
 pub use manifest::{EngineManifest, ManifestFile};
 
@@ -25,7 +27,7 @@ use crate::{
 };
 use nazar_core::{CancellationToken, FileStamp};
 use parser::OutputParser;
-use process::{EngineProcess, LaunchSpec};
+use process::{EngineProcess, LaunchSpec, Rights};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -240,7 +242,7 @@ impl ClamAvEngine {
         Ok(())
     }
 
-    fn scan_arguments(&self, run: &RunDir) -> Vec<OsString> {
+    fn scan_arguments(&self, run: &RunDir, extra_rules: Option<&Path>) -> Vec<OsString> {
         let limits = &self.config.limits;
         let with_path = |option: &str, path: &Path| {
             let mut argument = OsString::from(option);
@@ -269,6 +271,9 @@ impl ClamAvEngine {
                 "--cvdcertsdir=",
                 &self.config.engine_dir.join("certs"),
             ));
+        }
+        if let Some(rules) = extra_rules {
+            arguments.push(with_path("--database=", rules));
         }
         arguments
     }
@@ -299,64 +304,23 @@ impl ClamAvEngine {
         control: &Control,
         on_output: &mut dyn FnMut(&[u8]),
     ) -> Result<ProcessEnd, IncompleteReason> {
-        control.check()?;
-        let program = self.config.engine_dir.join(&self.config.manifest.program);
-        let (mut process, output) = EngineProcess::start(&LaunchSpec {
-            program: &program,
-            arguments: &arguments,
-            working_dir: run.root(),
-            memory_cap: self.config.limits.memory_cap,
-        })
-        .map_err(|_| IncompleteReason::EngineUnavailable(UnavailableCause::StartFailed))?;
-        let chunks = read_in_background(output)
-            .map_err(|_| IncompleteReason::EngineUnavailable(UnavailableCause::StartFailed))?;
-        let lost = |_| IncompleteReason::EngineFailed(EngineFailure::ProcessLost);
-
-        let mut output_ended = false;
-        loop {
-            if let Err(reason) = control.check() {
-                // A process that ended by itself just before is judged by what it said.
-                let exit_code = process.try_wait().map_err(lost)?;
-                if exit_code.is_none() {
-                    process.kill();
-                }
-                drain(&chunks, on_output);
-                return Ok(match exit_code {
-                    Some(code) => ProcessEnd {
-                        stopped: None,
-                        exit_code: code,
-                    },
-                    None => ProcessEnd {
-                        stopped: Some(reason),
-                        exit_code: None,
-                    },
-                });
-            }
-            if output_ended {
-                thread::sleep(POLL_INTERVAL);
-            } else {
-                match chunks.recv_timeout(POLL_INTERVAL) {
-                    Ok(chunk) => {
-                        on_output(&chunk);
-                        continue;
-                    }
-                    Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => output_ended = true,
-                }
-            }
-            if let Some(exit_code) = process.try_wait().map_err(lost)? {
-                drain(&chunks, on_output);
-                return Ok(ProcessEnd {
-                    stopped: None,
-                    exit_code,
-                });
-            }
-        }
+        run_program(
+            &LaunchSpec {
+                program: &self.config.engine_dir.join(&self.config.manifest.program),
+                arguments: &arguments,
+                working_dir: run.root(),
+                memory_cap: self.config.limits.memory_cap,
+                rights: Rights::Scanner,
+            },
+            control,
+            on_output,
+        )
     }
 
     fn scan_files(
         &self,
         request: &ScanRequest,
+        extra_rules: Option<&Path>,
         control: &Control,
         run: &RunDir,
         identity: &mut Option<EngineIdentity>,
@@ -370,12 +334,14 @@ impl ClamAvEngine {
         let listed = write_file_list(&request.files, &run.list(), control, progress)?;
 
         let mut parser = OutputParser::new(listed);
-        let end = self.run_process(self.scan_arguments(run), run, control, &mut |bytes| {
+        let arguments = self.scan_arguments(run, extra_rules);
+        let end = self.run_process(arguments, run, control, &mut |bytes| {
             parser.feed(bytes, &mut |result| progress.deliver(result));
         });
         let missing = parser.finish(&mut |result| progress.deliver(result));
         progress.unrecognised_lines = parser.unrecognised();
         progress.findings_cut = parser.findings_cut();
+        progress.signatures_loaded = parser.signatures_loaded();
         let end = end?;
         if end.stopped.is_none() && !self.engine_files().is_ok_and(|after| after == before) {
             // It is not known which signatures were used.
@@ -388,6 +354,60 @@ impl ClamAvEngine {
             &self.config.manifest.version,
             missing.len(),
         ))
+    }
+
+    /// `extra_rules` is one more signature file for this run only. Also returns how many
+    /// signatures the engine says it has loaded.
+    fn scan_with(
+        &self,
+        request: &ScanRequest,
+        extra_rules: Option<&Path>,
+        on_result: &mut dyn FnMut(FileResult),
+    ) -> (RunReport, Option<u64>) {
+        let started = Instant::now();
+        let control = Control {
+            deadline: request.deadline,
+            cancellation: request.cancellation.clone(),
+        };
+        let mut progress = Progress {
+            delivered: vec![false; request.files.len()],
+            unrecognised_lines: 0,
+            findings_cut: false,
+            signatures_loaded: None,
+            on_result,
+        };
+        let mut identity = None;
+        let mut temp_cleanup_failed = false;
+
+        let status = control
+            .check()
+            .and_then(|()| RunDir::create(&self.config.temp_dir))
+            .and_then(|run| {
+                let status = self.scan_files(
+                    request,
+                    extra_rules,
+                    &control,
+                    &run,
+                    &mut identity,
+                    &mut progress,
+                );
+                temp_cleanup_failed = !run.remove();
+                status
+            })
+            .unwrap_or_else(RunStatus::Incomplete);
+
+        let files_without_result = progress.deliver_missing();
+        let report = RunReport {
+            identity,
+            status,
+            files_requested: request.files.len(),
+            files_without_result,
+            unrecognised_lines: progress.unrecognised_lines,
+            findings_cut: progress.findings_cut,
+            duration: started.elapsed(),
+            temp_cleanup_failed,
+        };
+        (report, progress.signatures_loaded)
     }
 }
 
@@ -408,40 +428,61 @@ impl ScanEngine for ClamAvEngine {
     }
 
     fn scan(&self, request: &ScanRequest, on_result: &mut dyn FnMut(FileResult)) -> RunReport {
-        let started = Instant::now();
-        let control = Control {
-            deadline: request.deadline,
-            cancellation: request.cancellation.clone(),
-        };
-        let mut progress = Progress {
-            delivered: vec![false; request.files.len()],
-            unrecognised_lines: 0,
-            findings_cut: false,
-            on_result,
-        };
-        let mut identity = None;
-        let mut temp_cleanup_failed = false;
+        self.scan_with(request, None, on_result).0
+    }
+}
 
-        let status = control
-            .check()
-            .and_then(|()| RunDir::create(&self.config.temp_dir))
-            .and_then(|run| {
-                let status = self.scan_files(request, &control, &run, &mut identity, &mut progress);
-                temp_cleanup_failed = !run.remove();
-                status
-            })
-            .unwrap_or_else(RunStatus::Incomplete);
+/// Runs a program to its end or stops it when `control` says so.
+fn run_program(
+    spec: &LaunchSpec<'_>,
+    control: &Control,
+    on_output: &mut dyn FnMut(&[u8]),
+) -> Result<ProcessEnd, IncompleteReason> {
+    control.check()?;
+    let (mut process, output) = EngineProcess::start(spec)
+        .map_err(|_| IncompleteReason::EngineUnavailable(UnavailableCause::StartFailed))?;
+    let chunks = read_in_background(output)
+        .map_err(|_| IncompleteReason::EngineUnavailable(UnavailableCause::StartFailed))?;
+    let lost = |_| IncompleteReason::EngineFailed(EngineFailure::ProcessLost);
 
-        let files_without_result = progress.deliver_missing();
-        RunReport {
-            identity,
-            status,
-            files_requested: request.files.len(),
-            files_without_result,
-            unrecognised_lines: progress.unrecognised_lines,
-            findings_cut: progress.findings_cut,
-            duration: started.elapsed(),
-            temp_cleanup_failed,
+    let mut output_ended = false;
+    loop {
+        if let Err(reason) = control.check() {
+            // A process that ended by itself just before is judged by what it said.
+            let exit_code = process.try_wait().map_err(lost)?;
+            if exit_code.is_none() {
+                process.kill();
+            }
+            drain(&chunks, on_output);
+            return Ok(match exit_code {
+                Some(code) => ProcessEnd {
+                    stopped: None,
+                    exit_code: code,
+                },
+                None => ProcessEnd {
+                    stopped: Some(reason),
+                    exit_code: None,
+                },
+            });
+        }
+        if output_ended {
+            thread::sleep(POLL_INTERVAL);
+        } else {
+            match chunks.recv_timeout(POLL_INTERVAL) {
+                Ok(chunk) => {
+                    on_output(&chunk);
+                    continue;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => output_ended = true,
+            }
+        }
+        if let Some(exit_code) = process.try_wait().map_err(lost)? {
+            drain(&chunks, on_output);
+            return Ok(ProcessEnd {
+                stopped: None,
+                exit_code,
+            });
         }
     }
 }
@@ -456,6 +497,7 @@ struct Progress<'a> {
     delivered: Vec<bool>,
     unrecognised_lines: u64,
     findings_cut: bool,
+    signatures_loaded: Option<u64>,
     on_result: &'a mut dyn FnMut(FileResult),
 }
 
@@ -703,7 +745,9 @@ fn read_signatures(
         let identity = if name.ends_with(".cvd") || name.ends_with(".cld") {
             format!(
                 "version:{}",
-                database_version(&mut file).ok_or_else(unavailable)?
+                database::read_header(&mut file)
+                    .ok_or_else(unavailable)?
+                    .version
             )
         } else {
             let digest = manifest::sha256_of(&mut file, control)?.map_err(|_| unavailable())?;
@@ -717,18 +761,6 @@ fn read_signatures(
     }
     signatures.sort_by(|left, right| left.name.cmp(&right.name));
     Ok((signatures, guards))
-}
-
-/// Reads the version from the header `ClamAV-VDB:DATE:VERSION:...`. The scanner itself checks
-/// the signature of the file when it loads it.
-fn database_version(file: &mut File) -> Option<u32> {
-    let mut header = Vec::with_capacity(512);
-    file.take(512).read_to_end(&mut header).ok()?;
-    let mut fields = header.split(|byte| *byte == b':');
-    if fields.next()? != b"ClamAV-VDB" {
-        return None;
-    }
-    std::str::from_utf8(fields.nth(1)?).ok()?.parse().ok()
 }
 
 fn read_in_background(mut output: File) -> io::Result<Receiver<Vec<u8>>> {

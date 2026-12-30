@@ -117,6 +117,10 @@ impl OutputParser {
         self.findings_cut
     }
 
+    pub(super) fn signatures_loaded(&self) -> Option<u64> {
+        self.summary.signatures
+    }
+
     fn close_open(&mut self, emit: &mut dyn FnMut(FileResult)) {
         if let Some((_, file)) = self.open.take() {
             emit(FileResult {

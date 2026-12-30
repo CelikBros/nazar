@@ -17,7 +17,8 @@
 - Ağdan indirilen her veri paketi ve metadata alanı.
 - Üçüncü taraf kuralları, hash'ler, sınıflandırmalar ve dosya türü etiketleri.
 - İşletim sisteminden gelen dosya ve ağ olayları.
-- Harici tarama motorunun her çıktı satırı ve çıkış kodu.
+- Harici tarama motorunun ve imza güncelleyicisinin her çıktı satırı ve çıkış kodu.
+- Güncelleyicinin indirdiği her imza dosyası, tarayıcı onu doğrulayana kadar.
 
 ## Başlıca tehditler ve kontroller
 
@@ -38,6 +39,9 @@
 | İçeriğin ne Nazar'ın ne de motorun baktığı bir yere gizlenmesi | Windows'un değiştireceği adlar, NTFS veri akışları, ZIP girdileri arasındaki veri ve başka dosyaların içindeki arşivler eksik olarak bildirilir |
 | Dosyanın tarama sırasında değiştirilip boyut ve zamanının geri alınması | Motor çalışmasından sonra durum değişikliği zamanının (change time) ve dosya kimliğinin karşılaştırılması |
 | Kötü niyetli dosya adının motorun sonuç satırını taklit etmesi | Arşiv içindeki adlar hiç istenmez; satır ancak listedeki tek bir yolla tam eşleşirse geçerlidir; satır sonu içeren yollar motora verilmez; tanınmayan tek satır çalışmayı eksik yapar |
+| İmza güncellemesinin bozuk, yarım veya kesilmiş olması | Kopya üzerinde çalışma, tarayıcının kendisiyle doğrulama ve tek adımda geçiş; önceki kuşak saklanır |
+| Sunucunun eski veya eksik imza vermesi ya da güncelleyicinin yanlışlıkla başarı bildirmesi | Sürümlerin öncesiyle, sonrasıyla ve bugüne kadar etkin olmuş en yüksekle karşılaştırılması; yalnız beklenen dosyalar; tek başına çıkış kodu 0 kanıt değildir |
+| Güncelleyicinin değiştirilmesi, ele geçirilmesi veya çalışmayı sürdürmesi | Sabitlenmiş dosyalar, ayrıcalıksız süreç, iş nesnesi, bellek ve süre sınırı; Windows'ta Agent ile birlikte biter |
 
 ## Harici tarama motoru
 
@@ -65,6 +69,29 @@ sürmektedir:
 - Linux ve macOS'ta motor, zorla kapatılan Agent'tan sonra çalışmayı sürdürür; `": "` içeren bir
   dosya adı da sonuç satırını belirsiz yapabilir. İkisi de motor orada kullanılmadan önce
   çözülecektir.
+
+## İmza güncelleyicisi
+
+`nazar-engine`, imzaları indirmek için resmî `freshclam` programını başlatabilir. **Agent onu henüz
+kullanmaz.** Nasıl çalıştığı [tarama motorunun bağlanması](engine-integration.tr.md) belgesinde
+anlatılır. Nazar'ın ağa gereksinim duyan ilk programıdır ve tarayıcıdan daha çok yetkisi vardır:
+
+- Windows'ta kullanıcının hesabıyla, orta bütünlük düzeyinde ve kaldırılabilen ayrıcalıklar olmadan
+  çalışır. Tarayıcının düşük düzeyinde HTTPS çalışmaz. Sistem nereye yazdığını sınırlamaz; bu yüzden ele
+  geçirilmiş bir güncelleyici kullanıcının dosyalarını değiştirebilir. İndirdikleri, kullanılmadan önce
+  düşük bütünlük düzeyindeki tarayıcı tarafından incelenir.
+- Agent yönetici olarak çalışırsa güncelleyici yöneticiler grubu üyeliğini korur. Agent'ın böyle
+  çalıştırılması amaçlanmamıştır.
+- Windows deposundaki bütün kök sertifikalara güvenir; başka programların ekledikleri de buna dahildir.
+  Böyle bir program bağlantıyı okuyabilir. Veritabanlarını taklit edemez; çünkü bunları yayımcıları imzalar.
+- Cihazdan şunlar çıkar: bir DNS sorgusu, IP adresi ve programın sürümü, işletim sistemi, mimari ile hep
+  aynı kalan rastgele bir kimlik. Dosya adı, hash veya sonuç çıkmaz.
+- Depo kullanıcıya aittir. Sağlama değerleri ve en yüksek sürüm kaydı, aynı kullanıcıya ait olup bunları
+  bilerek değiştiren bir sürece karşı korumaz. Sonraki bölümdeki sınırlar burada da geçerlidir.
+- Eski bir sürümü sürekli en yeni diye gösteren bir sunucu, güncellemeleri fark edilmeden durdurabilir;
+  bunu yalnız yapım tarihi gösterir.
+- Linux ve macOS'ta Agent'ın yetkileriyle çalışırdı; macOS'ta zorla kapatılan Agent'tan sonra da sürerdi. Bu
+  sistemler için sabitlenmiş dosya listesi olmadığından orada henüz kullanılamaz.
 
 ## Geri alma korumasının sınırı
 
