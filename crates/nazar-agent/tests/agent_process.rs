@@ -72,7 +72,11 @@ impl Agent {
         command.envs(settings.iter().map(|(name, value)| (name, value)));
         let started = Instant::now();
         let program = Program(command.spawn().unwrap());
-        let client = AgentClient::new(endpoint, TOKEN.to_owned(), Some(program.0.id())).unwrap();
+        // macOS does not tell a local-socket client the process id of its peer, so the check
+        // of the expected Agent process cannot be used there (a known gap of the macOS build).
+        // macOS yerel soket istemcisine karşı sürecin kimliğini vermez; denetim orada kullanılamaz.
+        let expected_agent = (!cfg!(target_os = "macos")).then(|| program.0.id());
+        let client = AgentClient::new(endpoint, TOKEN.to_owned(), expected_agent).unwrap();
         loop {
             if let Ok(response) = client.health() {
                 let AgentResponse::Health(health) = response.response else {
