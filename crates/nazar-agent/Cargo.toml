@@ -32,4 +32,6 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+nazar-engine = { path = "../nazar-engine", features = ["test-local-source"] }
+sha2.workspace = true
 tempfile = "3"

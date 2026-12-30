@@ -160,6 +160,7 @@ impl Lab {
             scan_id: "scan-1".to_owned(),
             path: path.to_str().unwrap().to_owned(),
             max_duration_ms,
+            expected_signature_generation: None,
         }));
         self.session.handle_with_progress(request, progress)
     }

@@ -66,7 +66,8 @@ type AgentErrorCode =
   | "scan_cancelled"
   | "scan_failed"
   | "scan_limit_exceeded"
-  | "scan_timed_out";
+  | "scan_timed_out"
+  | "signature_generation_gone";
 
 type DashboardSnapshot = {
   productName: string;
@@ -2687,6 +2688,7 @@ const agentErrorTranslationKeys: Record<AgentErrorCode, TranslationKey> = {
   scan_failed: "errorScanFailed",
   scan_limit_exceeded: "errorScanLimitExceeded",
   scan_timed_out: "errorScanTimedOut",
+  signature_generation_gone: "errorScanFailed",
 };
 
 function scanIssueLabel(code: CoverageIssueCode, t: TranslateFn): string {

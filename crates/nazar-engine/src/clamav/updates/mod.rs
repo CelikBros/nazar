@@ -18,6 +18,9 @@
 //! No outcome is taken from the updater's word or exit code alone, see the updater module.
 //! Nothing here holds the updater's identifier, a network address or a path in an outcome.
 
+#[cfg(all(feature = "test-local-source", not(debug_assertions)))]
+compile_error!("test-local-source is for tests only / yalnız testler içindir");
+
 mod files;
 mod generation;
 mod run;
@@ -29,7 +32,10 @@ mod updater;
 pub use generation::{DatabaseInfo, GenerationId};
 pub use store::{GenerationGuard, SignatureStore};
 
-use super::{ClamAvLimits, EngineManifest};
+use super::{
+    ClamAvConfigError, ClamAvLimits, ENGINE_DIR_SETTING, EngineManifest, STORE_DIR_SETTING,
+    TEMP_DIR_SETTING, directory_setting,
+};
 use std::any::Any;
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -60,6 +66,29 @@ pub struct StoreConfig {
     /// See [`EngineManifest::pinned_updater`].
     pub updater: EngineManifest,
     pub scanner_limits: ClamAvLimits,
+}
+
+impl StoreConfig {
+    /// Reads the directories from the environment and uses the manifests pinned in this crate.
+    pub fn from_env() -> Result<Self, ClamAvConfigError> {
+        let directory = |name| {
+            let path = directory_setting(std::env::var_os::<&'static str>, name)?;
+            if path.is_absolute() {
+                Ok(path)
+            } else {
+                Err(ClamAvConfigError::NotAbsolute { name })
+            }
+        };
+        let no_manifest = ClamAvConfigError::NoPinnedManifest;
+        Ok(Self {
+            engine_dir: directory(ENGINE_DIR_SETTING)?,
+            store_dir: directory(STORE_DIR_SETTING)?,
+            temp_dir: directory(TEMP_DIR_SETTING)?,
+            scanner: EngineManifest::pinned().ok_or(no_manifest)?,
+            updater: EngineManifest::pinned_updater().ok_or(ClamAvConfigError::NoPinnedManifest)?,
+            scanner_limits: ClamAvLimits::default(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]

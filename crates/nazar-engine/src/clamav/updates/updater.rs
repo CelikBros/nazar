@@ -44,7 +44,7 @@ impl Source {
     }
 
     /// Tests ask a server on this machine and may expect fewer databases.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-local-source"))]
     pub(super) fn local(mirror: String, databases: &[&'static str]) -> Self {
         Self {
             mirror,

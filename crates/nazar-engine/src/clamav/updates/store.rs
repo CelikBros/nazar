@@ -10,6 +10,7 @@ use super::{
     Clock, ClockProblem, CurrentGeneration, StoreConfig, StoreError, StoreNotice, StoreStatus,
     UpdateFailure,
 };
+use nazar_core::CancellationToken;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
@@ -544,6 +545,31 @@ impl SignatureStore {
             thread::sleep(Duration::from_millis(20));
         }
         None
+    }
+
+    /// Exactly this generation, also when another one is active by now. `None` when it is gone,
+    /// altered or refused.
+    pub fn acquire_exactly(&self, id: GenerationId) -> Option<GenerationGuard> {
+        let usable = self.usable(&self.load_state(), Depth::Names, [id]).next()?;
+        self.try_acquire(&usable)
+    }
+
+    /// Whether the pinned files of the updater are all there and unchanged. Reads them completely.
+    pub fn has_updater(&self) -> bool {
+        self.config
+            .updater
+            .verify(
+                &self.config.engine_dir,
+                &self.control(&CancellationToken::default()),
+            )
+            .is_ok()
+    }
+
+    /// For the tests of other crates: asks a server on this machine instead of the official one.
+    #[cfg(feature = "test-local-source")]
+    pub fn use_local_source(&mut self, mirror: &str, databases: &[&'static str]) {
+        assert!(mirror.starts_with("http://127.0.0.1:"));
+        self.source = Source::local(mirror.to_owned(), databases);
     }
 
     fn try_acquire(&self, active: &Usable) -> Option<GenerationGuard> {

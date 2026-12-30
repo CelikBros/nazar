@@ -4,7 +4,7 @@ import type { TranslationKey } from "./i18n";
 
 export type EngineId = "nazar-hash" | "clamav";
 export type EngineStatus = "ran" | "not_configured" | "unavailable" | "failed" | "timed_out";
-export type ContentEngineState = "not_configured" | "checking" | "ready" | "unavailable";
+export type ContentEngineState = "not_configured" | "checking" | "ready" | "no_signatures" | "unavailable";
 export type OverallCoverage = "no_known_gap" | "unverified" | "incomplete";
 export type CoverageSource = "nazar" | "clamav";
 
@@ -43,6 +43,10 @@ export type ContentEngineHealth = {
     id: EngineId;
     programVersion: string;
     signatureSources: SignatureSource[];
+    /** Absent for signatures from a folder of the developer. */
+    signatureGeneration: number | null;
+    /** The newest build date, in seconds since 1970. */
+    signaturesBuiltAt: number | null;
   } | null;
 };
 
@@ -97,6 +101,7 @@ export const engineStateKeys: Record<ContentEngineState, TranslationKey> = {
   not_configured: "engineStateNotConfigured",
   checking: "engineStateChecking",
   ready: "engineStateReady",
+  no_signatures: "engineStateNotConfigured",
   unavailable: "engineStateUnavailable",
 };
 

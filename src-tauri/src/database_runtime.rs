@@ -308,6 +308,16 @@ pub fn database_store_root(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(channel_root)
 }
 
+/// Holds the settings of signature updates and, in `store`, what the Agent keeps. Asked for in
+/// builds with signature updates only, because it makes the directories.
+pub fn signature_update_root(app: &AppHandle) -> Result<PathBuf, String> {
+    let signature_root = application_data_root(app)?.join("signatures");
+    ensure_safe_directory(&signature_root, "signature root")?;
+    let channel_root = signature_root.join(database_store_namespace());
+    ensure_safe_directory(&channel_root, "signature channel")?;
+    Ok(channel_root)
+}
+
 pub fn development_fixture_cache_root(app: &AppHandle) -> Result<PathBuf, String> {
     if let Some(smoke_root) = smoke_data_root()? {
         let cache_root = smoke_root.join("cache");

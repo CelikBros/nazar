@@ -2,7 +2,7 @@
 
 [Türkçe](status.tr.md)
 
-Last updated: 30 December 2026
+Last updated: 31 December 2026
 
 ## Direction decision
 
@@ -16,7 +16,7 @@ exists for development only: nothing of it is shipped to users, and it is not pr
 
 - M0 architecture, threat model, roadmap, and third-party data policy.
 - Rust workspace and `core`, `protocol`, `agent`, and `threat-db` crate boundaries.
-- Versioned local IPC v6 with a 64 KiB bound, session-token authentication, bounded
+- Versioned local IPC v7 with a 64 KiB bound, session-token authentication, bounded
   operations, and an explicit `scan_timed_out` result.
 - Agent health, file/directory scan, and active-scan cancellation commands.
 - Streaming SHA-256 plus file-size, file-count, directory-depth, monotonic total-duration,
@@ -63,7 +63,7 @@ exists for development only: nothing of it is shipped to users, and it is not pr
   states, with polling and a user-requested Agent cancellation flow.
 - Rate-limited live scan counters for files seen, files scanned, and scanned bytes; no misleading percentage is shown for unknown directory totals.
 - Desktop selection, verification, local-store activation of a signed `.etdb` package, followed by Agent restart with the active database.
-- IPC protocol v6 Agent health reports the active package `releaseSequence` and exact
+- IPC protocol v7 Agent health reports the active package `releaseSequence` and exact
   package SHA-256 identity in addition to its version and signature count. Every
   completed scan report carries the same immutable Agent-session database snapshot, so
   result provenance does not depend on a pre-scan frontend status snapshot.
@@ -150,13 +150,22 @@ Details and limits are in [scan engine integration](engine-integration.en.md).
   empty or change during the run, and more findings than are kept for a file. A subfolder that
   cannot be listed is now a gap instead of the end of the scan, and the Agent removes run
   directories that a killed Agent left behind.
-- An IPC v6 report that keeps coverage, finding, and action apart: five coverage classes, an
+- An IPC report that keeps coverage, finding, and action apart: five coverage classes, an
   overall level computed only by the Agent, and an action list that is always empty.
 - Agent orchestration of the exact-hash engine, the coverage inspector, and the optional content
   engine, including detection of files that change during the scan. Without a configured engine
   the overall coverage is `unverified` at best.
 - The desktop accepts the new report but shows it only in a minimal form: anything other than
   `no_known_gap` appears as incomplete.
+
+### Added by stage 3 so far (development only)
+
+- A signature store with an updater: official signatures are fetched by `freshclam`, verified by the
+  scanner on a copy, and put in place in one step; the previous ones are kept.
+- The Agent scans with the store, updates it on request, reports state and result over IPC v7, and
+  goes back when the engine cannot load the signatures. Updates never hold up a scan.
+- The desktop keeps the consent and the schedule. The screens are missing, so no update can be
+  started in the window yet. The tests use a server on the same machine, never the official one.
 
 ## Verified behavior
 
@@ -182,7 +191,7 @@ toolchain and in continuous integration on Linux and macOS. The tests with the r
 only where the engine is present: they passed on a Windows development machine and do not run in
 continuous integration. They use harmless signatures and files of our own and prove the reporting
 of gaps and failures, not the detection of malware. The packaged GUI smoke test described above
-has not yet been confirmed with the IPC v6 report.
+passed with IPC v7 on 31 December 2026 on the same machine, without a content engine.
 
 The local Windows GNU Tauri test executable needs the generated
 Common Controls v6 resource linked explicitly; this was applied only to the test run
@@ -192,7 +201,8 @@ and removed from the product build script afterward.
 
 - Stage 2: the desktop result screen for the new report, which will show coverage, finding, and
   action separately.
-- Stages 3–8, from signature updates to quarantine, have not started; their order and completion
+- Stage 3: the screens for consent and signature updates.
+- Stages 4–8, up to quarantine, have not started; their order and completion
   gates are in the [roadmap](roadmap.en.md).
 - A privileged-service-owned persistent release state that protects the package digest
   identity now carried end to end; the current user-owned preview store is not a

@@ -27,6 +27,14 @@ impl fmt::Display for GenerationId {
 }
 
 impl GenerationId {
+    pub fn from_number(number: u64) -> Option<Self> {
+        (number > 0).then_some(Self(number))
+    }
+
+    pub fn number(self) -> u64 {
+        self.0
+    }
+
     /// Only the exact form that [`fmt::Display`] writes.
     pub(super) fn parse(text: &str) -> Option<Self> {
         let id = Self(text.parse().ok()?);

@@ -14,6 +14,12 @@ sha2.workspace = true
 tempfile = "3"
 thiserror.workspace = true
 
+[features]
+# Lets the tests of other crates ask an update server on this machine. No setting turns it on, and
+# a build without debug assertions refuses it.
+# Başka paketlerin testleri içindir; hiçbir ayarla açılmaz, dağıtım derlemesi onu reddeder.
+test-local-source = []
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

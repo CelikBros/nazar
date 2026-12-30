@@ -17,6 +17,14 @@ const MAX_FINDINGS_PER_FILE: usize = 64;
 const SUMMARY_HEADER: &[u8] = b"----------- SCAN SUMMARY -----------";
 const ENCRYPTED_PREFIX: &str = "Heuristics.Encrypted.";
 const LIMIT_PREFIX: &str = "Heuristics.Limits.Exceeded.";
+const LOAD_ERROR_PREFIX: &[u8] = b"LibClamAV Error: Can't load ";
+/// The reasons that speak about the content of a signature file; "Can't allocate memory" and the
+/// like say nothing about it.
+const LOAD_ERROR_REASONS: [&[u8]; 3] = [
+    b": Can't verify database integrity",
+    b": Broken or not a CVD file",
+    b": Malformed database",
+];
 /// Marks names from signature files that ClamAV's publisher did not sign.
 const UNOFFICIAL_SUFFIX: &str = ".UNOFFICIAL";
 
@@ -53,6 +61,9 @@ pub(super) struct OutputParser {
     unrecognised: u64,
     found_lines: u64,
     findings_cut: bool,
+    load_error: bool,
+    /// Some file has a result, so the signatures had been loaded.
+    any_result: bool,
 }
 
 impl OutputParser {
@@ -66,6 +77,8 @@ impl OutputParser {
             unrecognised: 0,
             found_lines: 0,
             findings_cut: false,
+            load_error: false,
+            any_result: false,
         }
     }
 
@@ -147,6 +160,10 @@ impl OutputParser {
         }
         let Some((path, status)) = self.split_line(line) else {
             self.unrecognised += 1;
+            self.load_error |= line.starts_with(LOAD_ERROR_PREFIX)
+                && LOAD_ERROR_REASONS
+                    .iter()
+                    .any(|reason| line.ends_with(reason));
             return;
         };
 
@@ -175,6 +192,7 @@ impl OutputParser {
             self.unrecognised += 1;
             return;
         };
+        self.any_result = true;
         let outcome = match status {
             Status::Found(name) => {
                 self.found_lines += 1;
@@ -282,6 +300,9 @@ impl OutputParser {
         };
         if !(0..=2).contains(&exit_code) {
             return failed(EngineFailure::ExitCode(exit_code));
+        }
+        if exit_code == 2 && self.load_error && !self.any_result {
+            return failed(EngineFailure::SignaturesNotLoaded);
         }
         if let Some(version) = &self.summary.version
             && version != pinned_version.as_bytes()
@@ -552,6 +573,29 @@ mod tests {
             assert_eq!(run.results[0].outcomes.len(), kept + 1);
             assert_eq!(run.judge(1), RunStatus::Complete);
         }
+    }
+
+    /// The texts are what the pinned version printed for damaged signature files.
+    #[test]
+    fn a_refused_signature_file_is_told_from_every_other_failure() {
+        let end = END.replace("Known viruses: 2", "Known viruses: 0");
+        let refused = |reason: &str| {
+            format!(
+                "LibClamAV Error: Can't load C:/x\\daily.cvd: {reason}\nLibClamAV Error: cli_loaddbdir: error loading database C:/x\\daily.cvd\nERROR: {reason}\n{end}"
+            )
+        };
+        let not_loaded = failed(EngineFailure::SignaturesNotLoaded);
+        let malformed = failed(EngineFailure::MalformedOutput);
+        for reason in ["Can't verify database integrity", "Malformed database"] {
+            let run = run(&["/a"], &refused(reason), 4096);
+            assert_eq!(run.judge(2), not_loaded);
+            assert_eq!(run.judge(0), malformed);
+        }
+        let memory = run(&["/a"], &refused("Can't allocate memory"), 4096);
+        assert_eq!(memory.judge(2), malformed);
+        // Once a file has a result, the signatures had been loaded.
+        let later = format!("/a: OK\n{}", refused("Malformed database"));
+        assert_eq!(run(&["/a"], &later, 4096).judge(2), malformed);
     }
 
     #[test]

@@ -2,6 +2,9 @@ mod content_engine;
 mod examination;
 #[cfg(test)]
 mod scan_tests;
+mod signatures;
+#[cfg(test)]
+mod update_tests;
 
 use content_engine::{ContentEngine, check_control};
 use examination::Examination;
@@ -13,7 +16,8 @@ use nazar_protocol::{
     AgentRequest, AgentResponse, CancelScanRequest, CancellationResponse, EngineId, EngineReport,
     EngineStatus, ErrorCode, ErrorResponse, HealthResponse, MAX_PATH_BYTES, MAX_SCAN_DURATION_MS,
     PROTOCOL_VERSION, ProtocolError, RequestEnvelope, ResponseEnvelope, SESSION_TOKEN_HEX_BYTES,
-    ScanPathRequest, ScanProgressResponse, SignatureSourceResponse, decode_request, read_frame,
+    ScanPathRequest, ScanProgressResponse, SignatureSourceResponse,
+    SignatureUpdateCancellationResponse, StartSignatureUpdateRequest, decode_request, read_frame,
     write_frame,
 };
 use nazar_threat_db::{
@@ -197,11 +201,44 @@ impl AgentSession {
                     database_package_sha256: self.database_identity.package_sha256.clone(),
                     signature_count: self.database_identity.signature_count,
                     content_engine: self.content_engine.health(),
+                    signatures: self.content_engine.signature_health(),
                 }),
             },
             AgentRequest::ScanPath(scan) => self.scan_path(request_id, scan, &mut progress),
             AgentRequest::CancelScan(cancel) => self.cancel_scan(request_id, cancel),
+            AgentRequest::StartSignatureUpdate(start) => {
+                match self.start_signature_update(&start) {
+                    Ok(response) => ResponseEnvelope {
+                        protocol_version: PROTOCOL_VERSION,
+                        request_id,
+                        response,
+                    },
+                    Err(code) => error_response(request_id, code),
+                }
+            }
+            AgentRequest::CancelSignatureUpdate => ResponseEnvelope {
+                protocol_version: PROTOCOL_VERSION,
+                request_id,
+                response: AgentResponse::SignatureUpdateCancellation(
+                    SignatureUpdateCancellationResponse {
+                        was_active: self.content_engine.cancel_update(),
+                    },
+                ),
+            },
         }
+    }
+
+    /// The person's consent comes before every other question.
+    fn start_signature_update(
+        &self,
+        start: &StartSignatureUpdateRequest,
+    ) -> Result<AgentResponse, ErrorCode> {
+        if !start.agreed {
+            return Err(ErrorCode::SignatureUpdateNotAgreed);
+        }
+        self.content_engine
+            .start_update()
+            .map(AgentResponse::SignatureUpdateStarted)
     }
 
     fn scan_path<F>(
@@ -228,6 +265,13 @@ impl AgentSession {
         let cancellation = match self.register_scan(&scan.scan_id) {
             Ok(cancellation) => cancellation,
             Err(code) => return error_response(request_id, code),
+        };
+        let hold = match self.content_engine.hold(scan.expected_signature_generation) {
+            Ok(hold) => hold,
+            Err(code) => {
+                self.unregister_scan(&scan.scan_id);
+                return error_response(request_id, code);
+            }
         };
 
         let scan_id = scan.scan_id.clone();
@@ -276,6 +320,7 @@ impl AgentSession {
                     request_id: &request_id,
                     database: &self.database_identity,
                     content_engine: &self.content_engine,
+                    hold: &hold,
                     cancellation: &cancellation,
                     deadline,
                     max_reported_entries: self.max_reported_entries,
@@ -392,9 +437,17 @@ pub fn serve_with_database_store(
 }
 
 fn serve_session(endpoint: &str, session: AgentSession) -> Result<(), AgentError> {
+    serve_with_engine(endpoint, session, ContentEngine::from_environment)
+}
+
+fn serve_with_engine(
+    endpoint: &str,
+    session: AgentSession,
+    content_engine: impl FnOnce() -> ContentEngine,
+) -> Result<(), AgentError> {
     let listener = create_listener(endpoint)?;
     // The check of the engine goes on in the background, so health is answered at once.
-    let session = Arc::new(session.with_content_engine(ContentEngine::from_environment()));
+    let session = Arc::new(session.with_content_engine(content_engine()));
 
     loop {
         let stream = listener.accept()?;
@@ -713,6 +766,8 @@ fn hash_engine_report(database_identity: &DatabaseIdentity) -> EngineReport {
                 identity: format!("sha256:{digest}"),
             })
             .collect(),
+        signature_generation: None,
+        signatures_built_at: None,
         status: EngineStatus::Ran,
     }
 }
@@ -830,7 +885,7 @@ mod tests {
     #[test]
     fn unsupported_protocol_is_rejected() {
         let session = AgentSession::new(TOKEN.to_owned()).expect("token should be valid");
-        for version in [5, PROTOCOL_VERSION + 1] {
+        for version in [PROTOCOL_VERSION - 1, PROTOCOL_VERSION + 1] {
             let response = session.handle(request(TOKEN, version));
             assert!(matches!(
                 response.response,
@@ -981,6 +1036,7 @@ mod tests {
                 scan_id: "scan-test".to_owned(),
                 path: path.to_string_lossy().into_owned(),
                 max_duration_ms: MAX_SCAN_DURATION_MS,
+                expected_signature_generation: None,
             }),
         });
 
@@ -1044,6 +1100,7 @@ mod tests {
                 scan_id: "development-fixture".to_owned(),
                 path: path.to_string_lossy().into_owned(),
                 max_duration_ms: MAX_SCAN_DURATION_MS,
+                expected_signature_generation: None,
             }),
         });
 
@@ -1072,6 +1129,7 @@ mod tests {
                     scan_id: "timeout-test".to_owned(),
                     path: "does-not-need-to-exist".to_owned(),
                     max_duration_ms: 1,
+                    expected_signature_generation: None,
                 }),
             },
             |_| thread::sleep(Duration::from_millis(10)),
@@ -1094,6 +1152,7 @@ mod tests {
                 scan_id: "invalid-duration".to_owned(),
                 path: "fixture.bin".to_owned(),
                 max_duration_ms: 0,
+                expected_signature_generation: None,
             }),
         });
 

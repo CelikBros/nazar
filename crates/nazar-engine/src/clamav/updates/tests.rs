@@ -856,6 +856,37 @@ fn go_back(store: &SignatureStore, failed: GenerationId) -> GoBackOutcome {
     )
 }
 
+#[test]
+fn a_named_generation_is_given_as_long_as_it_can_be_used() {
+    let (lab, store) = Lab::with_active(5);
+    let first = id(&store);
+    assert_eq!(GenerationId::from_number(first.number()), Some(first));
+    assert_eq!(GenerationId::from_number(0), None);
+    lab.script(&daily(5, 6));
+    check(&store);
+    let second = id(&store);
+    let versions = |id| {
+        let guard = store.acquire_exactly(id)?;
+        assert_eq!(guard.generation().id, id);
+        Some(guard.generation().databases[1].version)
+    };
+    assert_eq!((versions(first), versions(second)), (Some(5), Some(6)));
+    assert_eq!(versions(GenerationId(3)), None);
+    lab.script(&daily(5, 7));
+    check(&store);
+    assert_eq!((versions(first), versions(second)), (None, Some(6)));
+
+    // Refused, although a scan still holds it.
+    let third = id(&store);
+    let scan = store.acquire_exactly(third).unwrap();
+    assert_eq!(go_back(&store, third), GoBackOutcome::SwitchedTo(second));
+    assert_eq!(versions(third), None);
+    drop(scan);
+    assert!(store.has_updater());
+    fs::remove_file(lab.root.path().join("engine").join(UPDATER)).unwrap();
+    assert!(!store.has_updater());
+}
+
 /// Lets the scanner fail on a generation that was good, as after a change in the scanner. The
 /// record is made to agree, so that only the scanner notices.
 fn break_generation(lab: &Lab, number: &str) {

@@ -4,8 +4,9 @@ use interprocess::{
 };
 use nazar_protocol::{
     AgentRequest, AgentResponse, CancelScanRequest, MAX_FRAME_BYTES, MAX_PATH_BYTES,
-    MAX_REQUEST_ID_BYTES, MAX_SCAN_DURATION_MS, PROTOCOL_VERSION, ProtocolError, RequestEnvelope,
-    ResponseEnvelope, SESSION_TOKEN_HEX_BYTES, ScanPathRequest, ScanProgressResponse,
+    MAX_REQUEST_ID_BYTES, MAX_SCAN_DURATION_MS, MAX_SIGNATURE_DATABASES, PROTOCOL_VERSION,
+    ProtocolError, RequestEnvelope, ResponseEnvelope, SESSION_TOKEN_HEX_BYTES, ScanPathRequest,
+    ScanProgressResponse, StartSignatureUpdateRequest,
 };
 #[cfg(any(unix, test))]
 use std::io::Write;
@@ -67,7 +68,10 @@ impl ClientTimeouts {
         match request {
             AgentRequest::ScanPath(scan) => Duration::from_millis(scan.max_duration_ms)
                 .saturating_add(self.scan_transport_grace),
-            AgentRequest::Health | AgentRequest::CancelScan(_) => self.control_operation,
+            AgentRequest::Health
+            | AgentRequest::CancelScan(_)
+            | AgentRequest::StartSignatureUpdate(_)
+            | AgentRequest::CancelSignatureUpdate => self.control_operation,
         }
     }
 }
@@ -128,7 +132,7 @@ impl AgentClient {
         path: String,
         max_duration_ms: u64,
     ) -> Result<ResponseEnvelope, ClientError> {
-        self.scan_path_with_progress_for(scan_id, path, max_duration_ms, |_| {})
+        self.scan_path_with_progress_for(scan_id, path, max_duration_ms, None, |_| {})
     }
 
     pub fn scan_path_with_progress<F>(
@@ -140,16 +144,18 @@ impl AgentClient {
     where
         F: FnMut(ScanProgressResponse),
     {
-        self.scan_path_with_progress_for(scan_id, path, MAX_SCAN_DURATION_MS, progress)
+        self.scan_path_with_progress_for(scan_id, path, MAX_SCAN_DURATION_MS, None, progress)
     }
 
     /// Scans with a caller-supplied budget and streams validated progress updates.
     /// Çağıranın belirlediği bütçeyle tarar ve doğrulanmış ilerleme güncellemelerini iletir.
+    /// With `expected_signature_generation` the Agent uses exactly that generation or none.
     pub fn scan_path_with_progress_for<F>(
         &self,
         scan_id: String,
         path: String,
         max_duration_ms: u64,
+        expected_signature_generation: Option<u64>,
         progress: F,
     ) -> Result<ResponseEnvelope, ClientError>
     where
@@ -168,6 +174,7 @@ impl AgentClient {
                 scan_id,
                 path,
                 max_duration_ms,
+                expected_signature_generation,
             }),
             progress,
         )
@@ -179,6 +186,19 @@ impl AgentClient {
             "cancel",
             AgentRequest::CancelScan(CancelScanRequest { scan_id }),
         )
+    }
+
+    /// `agreed` says that the person agreed to contact the update server; the Agent refuses the
+    /// start without it. The answer comes at once, health tells the rest.
+    pub fn start_signature_update(&self, agreed: bool) -> Result<ResponseEnvelope, ClientError> {
+        self.request(
+            "update",
+            AgentRequest::StartSignatureUpdate(StartSignatureUpdateRequest { agreed }),
+        )
+    }
+
+    pub fn cancel_signature_update(&self) -> Result<ResponseEnvelope, ClientError> {
+        self.request("cancel-update", AgentRequest::CancelSignatureUpdate)
     }
 
     fn request(
@@ -738,6 +758,8 @@ enum ExpectedResponse {
     Health,
     Scan(String),
     Cancellation(String),
+    UpdateStart,
+    UpdateCancellation,
 }
 
 impl ExpectedResponse {
@@ -746,6 +768,8 @@ impl ExpectedResponse {
             AgentRequest::Health => Self::Health,
             AgentRequest::ScanPath(scan) => Self::Scan(scan.scan_id.clone()),
             AgentRequest::CancelScan(cancel) => Self::Cancellation(cancel.scan_id.clone()),
+            AgentRequest::StartSignatureUpdate(_) => Self::UpdateStart,
+            AgentRequest::CancelSignatureUpdate => Self::UpdateCancellation,
         }
     }
 }
@@ -768,7 +792,7 @@ fn validate_response(
             if health.protocol_version != PROTOCOL_VERSION {
                 return Err(ClientError::ResponseProtocolMismatch);
             }
-            true
+            health.signatures.databases.len() <= MAX_SIGNATURE_DATABASES
         }
         (ExpectedResponse::Scan(expected_scan_id), AgentResponse::ScanProgress(progress)) => {
             if progress.scan_id.as_str() != expected_scan_id.as_str() {
@@ -776,7 +800,11 @@ fn validate_response(
             }
             true
         }
-        (ExpectedResponse::Scan(_), AgentResponse::ScanCompleted(_)) => true,
+        (ExpectedResponse::Scan(_), AgentResponse::ScanCompleted(_))
+        | (ExpectedResponse::UpdateStart, AgentResponse::SignatureUpdateStarted(_))
+        | (ExpectedResponse::UpdateCancellation, AgentResponse::SignatureUpdateCancellation(_)) => {
+            true
+        }
         (
             ExpectedResponse::Cancellation(expected_scan_id),
             AgentResponse::CancellationRequested(cancellation),
@@ -893,8 +921,10 @@ mod tests {
     };
     use nazar_protocol::{
         AgentRequest, AgentResponse, ContentEngineHealth, ContentEngineState, ErrorCode,
-        ErrorResponse, HealthResponse, MAX_SCAN_DURATION_MS, PROTOCOL_VERSION, ResponseEnvelope,
-        ScanPathRequest, ScanProgressResponse, decode_request, read_frame, write_frame,
+        ErrorResponse, HealthResponse, MAX_SCAN_DURATION_MS, MAX_SIGNATURE_DATABASES,
+        PROTOCOL_VERSION, ResponseEnvelope, ScanPathRequest, ScanProgressResponse,
+        SignatureDatabaseName, SignatureDatabaseResponse, SignatureHealth,
+        SignatureUpdateStartedResponse, SignatureUpdates, decode_request, read_frame, write_frame,
     };
     use std::collections::VecDeque;
     use std::io::{self, BufReader, Read, Write};
@@ -1105,6 +1135,7 @@ mod tests {
             scan_id: "scan-1".to_owned(),
             path: "file.bin".to_owned(),
             max_duration_ms: 1_234,
+            expected_signature_generation: None,
         });
 
         assert_eq!(
@@ -1174,6 +1205,7 @@ mod tests {
                     state: ContentEngineState::NotConfigured,
                     identity: None,
                 },
+                signatures: SignatureHealth::without_store(SignatureUpdates::EngineNotConfigured),
             }),
         }
     }
@@ -1219,6 +1251,37 @@ mod tests {
             ),
             Err(ClientError::ResponseScanIdMismatch)
         ));
+    }
+
+    #[test]
+    fn update_answers_are_bound_to_their_request_and_health_is_bounded() {
+        let mut response = health_response("a");
+        let AgentResponse::Health(health) = &mut response.response else {
+            unreachable!();
+        };
+        let database = SignatureDatabaseResponse {
+            name: SignatureDatabaseName::Daily,
+            version: 1,
+            built_at: 1,
+        };
+        health.signatures.databases = vec![database; MAX_SIGNATURE_DATABASES + 1];
+        assert!(validate_response(&response, "a", &ExpectedResponse::Health).is_err());
+
+        response.response = AgentResponse::SignatureUpdateStarted(SignatureUpdateStartedResponse {
+            run: 1,
+            already_running: false,
+        });
+        assert!(validate_response(&response, "a", &ExpectedResponse::UpdateStart).is_ok());
+        for other in [
+            ExpectedResponse::UpdateCancellation,
+            ExpectedResponse::Health,
+            ExpectedResponse::Scan("a".to_owned()),
+        ] {
+            assert!(matches!(
+                validate_response(&response, "a", &other),
+                Err(ClientError::ResponseTypeMismatch)
+            ));
+        }
     }
 
     #[test]

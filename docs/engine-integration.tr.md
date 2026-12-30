@@ -3,7 +3,7 @@
 [English](engine-integration.en.md)
 
 Bu belge, harici bir tarama motorunun Nazar Agent'a nasıl bağlandığını anlatır. İlk motor
-ClamAV 1.5.5'tir. Bu iş [yol haritasının](roadmap.tr.md) 2. aşamasına aittir ve sürmektedir:
+ClamAV 1.5.5'tir. Bu iş [yol haritasının](roadmap.tr.md) 2. ve 3. aşamalarına aittir ve sürmektedir:
 yalnız geliştirme içindir, kullanıcılara dağıtılmaz ve koruma değildir. İleti biçimi
 [IPC belgesinde](ipc-protocol.tr.md), tehditler [tehdit modelinde](threat-model.tr.md)
 tanımlanır; burada yinelenmezler.
@@ -179,11 +179,11 @@ Sabitlenmiş dosya listesi yalnız Windows x64 için vardır. Bu yüzden Linux v
 yapılandırılan ClamAV motoru `unavailable` olarak bildirilir; motor bugün yalnız Windows'ta
 kullanılabilir.
 
-## İmza güncellemeleri (henüz bağlı değil)
+## İmza güncellemeleri
 
-`nazar-engine`, resmî imzaları getiren ve saklayan bölümü içerir. **Onu henüz hiçbir şey çağırmaz:**
-Agent başlatmaz, bir ayarı yoktur ve taramalar hâlâ `NAZAR_CLAMAV_DB_DIR` klasörünü kullanır. Onay,
-zamanlama, iletiler ve ekranlar 3. aşamanın sonraki adımlarıdır.
+`nazar-engine`, resmî imzaları getiren ve saklayan bölümü içerir. Onu Agent çalıştırır, ne zaman
+çalışacağına masaüstü karar verir. **Bunun ekranı henüz yoktur**; bu yüzden güncelleme için gereken onayı
+şimdilik kimse veremez. Ekranlar 3. aşamanın sonraki adımıdır.
 
 İlk ilke: bozuk veya yarım inmiş bir güncelleme çalışan kurulumu hiçbir zaman bozmaz; hiçbir şeye
 kanıtsız "güncel", "denetlendi" veya "güncellendi" denmez.
@@ -227,10 +227,37 @@ edildi, süre doldu, güncelleyici dosyaları eksik veya değişmiş, tarayıcı
 çalışıyor, depo hatası, bilinmiyor. Hiçbiri kimliği, bir adresi veya bir yolu içermez. "Son denetim"
 yalnız sunucunun daha yenisini sunmadığı kanıtlanınca yazılır.
 
-**Geri dönüş.** Tarayıcı etkin kuşağı yükleyemezse çağıran taraf depodan geri dönmesini isteyebilir.
-Depo önceki kuşağı tarayıcıyla doğrular, ona geçer ve başarısız olanın içeriğini bir daha etkinleştirmez.
+**Geri dönüş.** Tarayıcı etkin kuşağı yükleyemezse Agent, depoyu arka planda geri döndürür. Buna yalnız
+tarayıcının bir imza dosyasını yükleyemediğini kendisinin söylemesi veya imzaların boş çıkması yol açar;
+çökme, zaman aşımı veya bellek yetersizliği açmaz. Depo önceki kuşağı tarayıcıyla doğrular, ona geçer ve
+başarısız olanın içeriğini bir daha etkinleştirmez.
 Başka çalışan kuşak yoksa başarısız olan bir kez daha denenir; yine başarısız olursa depo boş kalır ve
 sonraki güncelleme sıfırdan başlar.
+
+**Tarama ve güncelleme.** Taramalar önce gelir:
+
+- Tarama, kuşağını baştan sona tutar. Güncelleme onu hiç değiştirmez; sonraki tarama, Agent yeniden
+  başlatılmadan yenisini kullanır.
+- Doğrulama yaklaşık 1 GB bellek ister ve ancak hiçbir tarama sürmüyorken başlar.
+- Doğrulama sırasında başlayan tarama beklemez. İkisi, iki tarama gibi yan yana çalışır.
+- Sağlık, iptal ve tarama istekleri güncellemeyi hiç beklemez. Masaüstü Agent'ı kapatırsa veya Agent zorla
+  kapatılırsa güncelleyici de onunla biter (macOS'ta bitmez, aşağıya bakın).
+
+**Onay ve zamanlama.** Kararı web sayfası değil, masaüstünün kendi kodu verir. Bugünkü metne verilmiş bir
+onay yoksa Agent'tan güncelleme istemez; Agent da kişinin onayladığını söylemeyen bir isteği reddeder. Onay ve
+kendiliğinden denetim anahtarı, uygulama veri klasöründeki küçük `settings` dosyasındadır; eksik veya bozuk
+dosya onay yok sayılır. Onayın geri alınması süren güncellemeyi iptal eder; bunu doğrulamayan Agent
+durdurulur.
+
+| Denetim | Ne zaman |
+|---|---|
+| Kendiliğinden | Açıksa ve kanıtlanmış son denetim en az 24 saatlikse. Başlangıçtan 10 saniye sonra, ardından program çalıştıkça her dakika bakılır. Son başarısızlığın, son yeni imzaların ve bu pencerenin son denemesinin üzerinden en az 4 saat geçmelidir |
+| Kişinin istediği | Kanıtlanmış bir denetimden sonraki bir saat içinde yapılmaz; başarısızlıktan sonra yapılabilir |
+| Her ikisi | Deponun bekleme süresi dolmadan hiç yapılmaz |
+
+Saat geri alındığında olduğu gibi gelecekte kalan bir zaman denetimi geciktirmez; bir pencerenin iki
+denemesi arasındaki 4 saat ise saate bağlı değildir. İptal edilen güncelleme başarısızlık olarak
+kaydedilmez; bu yüzden program yeniden başlatılınca kendiliğinden bir denetim yapılabilir.
 
 **Saat.** Sürümler hiçbir zaman saate göre karşılaştırılmaz; bu yüzden yanlış saat güncellemeyi kendi
 başına durdurmaz. Saat, imzaların yapım tarihinden veya kayıtlı bir zamandan gerideyse durum bunu
@@ -263,17 +290,23 @@ yapılmıştır; bu sistemler için sabitlenmiş dosya listesi olmadığından o
 
 ## Yapılandırma
 
-Agent üç mutlak dizini kendi ortam değişkenlerinden okur:
+Agent mutlak dizinleri kendi ortam değişkenlerinden okur:
 
 | Ayar | İçerik |
 |---|---|
 | `NAZAR_CLAMAV_ENGINE_DIR` | Sabitlenmiş listeyle eşleşen program dosyaları |
-| `NAZAR_CLAMAV_DB_DIR` | İmza dosyaları |
+| `NAZAR_CLAMAV_DB_DIR` | Geliştiricinin imza dosyaları. Depodan önce gelirler ve o zaman güncelleme kapalıdır |
+| `NAZAR_CLAMAV_STORE_DIR` | İmza deposu; gerektiğinde Agent oluşturur. Bu ayarı masaüstü verir |
 | `NAZAR_CLAMAV_TEMP_DIR` | Geçici dosyalar için var olan bir dizin; Windows'ta kullanıcının tam denetimi gerekir, örneğin kullanıcı profilinin altında |
 
-Hiçbiri yoksa motor `not_configured`, yalnız bir kısmı varsa `unavailable` olur. Bu ayarlar
-yalnız geliştirme içindir. Agent bunları okurken sürüm kanalını denetlemez; depodaki hiçbir şey
-dağıtılan bir derleme için bu ayarları yapmaz.
+Motor; program dosyalarını, geçici dizini ve iki imza dizininden birini gerektirir. Hiçbiri yoksa veya
+yalnız depo verilmişse `not_configured`, yalnız bir kısmı varsa `unavailable` olur. Güncelleyici dosyaları
+bulunmayan bir motor dizini yine tarar; güncelleme o zaman `updater_missing` olur.
+
+Bu ayarlar yalnız geliştirme içindir. Agent bunları okurken sürüm kanalını denetlemez. Masaüstü denetler:
+geliştirme derlemesi Agent'a uygulama veri klasöründe ona ait bir depo verir
+(`signatures/<kanal>/store`); öteki derlemeler dört ayarı da boşaltır, klasör oluşturmaz ve her güncelleme
+komutuna `not_available` yanıtını verir.
 
 ## Bilinen sınırlar ve ertelenen işler
 
@@ -284,7 +317,8 @@ dağıtılan bir derleme için bu ayarları yapmaz.
 - **Zaman aşımı ve iptal**, taramanın bütünü için hâlâ kısmi rapor olmadan hata döndürür ve 15
   dakikalık sınır değişmemiştir. İkisi de bilerek ertelendi.
 - **Sağlık yanıtı**, Agent başladıktan sonra yapılan denetimi anlatır: program dosyaları, sürüm
-  ve imzaların varlığı. İmzaları yüklemez. Bozuk bir veritabanını, içinde hiç imza olmayan imza
+  ve imzaların varlığı. Güncellemeden sonra yinelenir. İmzaları yüklemez. Bozuk bir veritabanını, içinde hiç
+  imza olmayan imza
   dosyalarını ya da sonradan bozulan bir motoru taramanın kendisi fark eder; sağlık yanıtı yine
   `ready` der.
 - **Durum değişikliği zamanı.** Windows'ta bir program bu zamanı bilerek değiştirebilir; bazı dosya
@@ -303,7 +337,7 @@ dağıtılan bir derleme için bu ayarları yapmaz.
   ad sahte sonuç satırı üretebilir. Bulgu, arşivin bütünü için bildirilir.
 - **Yollar** 1.000 bayttan uzunsa, satır sonu içeriyorsa veya (Windows'ta) geçerli Unicode değilse
   motora verilmez; o dosyalar `notExamined` olur.
-- **Henüz yapılmayanlar:** imza güncellemelerinin bağlanması (3. aşama), sonuç ekranı ve geçmiş (4. aşama), aynı
+- **Henüz yapılmayanlar:** onay ve güncelleme ekranları (3. aşama), sonuç ekranı ve geçmiş (4. aşama), aynı
   akışın Ubuntu'da çalışması (5. aşama), paketleme ve lisans bildirimleri (6. aşama).
 
 ## Testler
@@ -317,8 +351,14 @@ dağıtılan bir derleme için bu ayarları yapmaz.
   araya konmuş bağlantıları, aynı anda açılan iki depoyu, kuşağı tutan taramayı ve güncellemenin her
   adımından sonra biten süreci kapsar. Gerçek programlarla yapılan testler, resmî dosyaları veren
   `127.0.0.1` üzerindeki bir sunucuya sorar; motor dizininde `freshclam` ve kitaplıklarını gerektirir ve
-  resmî sunucuya hiç gitmez.
+  resmî sunucuya hiç gitmez. Bu başka kaynak yalnız test derlemelerinde vardır (`test-local-source`):
+  hata ayıklama denetimleri olmayan bir derleme onunla başarısız olur, yalnız `127.0.0.1` kabul edilir ve
+  hiçbir ayar onu seçemez.
 - **Agent.** Testler sınıfları, genel düzeyi, rapor sınırlarını, zaman aşımını ve iptali kapsar.
+  Güncellemeler için Agent'ı ayrı bir süreç olarak çalıştırıp IPC üzerinden sorarlar: başlatma, iptal,
+  ilerleme, her evrede tarama, kaybolan kuşak, geri dönüş ve zorla kapatılan Agent.
+- **Masaüstü.** Testler onay dosyasını, ayarlanabilir bir saatle zamanlamayı, taramanın bir kez
+  yinelenmesini ve sürüm kanallarını kapsar.
 - **Gerçek motor.** Bu testler kendi zararsız dosyalarımızı ve imzalarımızı kullanır; bazıları
   resmî imzaları da yükler. Yalnız `NAZAR_CLAMAV_ENGINE_DIR` ve `NAZAR_CLAMAV_DB_DIR` verilmişse
   çalışırlar. Verilmemişse her biri çalıştırılmadığını yazar; ancak test aracı onu geçmiş sayar

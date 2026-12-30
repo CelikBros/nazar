@@ -68,15 +68,24 @@ fn signature_files() -> Vec<PathBuf> {
 
 /// Loads the signatures like the real one, as far as the update tests need it: official files
 /// count what their header says and must not contain `broken`; rules are looked for in the files.
-fn scan_with_signatures(files: &[&str]) -> ! {
+/// `broken` is another word when the scenario names one, as after a change in the scanner.
+/// A file of the same name as a listed one in `hold` beside the engine directory lets it wait.
+fn scan_with_signatures(files: &[&str], broken: &str) -> ! {
+    let engine = std::env::current_exe().unwrap_or_else(|_| exit(41));
+    let hold = engine.parent().unwrap().with_file_name("hold");
+    for file in files {
+        while hold.join(Path::new(file).file_name().unwrap()).exists() {
+            sleep(Duration::from_millis(10));
+        }
+    }
     let mut signatures = 0;
     let mut rules = Vec::new();
     for path in signature_files() {
         let content = fs::read(&path).unwrap_or_else(|_| exit(43));
         let text = String::from_utf8_lossy(&content);
         match path.extension().and_then(|extension| extension.to_str()) {
-            Some("cvd" | "cld") if text.contains("broken") => {
-                say("LibClamAV Error: Can't load");
+            Some("cvd" | "cld") if text.contains(broken) => {
+                say("LibClamAV Error: Can't load x: Can't verify database integrity");
                 exit(2);
             }
             Some("cvd" | "cld") => {
@@ -150,7 +159,7 @@ fn main() {
     let found = i32::from(files.iter().any(|file| file.contains("marker")));
 
     match scenario {
-        "signatures" => scan_with_signatures(&files),
+        "signatures" => scan_with_signatures(&files, "broken"),
         "crash" => {
             result(files[0]);
             std::process::abort();
@@ -220,6 +229,9 @@ fn main() {
             exit(found + i32::from(blocks.is_empty()));
         }
         _ => {
+            if let Some(broken) = scenario.strip_prefix("signatures ") {
+                scan_with_signatures(&files, broken);
+            }
             files.iter().for_each(|file| result(file));
             summary();
             exit(found);

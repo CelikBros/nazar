@@ -72,10 +72,13 @@ sürmektedir:
 
 ## İmza güncelleyicisi
 
-`nazar-engine`, imzaları indirmek için resmî `freshclam` programını başlatabilir. **Agent onu henüz
-kullanmaz.** Nasıl çalıştığı [tarama motorunun bağlanması](engine-integration.tr.md) belgesinde
+Geliştirme derlemelerinde Agent, imzaları indirmek için resmî `freshclam` programını başlatabilir. Nasıl
+çalıştığı [tarama motorunun bağlanması](engine-integration.tr.md) belgesinde
 anlatılır. Nazar'ın ağa gereksinim duyan ilk programıdır ve tarayıcıdan daha çok yetkisi vardır:
 
+- Kişinin onayı olmadan hiçbir şey ağa bağlanmaz. Kararı web sayfası değil, masaüstünün kendi kodu verir;
+  Agent da kişinin onayladığını söylemeyen bir isteği reddeder. Onay, kullanıcıya ait bir dosyadadır; aynı
+  kullanıcının başka bir programı onu değiştirebilir veya güncelleyiciyi kendisi başlatabilir.
 - Windows'ta kullanıcının hesabıyla, orta bütünlük düzeyinde ve kaldırılabilen ayrıcalıklar olmadan
   çalışır. Tarayıcının düşük düzeyinde HTTPS çalışmaz. Sistem nereye yazdığını sınırlamaz; bu yüzden ele
   geçirilmiş bir güncelleyici kullanıcının dosyalarını değiştirebilir. İndirdikleri, kullanılmadan önce

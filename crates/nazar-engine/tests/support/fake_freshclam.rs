@@ -94,6 +94,12 @@ fn main() {
                     sleep(Duration::from_millis(20));
                 }
             }
+            // Until the test makes this file.
+            "wait" => {
+                while !Path::new(rest).exists() {
+                    sleep(Duration::from_millis(10));
+                }
+            }
             "hang" => loop {
                 sleep(Duration::from_secs(1));
             },

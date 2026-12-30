@@ -70,10 +70,13 @@ that can fail or be taken over. How the controls work is described in
 
 ## Signature updater
 
-`nazar-engine` can start the official program `freshclam` to download signatures. **The Agent does not
-use it yet.** How it works is described in [scan engine integration](engine-integration.en.md). It is
+In development builds the Agent can start the official program `freshclam` to download signatures. How it
+works is described in [scan engine integration](engine-integration.en.md). It is
 the first program of Nazar that needs the network, and it has more rights than the scanner:
 
+- Without the person's consent nothing contacts the network. The desktop's own code decides this, not the
+  web page, and the Agent refuses a request that does not say that the person has agreed. The consent is in
+  a file of the user; another program of the same user can change it, or start the updater itself.
 - On Windows it runs under the user's account at medium integrity, without the privileges that can be
   removed. At the scanner's low level HTTPS does not work. The system does not limit where it writes, so
   an updater that has been taken over could change the user's files. What it downloads is examined by

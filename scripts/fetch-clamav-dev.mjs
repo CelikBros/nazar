@@ -49,17 +49,32 @@ async function sha256(path) {
   return hash.digest("hex");
 }
 
-/** The list the Agent checks the engine against, read from its only source. */
+/**
+ * The list the Agent checks the engine against, read from its only source. The updater program
+ * stands apart from the other files there. Whether the scanner can do without a file does not
+ * matter here: the package is pinned, so each of them must be in it.
+ *
+ * Agent'ın motoru denetlediği liste, tek kaynağından okunur. Güncelleyici programı orada öteki
+ * dosyalardan ayrı durur. Tarayıcının bir dosya olmadan çalışabilmesi burada önemli değildir:
+ * paket sabittir, dolayısıyla hepsi içinde olmalıdır.
+ */
 function pinnedFiles() {
   const source = readFileSync(
     join(rootDir, "crates", "nazar-engine", "src", "clamav", "manifest.rs"),
     "utf8",
   );
   const files = Array.from(
-    source.matchAll(/\(\s*"([^"]+)",\s*"([0-9a-f]{64})",\s*(true|false),\s*\)/g),
-    ([, path, digest, required]) => ({ path, digest, required: required === "true" }),
+    source.matchAll(/\(\s*"([^"]+)",\s*"([0-9a-f]{64})",\s*(?:(?:true|false),\s*)?\)/g),
+    ([, path, digest]) => ({ path, digest }),
   );
-  if (!source.includes(`version: "${VERSION}"`) || !files.some((f) => f.path === "clamscan.exe")) {
+  // Every digest of the source must have been read, or the pattern has missed a file.
+  // Kaynaktaki her özet okunmuş olmalıdır; yoksa kalıp bir dosyayı kaçırmıştır.
+  const digests = source.match(/"[0-9a-f]{64}"/g) ?? [];
+  if (
+    !source.includes(`version: "${VERSION}"`) ||
+    files.length !== digests.length ||
+    !["clamscan.exe", "freshclam.exe"].every((name) => files.some((f) => f.path === name))
+  ) {
     fail(
       "the pinned engine manifest does not match this script",
       "sabitlenmiş motor listesi bu betikle uyuşmuyor",
@@ -122,7 +137,7 @@ async function unpack(archive, workDir) {
   for (const file of files) {
     const path = join(source, file.path);
     if (!existsSync(path)) {
-      if (file.required) fail(`${file.path} is missing`, "gerekli dosya eksik");
+      fail(`${file.path} is missing`, "dosya eksik");
     } else if ((await sha256(path)) !== file.digest) {
       fail(`${file.path} differs from the pinned file`, "dosya sabitlenmiş dosyadan farklı");
     }
@@ -162,9 +177,13 @@ if (options.archive && options.check) {
   console.log(`
 Set these before starting Nazar / Nazar'ı başlatmadan önce ayarlayın:
   NAZAR_CLAMAV_ENGINE_DIR=${engineDir}
-  NAZAR_CLAMAV_DB_DIR=<folder with the official signatures / resmî imzaların klasörü>
   NAZAR_CLAMAV_TEMP_DIR=${join(homedir(), "nazar-dev-temp")}
 
-This script downloads no signatures. The temporary folder must exist below your user profile.
-Bu betik imza indirmez. Geçici klasör, kullanıcı profilinizin altında var olmalıdır.`);
+This script downloads no signatures; Nazar keeps its own and updates them once you agree. To use
+a folder of your own instead, which turns updates off, also set NAZAR_CLAMAV_DB_DIR.
+The temporary folder must exist below your user profile.
+
+Bu betik imza indirmez; Nazar kendi imzalarını tutar ve siz onaylayınca günceller. Bunun yerine
+kendi klasörünüzü kullanmak için NAZAR_CLAMAV_DB_DIR ayarını da verin; bu, güncellemeyi kapatır.
+Geçici klasör, kullanıcı profilinizin altında var olmalıdır.`);
 }

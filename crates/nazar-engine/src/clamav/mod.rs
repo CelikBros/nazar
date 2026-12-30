@@ -43,6 +43,8 @@ pub const ENGINE_ID: &str = "clamav";
 pub const ENGINE_DIR_SETTING: &str = "NAZAR_CLAMAV_ENGINE_DIR";
 pub const SIGNATURE_DIR_SETTING: &str = "NAZAR_CLAMAV_DB_DIR";
 pub const TEMP_DIR_SETTING: &str = "NAZAR_CLAMAV_TEMP_DIR";
+/// The signature store that updates fill; not used while [`SIGNATURE_DIR_SETTING`] is given.
+pub const STORE_DIR_SETTING: &str = "NAZAR_CLAMAV_STORE_DIR";
 
 /// The scanner reads the list in pieces of 1024 bytes; this leaves room for the line end.
 const MAX_PATH_BYTES: usize = 1_000;
@@ -115,12 +117,7 @@ impl ClamAvConfig {
     fn from_settings(
         read: impl Fn(&'static str) -> Option<OsString>,
     ) -> Result<Self, ClamAvConfigError> {
-        let directory = |name| {
-            read(name)
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-                .ok_or(ClamAvConfigError::MissingSetting { name })
-        };
+        let directory = |name| directory_setting(&read, name);
         Ok(Self {
             engine_dir: directory(ENGINE_DIR_SETTING)?,
             signature_dir: directory(SIGNATURE_DIR_SETTING)?,
@@ -129,6 +126,16 @@ impl ClamAvConfig {
             limits: ClamAvLimits::default(),
         })
     }
+}
+
+fn directory_setting(
+    read: impl Fn(&'static str) -> Option<OsString>,
+    name: &'static str,
+) -> Result<PathBuf, ClamAvConfigError> {
+    read(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .ok_or(ClamAvConfigError::MissingSetting { name })
 }
 
 /// Stops work when the caller cancels or the deadline passes.

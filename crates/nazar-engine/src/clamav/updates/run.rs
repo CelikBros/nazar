@@ -128,7 +128,7 @@ impl SignatureStore {
         }
     }
 
-    fn control(&self, cancellation: &CancellationToken) -> Control {
+    pub(super) fn control(&self, cancellation: &CancellationToken) -> Control {
         Control {
             deadline: Instant::now() + self.limits.time,
             cancellation: cancellation.clone(),

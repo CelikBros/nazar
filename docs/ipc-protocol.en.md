@@ -35,24 +35,32 @@ user identifiers are compared on Unix platforms.
 This model is for the user-privileged Agent. A future privileged system service will not
 reuse the channel until installation establishes a separate policy of allowed user SIDs.
 
-## Protocol version 6
+## Protocol version 7
 
 - `health`: returns Agent, protocol, platform, and active database status. A verified
   active package is identified by version, signature count, `releaseSequence`, and the
   SHA-256 digest of the exact `.etdb` bytes. An empty development database reports no
   release sequence or package digest. `contentEngine` reports the engine that examines
-  file content: `state` is `not_configured`, `checking`, `ready`, or `unavailable`, and
-  `identity` (engine id, program version, signature sources) is present only in `ready`.
+  file content: `state` is `not_configured`, `checking`, `ready`, `no_signatures` (the engine is
+  in order, but there are no signatures yet), or `unavailable`, and `identity` (engine id, program
+  version, signature sources, `signatureGeneration`, `signaturesBuiltAt`) is present only in
+  `ready`. `signatures` is described under [signature updates](#signature-updates).
 - `scan_path`: starts a bounded file or directory scan, emits zero or more
   `scan_progress` responses on the same authenticated connection, then returns a
   completion report or a closed error code. A completed report carries the immutable
   Agent-session database snapshot used for that scan: `databaseVersion`,
   `signatureCount`, `databaseReleaseSequence`, and `databasePackageSha256`. The request
   also carries `maxDurationMs`; the Agent accepts only values from 1 through 900,000 and
-  never lets the client raise its own 15-minute cap.
+  never lets the client raise its own 15-minute cap. With `expectedSignatureGeneration` the
+  Agent scans with exactly that generation or answers `signature_generation_gone`.
 - `cancel_scan`: triggers the cancellation token of an active scan over a separate IPC connection.
+- `start_signature_update`: starts an update and answers at once with `signature_update_started`:
+  `run`, a number that counts up from the start of the Agent, and `alreadyRunning`. Without
+  `agreed: true` it is refused with `signature_update_not_agreed` before anything else is looked at.
+- `cancel_signature_update`: ends a running update a moment later; `wasActive` says whether there
+  was one.
 
-A request of any other protocol version, version 5 included, is answered with
+A request of any other protocol version, version 6 included, is answered with
 `unsupported_protocol`.
 
 ### Scan report
@@ -62,7 +70,8 @@ gap never hides a finding. Besides the target, the database identity, and the co
 `filesSeen`, `filesScanned`, and `bytesScanned` it carries:
 
 - `engines[]`: `id` (`nazar-hash` or `clamav`), `programVersion`, `signatureSources[]`
-  (`name`, `identity`), and `status`: `ran`, `not_configured`, `unavailable`, `failed`, or
+  (`name`, `identity`), `signatureGeneration`, `signaturesBuiltAt` (the newest build date), and
+  `status`: `ran`, `not_configured`, `unavailable`, `failed`, or
   `timed_out`. An engine that finished properly and reported errors only about single files
   has `ran`; those files are not examined.
 - `coverageCounts`: the number of files per class. The sum equals `filesSeen`. From best to
@@ -106,13 +115,49 @@ structure check did, and `overallCoverage` is `incomplete`.
 
 ### Content engine
 
-The Agent reads the absolute directories `NAZAR_CLAMAV_ENGINE_DIR`, `NAZAR_CLAMAV_DB_DIR`,
-and `NAZAR_CLAMAV_TEMP_DIR` from its environment. With none of them the engine is
-`not_configured`; with only some, or with an invalid one, it is `unavailable`, and the
+The Agent reads absolute directories from its environment; they are listed under
+[configuration](engine-integration.en.md#configuration). With none of them, or with the signature
+store alone, the engine is `not_configured`; with only some, or with an invalid one, it is `unavailable`, and the
 Agent's log names the setting without its value. The program files are verified in the
 background after the start, so `health` is answered at once. A scan requested during that
 check waits within its own time budget, and every scan verifies the engine again. `health`
 describes the check made after the start, the report describes the scan itself.
+
+### Signature updates
+
+Progress and result of an update are read from `health`, not sent on the connection that started
+it. The desktop asks for health anyway, an update can last many minutes, and it must survive the end
+of a connection. All times are seconds since 1970. There are only numbers and closed codes: no free
+text, path, address, or identifier. Fields without a value are `null`.
+
+| Field of `signatures` | Content |
+|---|---|
+| `updates` | `available`, or why not: `checking`, `engine_not_configured`, `engine_unavailable`, `developer_folder`, `updater_missing`, `store_unavailable` |
+| `activity` | `idle`, `checking`, `downloading`, `waiting_for_scan`, `verifying`, `activating`, `going_back` |
+| `generation`, `databases[]` | The active generation and, for `main`, `daily`, and `bytecode`, `version` and `builtAt`; at most three |
+| `lastProvenCheck` | When it was last proved that nothing newer was offered |
+| `lastSuccess` | When an update last brought new signatures |
+| `lastFailure` | `code` and `at` |
+| `waitUntil` | The server is not asked before this time |
+| `clockProblem` | `before_build_date` or `ran_backwards` |
+| `notices[]` | `fell_back`, `state_lost`, `state_not_saved`, `leftovers_remain` |
+| `lastResult` | The last update since the start of the Agent: `run`, `outcome` (`updated`, `updated_not_newest`, `already_current`, `waiting`, `failed`), `failure`, `at` |
+| `wentBack` | A scan could not load the generation: `outcome` (`previous`, `none_left`, `kept`, `failed`) and `at` |
+
+The failure codes are `offline`, `connection_failed`, `server_refused`, `server_error`,
+`patch_unavailable`, `damaged_data`, `lower_version`, `refused_generation`, `not_enough_space`,
+`cancelled`, `timed_out`, `updater_not_trusted`, `scanner_failed`, `busy`, `store_failed`, and
+`unknown`.
+
+A second start while an update runs is answered with the `run` of that update. When updates are not
+`available`, a start is answered with `signature_update_unavailable`; while the Agent goes back to
+earlier signatures, with `agent_busy`.
+
+**Health and scan.** The desktop binds a report to the engine identity it saw when it reserved the
+scan, and an update may put other signatures in place in between. The desktop therefore sends the
+generation it saw. If the answer is `signature_generation_gone`, it reads health again and asks once
+more, within the same time budget and only if nothing but the signatures has changed. A report that
+does not match the identity is still refused, and a cancellation in between is not lost.
 
 Agent log lines and error responses contain no scanned file paths.
 
