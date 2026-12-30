@@ -2,15 +2,16 @@
 
 [English](interface-design.en.md)
 
-Durum: temel uygulandı, 28 Temmuz 2026
+Durum: temel uygulandı, 28 Temmuz 2026; görünüş yenilendi, 30 Aralık 2026
 
 ## Amaç
 
 Nazar, dikey olarak uzayan bir web sayfası değil; sakin bir yerel güvenlik konsolu
 gibi hissettirmelidir. Rakip ürünler kullanılabilirlik araştırmasına katkı sağlayabilir;
 ancak onların görsel kimliği, çizimleri, ikonları, metinleri ve ekran kompozisyonları
-kopyalanmaz. Arayüz; Nazar'a özgü koyu mürekkep yüzeyleri, turkuaz koruma sinyali ve
-planlanan zekâ katmanı için ölçülü bir mor sinyal kullanır.
+kopyalanmaz. Arayüz nötr bir açık ve bir koyu temayla gelir; düz yüzeyler, tek düzey
+çerçeveli bölmeler ve tek bir mavi vurgu rengi kullanır. Yeşil, sarı ve kırmızı yalnız
+durum bildirir. Renk geçişi, parlama ve süs amaçlı çizim kullanılmaz.
 
 Arayüz, pazarlamadan önce ürün gerçeğini anlatmalıdır:
 
@@ -23,7 +24,9 @@ Arayüz, pazarlamadan önce ürün gerçeğini anlatmalıdır:
 
 Yerel Agent'ın çalışması, cihazın ürün tarafından korunduğunun kanıtı gibi değil yalnızca
 çalışan bir süreç olarak gösterilir. İmzalı bir veritabanı; sınırlı, kullanıcı başlatmalı
-tam SHA-256 tarama önizlemesini açabilir. Gerçek zamanlı koruma, otomatik müdahale,
+tam SHA-256 tarama önizlemesini açabilir. Geliştirme build'lerinde dosya ve klasör
+taramasını hazır durumdaki içerik motoru (ClamAV) açar. Ana sayfadaki yeşil durum işareti
+yalnız taramanın başlatılabildiğini söyler, cihazın korunduğunu değil. Gerçek zamanlı koruma, otomatik müdahale,
 güvenlik duvarı, VPN, karantina ve AI koruması henüz kullanılamaz.
 
 Geliştirme build'leri tek bir yönlendirmeli **Zararsız test taramasını çalıştır** eylemi
@@ -37,7 +40,8 @@ kanallarında farklı anahtar kullanılması harici release politikası kararıd
 uygulama bunu garanti etmez.
 
 Tamamlanan taramanın teknik köken bilgisi, tarama öncesi frontend durumundan yeniden
-üretilmez; Agent'ın IPC v4 raporundan gösterilir. Sonuç, veritabanı sürümünü, imza
+üretilmez; Agent'ın IPC v6 raporundan gösterilir. Sonuç kapsamı, bulguları
+ve eylemi ayrı gösterir; ekran, Agent'ın bildirdiği kapsamı yükseltemez. Sonuç ayrıca veritabanı sürümünü, imza
 sayısını, yayın sırasını, kesin paket SHA-256 kimliğini ve masaüstü build'inin güven
 modunu gösterebilir. Geliştirme akışında bu değerler tam olarak sabitlenmiş zararsız
 fixture'ı tanımlamalıdır. Bunlar yalnızca izlenebilirlik sağlar; gerçek malware kapsamı,
@@ -47,7 +51,8 @@ güvenlik kararı veya etkin koruma olarak sunulamaz.
 
 | Alan | Kullanıcıya dönük yetenekler | Mevcut sunum |
 | --- | --- | --- |
-| Ana Merkez | Genel hazırlık, ana eylem, ürün alanları ve sistem sağlığı | Sabit genel bakış |
+| Ana Sayfa | Durum, ana eylem, bileşenler ve son tarama | Sabit genel bakış |
+| Tarama | Dosya ve klasör taraması, motor durumu ve sonuç | İki bölme; sonuç kendi bölmesinde kayar |
 | Güvenlik | İsteğe bağlı tarama, tehdit veritabanı, algılama derinliği, gerçek zamanlı koruma ve karantina | Her yeteneğin gerçek durumunu gösteren tek katalog sayfası |
 | Ağ ve Gizlilik | Güvenlik duvarı ve VPN | Yol haritası kanıtına bağlı planlı yetenekler |
 | Nazar Zekâsı | İmza, statik analiz, davranış, itibar ve ölçülmüş ML korelasyonu | M7 planlandı; etkin AI koruması gibi gösterilmez |
@@ -67,8 +72,8 @@ isteğe bağlı itibarı ve ölçülmüş makine öğrenmesi çıktısını birl
 ve güven düzeyini açıklamalı; tek başına dosya silmemelidir. İlk müdahale politikası,
 kanıt belirsiz olduğunda inceleme veya geri alınabilir karantinayı tercih etmelidir.
 
-Bu nedenle arayüz zekâ alanını M7 · Planlandı olarak işaretler. Pembe veya mor yalnızca
-yol haritası sinyalidir; çalışan bir AI koruma motoru izlenimi veremez.
+Bu nedenle arayüz zekâ alanını M7 · Planlandı olarak işaretler. Planlanan öğeler gridir;
+çalışan bir AI koruma motoru izlenimi veremez.
 
 ## Masaüstü yerleşim sözleşmesi
 
@@ -100,18 +105,21 @@ azalttığı için tarih-saat, build kimliği olarak kullanılmaz.
 
 Klavye odak hareketi, görünür odak stilleri, ARIA current/pressed/live anlamları,
 azaltılmış hareket, zorunlu renk işaretleri, yalnız yerel varlıklar ve sıkı Tauri içerik
-güvenlik politikası korunmalıdır. Planlı kartlar, çalışmayan bir anahtar göstermek yerine
+güvenlik politikası korunmalıdır. Planlı satırlar, çalışmayan bir anahtar göstermek yerine
 kanıta veya yol haritası ayrıntısına gider.
 
 Tarama düğmesinin görünür durumu yalnızca kullanıcı yönlendirmesidir; güven sınırı native
 komuttadır. Native komut, seçici açılmadan önce ve seçimden sonra kilit altında etkin
 paket ile Agent kimliğini karşılaştırır; doğrulanan Agent neslini gönderime sabitler ve
-tamamlanan raporun aynı veritabanı kimliğini taşımasını zorunlu kılar.
+tamamlanan raporun aynı veritabanı ve içerik motoru kimliğini taşımasını zorunlu kılar.
+Geliştirme build'lerinde içerik motoru hazırsa kurulu veritabanı olmadan da tarama yapılır;
+o zaman Agent'ın da veritabanı bildirmemesi gerekir.
 
 ## Doğrulama
 
-Mevcut kapı; sıkı TypeScript/Vite üretim derlemesini, sonuç sayfalamasının saf sınır
-testini ve varsayılan pencere boyutunda bağımsız Tauri smoke testini kapsar. Gelecek
+Mevcut kapı; sıkı TypeScript/Vite üretim derlemesini, arayüz ve marka sözleşmesi
+denetimlerini, sonuç sayfalamasının saf sınır testini ve varsayılan pencere boyutunda bağımsız Tauri smoke testini kapsar. Gelecek
 frontend test aşaması; mock IPC birim
 testlerini, role dayalı klavye testlerini ve 1180x760 ile 980x680 boyutlarında ekran
-görüntüsü/taşma kontrollerini eklemelidir.
+görüntüsü/taşma kontrollerini eklemelidir. Sonuç başlığı testi (`npm run
+test:scan-headline`) şimdilik yerelde çalıştırılır; CI'da henüz yoktur.

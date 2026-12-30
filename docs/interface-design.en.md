@@ -2,15 +2,16 @@
 
 [Türkçe](interface-design.tr.md)
 
-Status: implemented foundation, July 28, 2026
+Status: implemented foundation, July 28, 2026; new look, December 30, 2026
 
 ## Objective
 
 Nazar should feel like a calm native security console, not a vertically stacked
 website. Competitive products may inform usability research, but their trade dress,
 illustrations, icons, wording, and screen composition are not copied. The interface
-uses Nazar's own dark ink surfaces, turquoise protection signal, and a restrained
-violet signal for the planned intelligence layer.
+has a neutral light and a neutral dark theme, flat surfaces, framed panes of one level,
+and a single blue accent. Green, amber, and red only state a condition. Gradients, glow,
+and decorative graphics are not used.
 
 The interface must communicate product truth before marketing:
 
@@ -23,7 +24,9 @@ The interface must communicate product truth before marketing:
 
 The running local Agent is described as running, not as proof that the product is
 protecting the device. A signed database may unlock the limited, user-initiated exact
-SHA-256 scan preview; real-time protection, automatic response, firewall, VPN,
+SHA-256 scan preview. In development builds a ready content engine (ClamAV) unlocks file
+and folder scans. The green state mark on Home says only that a scan can be started, not
+that the device is protected. Real-time protection, automatic response, firewall, VPN,
 quarantine, and AI protection remain unavailable.
 
 Development builds expose one guided **Run harmless test scan** action. It may activate
@@ -35,8 +38,10 @@ at build time without an externally supplied public key that differs from the de
 Whether preview and stable use different keys is an external release-policy decision,
 not a guarantee made by the current implementation.
 
-For a completed scan, technical provenance is rendered from the Agent's IPC v4 report,
-not reconstructed from frontend state captured before the scan. The result may show
+For a completed scan, technical provenance is rendered from the Agent's IPC v6 report,
+not reconstructed from frontend state captured before the scan. The result shows coverage,
+findings, and actions separately, and the screen never raises the coverage the Agent
+reported. It may also show
 the database version, signature count, release sequence, exact package SHA-256, and the
 desktop build's trust mode. In the development flow those values must identify the
 exact pinned harmless fixture. They establish traceability only and must never be
@@ -46,7 +51,8 @@ presented as real-malware coverage, a safety verdict, or active protection.
 
 | Area | User-facing capabilities | Current presentation |
 | --- | --- | --- |
-| Home | Overall readiness, primary action, product-area overview, system health | Fixed overview |
+| Home | State, primary action, components, last scan | Fixed overview |
+| Scan | File and folder scan, engine state, result | Two panes; the result scrolls inside its own |
 | Security | On-demand scan, threat database, detection depth, real-time protection, quarantine | One catalog page with a truthful state per capability |
 | Network & Privacy | Firewall and VPN | Planned capabilities, linked to their roadmap evidence |
 | Nazar Intelligence | Signature, static, behavior, reputation, and measured ML correlation | M7 planned; never shown as active AI protection |
@@ -66,8 +72,8 @@ optional reputation, and measured machine-learning output. A model must expose i
 evidence and confidence and must not autonomously delete a file. Early response policy
 should prefer review or reversible quarantine when evidence is uncertain.
 
-The interface therefore labels the intelligence area M7 · Planned. Pink or violet is
-only a roadmap signal; it must not imply that an AI protection engine is running.
+The interface therefore labels the intelligence area M7 · Planned. Planned
+items are grey; they must not imply that an AI protection engine is running.
 
 ## Desktop layout contract
 
@@ -99,18 +105,21 @@ Timestamps are not used as identity because they reduce reproducibility.
 
 Keyboard focus movement, visible focus styles, ARIA current/pressed/live semantics,
 reduced-motion behavior, forced-color markers, local-only assets, and the strict Tauri
-content security policy remain required. Planned cards navigate to evidence or roadmap
+content security policy remain required. Planned rows navigate to evidence or roadmap
 details instead of presenting a nonfunctional toggle.
 
 The visible scan-button state is guidance only; the trust boundary is the native
 command. It compares the active package and Agent identity before opening the picker
 and again under a guard after selection, pins the verified Agent generation through
-dispatch, and requires the completed report to carry the same database identity.
+dispatch, and requires the completed report to carry the same database and content
+engine identity. In development builds a scan also runs without an installed database while
+the content engine is ready; the Agent must then report no database either.
 
 ## Verification
 
-The current gate includes the strict TypeScript/Vite production build, the pure result
-pagination boundary test, and a standalone Tauri smoke test at the default window
+The current gate includes the strict TypeScript/Vite production build, the interface and
+brand contract checks, the pure result pagination boundary test, and a standalone Tauri smoke test at the default window
 size. A future frontend test milestone should
 add mocked-IPC unit tests, role-based keyboard tests, and screenshot/overflow checks at
-1180x760 and 980x680.
+1180x760 and 980x680. The result headline test (`npm run test:scan-headline`) is run
+locally for now; CI does not run it yet.
