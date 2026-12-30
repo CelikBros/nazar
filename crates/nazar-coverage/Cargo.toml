@@ -1,0 +1,11 @@
+[package]
+name = "nazar-coverage"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Bounded archive coverage inspection / Sınırlı arşiv kapsam denetimi"
+
+[dependencies]
+thiserror.workspace = true

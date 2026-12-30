@@ -86,6 +86,26 @@ alınır:
 5. Karantina ve gerçek zamanlı koruma.
 6. Ağ tarafı (firewall): en son ve en büyük iş.
 
+## Bağımsızlık kolu: Nazar motoru ClamAV veritabanını okur
+
+30 Aralık 2026 kararı. 2. aşama ClamAV motoruyla başlar; onun yanında Nazar'ın kendi motoru,
+cihaza resmî kaynaktan inen ClamAV veritabanını adım adım kendisi okumayı öğrenir. Böylece
+"ClamAV başlangıçtır, temel değil" kararı somutlaşır. Nazar veritabanını yeniden dağıtmaz.
+
+1. aşamada veritabanı açılıp sayıldı (ClamAV 1.5.5 ile inen 3,63 milyon imza):
+
+| Adım | İmza türü | Yaklaşık adet | Zorluk |
+|---|---|---|---|
+| Bugün | Dosyanın tam SHA-256 kimliği | 228 | Hazır |
+| 1 | Dosyanın tam MD5 kimliği | 542 bin | Kolay |
+| 2 | Program dosyasının bölüm kimlikleri | 2,67 milyon | Orta: program dosyası ayrıştırması gerekir |
+| 3 | Desen ve mantık kuralları; arşiv ve belge açma | 430 bin | Zor: M5'teki asıl motor işi |
+
+Adet payı koruma payı değildir: günlük güncellemedeki imzaların çoğu 3. adımın türündendir.
+Bu kol 2. aşamadan sonra başlar ve sürüm 0.2'yi bekletmez. Bağımlı olunan şey motor değil
+veridir: imzaları iki yolda da ClamAV projesi üretir; veride bağımsızlık Nazar'ın kendi
+imzalı veritabanı (`.etdb`) hattının işidir.
+
 ## Ertelenenler
 
 Bunlar "planlanan" olarak görünmeye devam eder; hiçbiri bugün çalışmaz: gerçek zamanlı

@@ -86,6 +86,27 @@ this order:
 5. Quarantine and real-time protection.
 6. The network side (firewall): the last and largest piece of work.
 
+## Independence track: Nazar's engine reads the ClamAV database
+
+Decision of 30 December 2026. Stage 2 starts with the ClamAV engine; beside it, Nazar's own
+engine learns step by step to read the ClamAV database that the device fetches from the
+official source. This makes "ClamAV is a start, not the foundation" concrete. Nazar does
+not redistribute the database.
+
+Stage 1 unpacked and counted the database (3.63 million signatures fetched with ClamAV 1.5.5):
+
+| Step | Signature type | Approximate count | Difficulty |
+|---|---|---|---|
+| Today | Exact SHA-256 identity of a file | 228 | Ready |
+| 1 | Exact MD5 identity of a file | 542 thousand | Easy |
+| 2 | Section identities of program files | 2.67 million | Medium: needs program-file parsing |
+| 3 | Pattern and logical rules; opening archives and documents | 430 thousand | Hard: the real engine work of M5 |
+
+Share of count is not share of protection: most signatures in the daily update are of the
+step 3 kind. This track starts after stage 2 and does not hold back release 0.2. The
+dependency is on the data, not the engine: on both paths the ClamAV project produces the
+signatures; independence in data is the job of Nazar's own signed database (`.etdb`) line.
+
 ## Deferred
 
 These remain visible as "planned"; none of them works today: real-time protection,

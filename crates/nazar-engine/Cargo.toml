@@ -1,0 +1,35 @@
+[package]
+name = "nazar-engine"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "External scan engine boundary / Harici tarama motoru sınırı"
+
+[dependencies]
+nazar-core = { path = "../nazar-core" }
+hex.workspace = true
+sha2.workspace = true
+tempfile = "3"
+thiserror.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
+# Imitates the engine program in the process tests; never shipped.
+# Süreç testlerinde motor programını taklit eder; dağıtılmaz.
+[[example]]
+name = "fake-clamscan"
+path = "tests/support/fake_clamscan.rs"

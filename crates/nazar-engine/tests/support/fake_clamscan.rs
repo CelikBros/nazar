@@ -1,0 +1,153 @@
+//! Imitates `clamscan` for the process tests. The first word of `scenario.txt` beside the
+//! program selects what it does.
+//! Süreç testleri için `clamscan` taklidi. Davranışı programın yanındaki `scenario.txt` seçer.
+
+use std::fs;
+use std::io::{Write, stdout};
+use std::path::{Path, PathBuf};
+use std::process::{Command, exit};
+use std::thread::sleep;
+use std::time::Duration;
+
+fn say(line: &str) {
+    let mut out = stdout();
+    let _ = out.write_all(line.as_bytes());
+    let _ = out.write_all(b"\r\n");
+    let _ = out.flush();
+}
+
+fn summary() {
+    say("");
+    say("----------- SCAN SUMMARY -----------");
+    say("Known viruses: 2");
+    say("Engine version: 1.5.5");
+    say("Scanned directories: 0");
+    say("Scanned files: 1");
+    say("Infected files: 0");
+    say("Data scanned: 0 B");
+    say("Data read: 0 B (ratio 0.00:1)");
+    say("Time: 0.009 sec (0 m 0 s)");
+    say("Start Date: 2026:12:30 17:42:15");
+    say("End Date:   2026:12:30 17:42:15");
+}
+
+fn hang() -> ! {
+    loop {
+        sleep(Duration::from_secs(1));
+    }
+}
+
+fn option(name: &str) -> PathBuf {
+    std::env::args()
+        .find_map(|argument| argument.strip_prefix(name).map(PathBuf::from))
+        .unwrap_or_else(|| exit(40))
+}
+
+fn can_write(path: &Path) -> bool {
+    fs::OpenOptions::new().append(true).open(path).is_ok()
+}
+
+fn main() {
+    let program = std::env::current_exe().unwrap_or_else(|_| exit(41));
+    let scenario = fs::read_to_string(program.with_file_name("scenario.txt")).unwrap_or_default();
+    let scenario = scenario.trim();
+
+    if std::env::args().any(|argument| argument == "--version") {
+        match scenario {
+            "wrong-version" => say("ClamAV 1.5.4/28226/Wed Dec 30 06:25:00 2026"),
+            "silent-version" => hang(),
+            _ => say("ClamAV 1.5.5/28226/Wed Dec 30 06:25:00 2026"),
+        }
+        return;
+    }
+
+    let list = option("--file-list=");
+    let scratch = option("--tempdir=");
+    let _ = fs::write(scratch.join("left-behind.tmp"), b"left behind");
+    let files = fs::read_to_string(&list).unwrap_or_else(|_| exit(42));
+    let files: Vec<&str> = files.lines().collect();
+    let result = |file: &str| {
+        if file.contains("marker") {
+            say(&format!("{file}: Test.Marker.UNOFFICIAL FOUND"));
+        } else {
+            say(&format!("{file}: OK"));
+        }
+    };
+    let found = i32::from(files.iter().any(|file| file.contains("marker")));
+
+    match scenario {
+        "crash" => {
+            result(files[0]);
+            std::process::abort();
+        }
+        "hang" => {
+            result(files[0]);
+            hang();
+        }
+        "garbage" => {
+            let _ = stdout().write_all(&[0xff, 0x00, 0xfe, b'\n', b':', b' ', b'\n']);
+            files.iter().for_each(|file| result(file));
+            summary();
+            exit(found);
+        }
+        "endless" => loop {
+            say("still nothing useful");
+        },
+        "lying-exit-code" => {
+            files.iter().for_each(|file| result(file));
+            summary();
+            exit(1 - found);
+        }
+        "omit-line" => {
+            files.iter().skip(1).for_each(|file| result(file));
+            summary();
+            exit(i32::from(
+                files[1..].iter().any(|file| file.contains("marker")),
+            ));
+        }
+        "omit-summary" => {
+            files.iter().for_each(|file| result(file));
+            exit(found);
+        }
+        // Reports through its own output what the confinement allows.
+        "probe" => {
+            let mut open = Vec::new();
+            if std::env::var_os("PATH").is_some() || std::env::var_os("USERPROFILE").is_some() {
+                open.push("environment");
+            }
+            if can_write(Path::new(files[0])) {
+                open.push("write-user-file");
+            }
+            if can_write(&list) {
+                open.push("write-list");
+            }
+            if Command::new(&program).arg("--version").output().is_ok() {
+                open.push("second-process");
+            }
+            if fs::read(files[0]).is_err() {
+                open.push("cannot-read");
+            }
+            if !scratch.join("left-behind.tmp").exists() {
+                open.push("cannot-write-scratch");
+            }
+            say(&format!("{}: probe[{}] FOUND", files[0], open.join(",")));
+            files[1..].iter().for_each(|file| result(file));
+            summary();
+            exit(1);
+        }
+        "memory" => {
+            let mut blocks = Vec::new();
+            for _ in 0..64 {
+                blocks.push(vec![1_u8; 16 * 1024 * 1024]);
+            }
+            files.iter().for_each(|file| result(file));
+            summary();
+            exit(found + i32::from(blocks.is_empty()));
+        }
+        _ => {
+            files.iter().for_each(|file| result(file));
+            summary();
+            exit(found);
+        }
+    }
+}
