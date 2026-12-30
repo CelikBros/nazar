@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Write};
 use thiserror::Error;
 
-pub const PROTOCOL_VERSION: u16 = 5;
+pub const PROTOCOL_VERSION: u16 = 6;
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_REQUEST_ID_BYTES: usize = 64;
 pub const SESSION_TOKEN_HEX_BYTES: usize = 64;
@@ -86,8 +86,51 @@ pub struct HealthResponse {
     pub database_release_sequence: Option<u64>,
     pub database_package_sha256: Option<String>,
     pub signature_count: u64,
+    pub content_engine: ContentEngineHealth,
 }
 
+/// The engine that examines file content, next to the exact-hash engine.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentEngineHealth {
+    pub state: ContentEngineState,
+    /// Present only in state `ready`.
+    pub identity: Option<ContentEngineIdentity>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ContentEngineState {
+    NotConfigured,
+    Checking,
+    Ready,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentEngineIdentity {
+    pub id: EngineId,
+    pub program_version: String,
+    pub signature_sources: Vec<SignatureSourceResponse>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum EngineId {
+    NazarHash,
+    Clamav,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureSourceResponse {
+    pub name: String,
+    /// `version:N` or `sha256:HEX`.
+    pub identity: String,
+}
+
+/// Coverage, finding and action are separate: none of them says anything about the others.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanReportResponse {
@@ -99,30 +142,88 @@ pub struct ScanReportResponse {
     pub files_seen: u64,
     pub files_scanned: u64,
     pub bytes_scanned: u64,
-    pub detections: Vec<DetectionResponse>,
-    pub issues: Vec<ScanIssueResponse>,
+    pub engines: Vec<EngineReport>,
+    pub coverage_counts: CoverageCounts,
+    pub overall_coverage: OverallCoverage,
+    pub findings: Vec<FindingResponse>,
+    pub coverage_issues: Vec<CoverageIssueResponse>,
+    /// Always empty while `action_policy` is `report_only`.
+    pub actions: Vec<ActionResponse>,
+    pub action_policy: ActionPolicy,
+    /// Entries are missing from `findings` or `coverage_issues`; the counts are still exact.
     pub report_truncated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct DetectionResponse {
-    pub path: String,
-    pub sha256: String,
-    pub signature_id: String,
-    pub threat_name: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ScanIssueResponse {
-    pub path: String,
-    pub code: ScanIssueCode,
+pub struct EngineReport {
+    pub id: EngineId,
+    /// Absent when the engine did not prove which version it is.
+    pub program_version: Option<String>,
+    pub signature_sources: Vec<SignatureSourceResponse>,
+    pub status: EngineStatus,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum ScanIssueCode {
+pub enum EngineStatus {
+    Ran,
+    NotConfigured,
+    Unavailable,
+    Failed,
+    TimedOut,
+}
+
+/// Files per coverage class. The sum equals `files_seen`.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CoverageCounts {
+    pub examined: u64,
+    /// The structure of the archive hides nothing from the engine; its content was not proven.
+    pub structure_verified: u64,
+    pub coverage_unverified: u64,
+    pub partially_examined: u64,
+    pub not_examined: u64,
+}
+
+/// The Agent's judgement of the whole scan. A client shows it and never computes a better one.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OverallCoverage {
+    NoKnownGap,
+    Unverified,
+    Incomplete,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FindingResponse {
+    pub path: String,
+    pub sha256: String,
+    pub engine_id: EngineId,
+    pub rule_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CoverageIssueResponse {
+    pub path: String,
+    pub source: CoverageSource,
+    pub code: CoverageIssueCode,
+}
+
+/// Who noticed the gap: Nazar itself or an engine.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum CoverageSource {
+    Nazar,
+    Clamav,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CoverageIssueCode {
+    // Selection of files.
     DepthLimitReached,
     EntryUnavailable,
     FileChanged,
@@ -131,6 +232,35 @@ pub enum ScanIssueCode {
     LinkOrReparsePointSkipped,
     MetadataUnavailable,
     UnsupportedFileType,
+    // Structure of containers.
+    DamagedArchive,
+    EncryptedContent,
+    /// Header fields contradict each other, so programs may disagree about the content.
+    InconsistentArchive,
+    /// The structure could not be inspected; nothing is known to be missing.
+    InspectionFailed,
+    LimitExceeded,
+    UnsupportedCompression,
+    UnsupportedContainer,
+    Zip64Entry,
+    // Examination.
+    ChangedDuringScan,
+    EngineError,
+    EngineInterrupted,
+    EngineNoResult,
+    EngineSkipped,
+    Unreadable,
+    UnsupportedPath,
+}
+
+/// No action exists yet, so a report cannot claim one.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ActionResponse {}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionPolicy {
+    ReportOnly,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -242,10 +372,13 @@ fn discard_until_newline<R: BufRead>(
 #[cfg(test)]
 mod tests {
     use super::{
-        AgentRequest, AgentResponse, ErrorCode, ErrorResponse, MAX_FRAME_BYTES,
-        MAX_SCAN_DURATION_MS, PROTOCOL_VERSION, ProtocolError, RequestEnvelope, ResponseEnvelope,
-        ScanPathRequest, ScanProgressResponse, ScanReportResponse, decode_request, read_frame,
-        write_frame,
+        ActionPolicy, AgentRequest, AgentResponse, ContentEngineHealth, ContentEngineIdentity,
+        ContentEngineState, CoverageCounts, CoverageIssueCode, CoverageIssueResponse,
+        CoverageSource, EngineId, EngineReport, EngineStatus, ErrorCode, ErrorResponse,
+        FindingResponse, HealthResponse, MAX_FRAME_BYTES, MAX_SCAN_DURATION_MS, OverallCoverage,
+        PROTOCOL_VERSION, ProtocolError, RequestEnvelope, ResponseEnvelope, ScanPathRequest,
+        ScanProgressResponse, ScanReportResponse, SignatureSourceResponse, decode_request,
+        read_frame, write_frame,
     };
     use std::io::{BufReader, Cursor};
 
@@ -332,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    fn progress_and_completed_responses_preserve_the_v5_scan_contract() {
+    fn progress_and_completed_responses_preserve_the_v6_scan_contract() {
         let response = ResponseEnvelope {
             protocol_version: PROTOCOL_VERSION,
             request_id: "scan-1".to_owned(),
@@ -356,7 +489,83 @@ mod tests {
             serde_json::from_slice(&frame).expect("response should decode");
         assert_eq!(decoded, response);
 
-        let completed = ResponseEnvelope {
+        let completed = completed_response(1);
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, &completed).expect("completed response should serialize");
+        let json = std::str::from_utf8(&bytes).expect("response should be UTF-8");
+        for expected in [
+            r#""databasePackageSha256""#,
+            r#""databaseReleaseSequence""#,
+            r#""id":"nazar-hash""#,
+            r#""engineId":"clamav""#,
+            r#""source":"nazar","code":"zip64_entry""#,
+            r#""coverageCounts":{"examined":1,"structureVerified":0,"#,
+            r#""overallCoverage":"incomplete""#,
+            r#""actions":[],"actionPolicy":"report_only""#,
+        ] {
+            assert!(json.contains(expected), "{expected} is missing in {json}");
+        }
+        let decoded: ResponseEnvelope =
+            serde_json::from_slice(&bytes).expect("completed response should decode");
+        assert_eq!(decoded, completed);
+    }
+
+    #[test]
+    fn health_carries_the_content_engine() {
+        let response = ResponseEnvelope {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: "health-1".to_owned(),
+            response: AgentResponse::Health(HealthResponse {
+                agent_version: "0.1.0".to_owned(),
+                protocol_version: PROTOCOL_VERSION,
+                platform: "test".to_owned(),
+                database_version: None,
+                database_release_sequence: None,
+                database_package_sha256: None,
+                signature_count: 0,
+                content_engine: ContentEngineHealth {
+                    state: ContentEngineState::Ready,
+                    identity: Some(ContentEngineIdentity {
+                        id: EngineId::Clamav,
+                        program_version: "1.5.5".to_owned(),
+                        signature_sources: vec![signature_source()],
+                    }),
+                },
+            }),
+        };
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, &response).expect("health should serialize");
+        let json = std::str::from_utf8(&bytes).expect("response should be UTF-8");
+        assert!(json.contains(r#""contentEngine":{"state":"ready","identity":{"id":"clamav""#));
+        let decoded: ResponseEnvelope = serde_json::from_slice(&bytes).expect("should decode");
+        assert_eq!(decoded, response);
+    }
+
+    #[test]
+    fn a_report_above_the_frame_limit_is_refused_by_the_writer() {
+        let mut bytes = Vec::new();
+        assert!(matches!(
+            write_frame(&mut bytes, &completed_response(4_096)),
+            Err(ProtocolError::FrameTooLarge)
+        ));
+        assert!(bytes.is_empty());
+    }
+
+    fn signature_source() -> SignatureSourceResponse {
+        SignatureSourceResponse {
+            name: "daily.cvd".to_owned(),
+            identity: "version:28226".to_owned(),
+        }
+    }
+
+    fn completed_response(findings: usize) -> ResponseEnvelope {
+        let finding = FindingResponse {
+            path: "C:\\fixture\\ş.bin".to_owned(),
+            sha256: "cd".repeat(32),
+            engine_id: EngineId::Clamav,
+            rule_name: "Test.Rule".to_owned(),
+        };
+        ResponseEnvelope {
             protocol_version: PROTOCOL_VERSION,
             request_id: "scan-1".to_owned(),
             response: AgentResponse::ScanCompleted(ScanReportResponse {
@@ -365,21 +574,39 @@ mod tests {
                 database_release_sequence: Some(7),
                 database_package_sha256: Some("ab".repeat(32)),
                 signature_count: 42,
-                files_seen: 1,
-                files_scanned: 1,
+                files_seen: 2,
+                files_scanned: 2,
                 bytes_scanned: 128,
-                detections: Vec::new(),
-                issues: Vec::new(),
+                engines: vec![
+                    EngineReport {
+                        id: EngineId::NazarHash,
+                        program_version: Some("0.1.0".to_owned()),
+                        signature_sources: Vec::new(),
+                        status: EngineStatus::Ran,
+                    },
+                    EngineReport {
+                        id: EngineId::Clamav,
+                        program_version: Some("1.5.5".to_owned()),
+                        signature_sources: vec![signature_source()],
+                        status: EngineStatus::Ran,
+                    },
+                ],
+                coverage_counts: CoverageCounts {
+                    examined: 1,
+                    partially_examined: 1,
+                    ..CoverageCounts::default()
+                },
+                overall_coverage: OverallCoverage::Incomplete,
+                findings: vec![finding; findings],
+                coverage_issues: vec![CoverageIssueResponse {
+                    path: "C:\\fixture\\a.zip".to_owned(),
+                    source: CoverageSource::Nazar,
+                    code: CoverageIssueCode::Zip64Entry,
+                }],
+                actions: Vec::new(),
+                action_policy: ActionPolicy::ReportOnly,
                 report_truncated: false,
             }),
-        };
-        let mut bytes = Vec::new();
-        write_frame(&mut bytes, &completed).expect("completed response should serialize");
-        let json = std::str::from_utf8(&bytes).expect("response should be UTF-8");
-        assert!(json.contains(r#""databasePackageSha256""#));
-        assert!(json.contains(r#""databaseReleaseSequence""#));
-        let decoded: ResponseEnvelope =
-            serde_json::from_slice(&bytes).expect("completed response should decode");
-        assert_eq!(decoded, completed);
+        }
     }
 }

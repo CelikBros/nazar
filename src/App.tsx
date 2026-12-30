@@ -104,6 +104,7 @@ type ScanReport = {
     path: string;
     code: ScanIssueCode;
   }>;
+  overallCoverage: "no_known_gap" | "unverified" | "incomplete";
   reportTruncated: boolean;
 };
 
@@ -1773,6 +1774,13 @@ function renderDatabaseActivation(
   );
 }
 
+// The Agent judges the coverage; anything but its best answer is shown as incomplete.
+function isIncompleteReport(report: ScanReport): boolean {
+  return (
+    report.overallCoverage !== "no_known_gap" || report.issues.length > 0 || report.reportTruncated
+  );
+}
+
 function scanResultTitle(
   result: ScanCommandResult | null,
   t: TranslateFn,
@@ -1784,8 +1792,7 @@ function scanResultTitle(
   if (result.state === "agent_rejected") return t("scanRejected");
   if (!result.report) return t("scanRejected");
   const detectionCount = result.report?.detections.length ?? 0;
-  const incomplete =
-    (result.report?.issues.length ?? 0) > 0 || result.report?.reportTruncated === true;
+  const incomplete = isIncompleteReport(result.report);
   if (developmentDemoActive) {
     return detectionCount > 0
       ? t(
@@ -2049,7 +2056,7 @@ function CompletedScanReport({
             visibleCount={activePagination.visibleDetections}
           />
         </div>
-      ) : report.issues.length > 0 || report.reportTruncated ? (
+      ) : isIncompleteReport(report) ? (
         <p className="inline-warning" role="status">{t("noKnownMatchIncompleteDescription")}</p>
       ) : (
         <p className="inline-success" role="status">

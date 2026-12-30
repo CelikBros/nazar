@@ -6,13 +6,15 @@
 //! The zip fixtures hold only our own harmless text; the password is `nazar`.
 
 use nazar_core::CancellationToken;
+#[cfg(windows)]
+use nazar_engine::FileErrorCode;
 use nazar_engine::clamav::{
     ClamAvConfig, ClamAvEngine, ClamAvLimits, ENGINE_DIR_SETTING, EngineManifest,
     SIGNATURE_DIR_SETTING,
 };
 use nazar_engine::{
-    CoverageCode, EngineFailure, FileErrorCode, FileOutcome, IncompleteReason, RunReport,
-    RunStatus, ScanEngine, ScanRequest,
+    CoverageCode, EngineFailure, FileOutcome, IncompleteReason, RunReport, RunStatus, ScanEngine,
+    ScanRequest,
 };
 use std::fs;
 use std::path::PathBuf;

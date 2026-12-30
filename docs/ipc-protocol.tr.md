@@ -35,12 +35,14 @@ Bu model kullanıcı yetkili Agent içindir. Gelecekteki ayrıcalıklı sistem s
 kurulum sırasında izin verilen kullanıcı SID'lerini ayrı bir servis politikasıyla
 tanımlamadan bu kanalı yeniden kullanmaz.
 
-## Protokol sürümü 5
+## Protokol sürümü 6
 
 - `health`: Agent, protokol, platform ve etkin veritabanı durumunu verir. Doğrulanmış
   etkin paket; sürüm, imza sayısı, `releaseSequence` ve kesin `.etdb` baytlarının
   SHA-256 digest'iyle tanımlanır. Boş geliştirme veritabanı yayın sırası veya paket
-  digest'i bildirmez.
+  digest'i bildirmez. `contentEngine`, dosya içeriğini inceleyen motoru bildirir: `state`
+  değeri `not_configured`, `checking`, `ready` veya `unavailable` olur; `identity` (motor
+  kimliği, program sürümü, imza kaynakları) yalnız `ready` durumunda bulunur.
 - `scan_path`: Sınırlı dosya veya dizin taraması başlatır, aynı doğrulanmış bağlantıda
   sıfır veya daha fazla `scan_progress` yanıtı üretir; ardından tamamlanma raporu veya
   kapalı bir hata kodu döndürür. Tamamlanan rapor o taramada kullanılan değişmez Agent
@@ -49,6 +51,64 @@ tanımlamadan bu kanalı yeniden kullanmaz.
   taşır; Agent yalnız 1 ile 900.000 arasındaki değerleri kabul eder ve istemcinin kendi
   15 dakikalık üst sınırını yükseltmesine izin vermez.
 - `cancel_scan`: Ayrı bir IPC bağlantısından etkin taramanın iptal anahtarını tetikler.
+
+Sürüm 5 dahil başka bir protokol sürümüyle gelen istek `unsupported_protocol` yanıtı alır.
+
+### Tarama raporu
+
+Rapor kapsamı, bulguyu ve eylemi ayrı tutar. Bulgu bir eksiği, eksik de bir bulguyu
+gizlemez. Rapor; hedef, veritabanı kimliği ve `filesSeen`, `filesScanned`, `bytesScanned`
+sayaçlarının yanında şunları taşır:
+
+- `engines[]`: `id` (`nazar-hash` veya `clamav`), `programVersion`, `signatureSources[]`
+  (`name`, `identity`) ve `status`: `ran`, `not_configured`, `unavailable`, `failed` veya
+  `timed_out`. Düzgün biten ve yalnız tek tek dosyalar için hata bildiren motorun durumu
+  `ran` olur; o dosyalar incelenmemiş sayılır.
+- `coverageCounts`: sınıf başına dosya sayısı. Toplam `filesSeen` değerine eşittir. En iyiden
+  en kötüye doğru; bir dosya hakkındaki en kötü gözlem geçerlidir:
+  - `examined`: bir eksik fark edilmedi.
+  - `structureVerified`: yapısı motordan bir şey gizlemeyen ZIP arşivi. Bu, içerik değil yapı
+    hakkında bir ifadedir.
+  - `coverageUnverified`: Nazar'ın tanıdığı ama denetleyemediği bir kapsayıcı veya
+    tamamlanamayan bir denetim.
+  - `partiallyExamined`: bir bölümün dışarıda kaldığı biliniyor; örneğin şifreli veya ZIP64
+    girdiler, hasarlı arşiv, RAR arşivi veya aşılan motor sınırı.
+  - `notExamined`: okunamadı, tarama sırasında değişti veya motor sonucu yok.
+- `overallCoverage`: herhangi bir dosya kısmen incelendiyse veya incelenmediyse, dosya seçimi
+  yarıda kesildiyse ya da bir şeyi atladıysa, bir liste kısaltıldıysa veya yapılandırılmış bir
+  motor işini tamamlamadıysa `incomplete`; değilse, bir dosya `coverageUnverified` ise veya
+  içerik motoru yapılandırılmamışsa `unverified`; değilse `no_known_gap`. Bunu yalnız Agent
+  hesaplar. İstemci sonucu daha iyi gösteremez; `no_known_gap` dosyaların güvenli olduğu
+  anlamına gelmez.
+- `findings[]`: `path`, `sha256`, `engineId`, `ruleName`.
+- `coverageIssues[]`: `path`, `source` (`nazar` veya motor kimliği), `code`. Kodlar:
+  `depth_limit_reached`, `entry_unavailable`, `file_changed`, `file_too_large`,
+  `file_unavailable`, `link_or_reparse_point_skipped`, `metadata_unavailable`,
+  `unsupported_file_type`, `damaged_archive`, `encrypted_content`, `inconsistent_archive`,
+  `inspection_failed`, `limit_exceeded`, `unsupported_compression`, `unsupported_container`,
+  `zip64_entry`, `changed_during_scan`, `engine_error`, `engine_interrupted`,
+  `engine_no_result`, `engine_skipped`, `unreadable` ve `unsupported_path`. Yalnız türü
+  nedeniyle `coverageUnverified` olan kapsayıcı sayılır ama listelenmez.
+- `actions[]`: her zaman boştur ve `actionPolicy` `report_only` olur: bilgisayarda hiçbir şey
+  değiştirilmedi.
+- `reportTruncated`: 4.096 kayıt sınırı veya çerçeve boyutu nedeniyle `findings` ya da
+  `coverageIssues` içinde eksik kayıt var. Önce bulgular korunur. Kapsam sayıları kesin kalır.
+
+Arşiv içindeki adlar raporda hiçbir zaman yer almaz. İçerik motoru yapılandırılmış ama
+taramadan önce kullanılamaz bulunmuşsa sınıflar yalnız kesin hash motorunun ve yapı
+denetiminin yaptığını anlatır; `overallCoverage` `incomplete` olur.
+
+### İçerik motoru
+
+Agent, mutlak dizinleri `NAZAR_CLAMAV_ENGINE_DIR`, `NAZAR_CLAMAV_DB_DIR` ve
+`NAZAR_CLAMAV_TEMP_DIR` ortam değişkenlerinden okur. Hiçbiri yoksa motor `not_configured`;
+yalnız bir kısmı varsa veya biri geçersizse `unavailable` olur ve Agent günlüğü ayarın adını
+değeri olmadan yazar. Program dosyaları başlangıçtan sonra arka planda doğrulanır; bu yüzden
+`health` hemen yanıtlanır. Bu denetim sürerken istenen tarama kendi süre bütçesi içinde
+bekler ve her tarama motoru yeniden doğrular. `health` başlangıç sonrası denetimi, rapor ise
+taramanın kendisini anlatır.
+
+Agent günlük satırları ve hata yanıtları taranan dosyaların yollarını içermez.
 
 Agent, `scan_path` isteğini kabul ettiğinde monotonik deadline oluşturur; kayıt ve
 ilerleme-callback süresini de bütçeye katar ve tarayıcıya yalnız kalan süreyi verir.
@@ -99,4 +159,7 @@ Her ilerleme yanıtı tarama kimliğini, hedefi, biliniyorsa güncel yolu, gör�
 sayısını, taranan dosya sayısını ve taranan baytları içerir. Agent bu olayları etkin
 istek başına en fazla 100 milisaniyede bir göndererek sınırlar. Sayaçlar gözlemseldir;
 dizin taramasında nihai dosya sayısı bitmeden bilinmediği için tahmini yüzde gösterilmez.
+Son dosyanın hash'i alındıktan sonra Agent arşivleri denetler ve içerik motorunu çalıştırır;
+bu sırada son sayaçları, biliniyorsa üzerinde çalışılan dosyayla birlikte her saniye yineler.
+Böylece motor imzalarını sessizce yüklerken 10 saniyelik boşta bekleme sınırına ulaşılmaz.
 Agent aynı anda en fazla iki taramayı kaydeder.

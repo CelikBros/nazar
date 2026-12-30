@@ -2,7 +2,8 @@ use nazar_ipc_client::{
     AgentClient, ClientError, RESPONSE_IDLE_TIMEOUT_MS, SCAN_OPERATION_TIMEOUT_MS,
 };
 use nazar_protocol::{
-    AgentResponse, ErrorCode, HealthResponse, MAX_SCAN_DURATION_MS, ScanProgressResponse,
+    AgentResponse, CoverageIssueCode, CoverageIssueResponse, EngineId, ErrorCode, FindingResponse,
+    HealthResponse, MAX_SCAN_DURATION_MS, OverallCoverage, ScanProgressResponse,
     ScanReportResponse,
 };
 use serde::Serialize;
@@ -442,9 +443,137 @@ pub enum AgentStateDto {
 pub struct ScanCommandResult {
     pub state: ScanCommandState,
     pub selected_path: Option<String>,
-    pub report: Option<ScanReportResponse>,
+    pub report: Option<ScanReportDto>,
     pub error_code: Option<ErrorCode>,
     pub database_trust_mode: Option<DatabaseTrustModeDto>,
+}
+
+/// The Agent report in the shape the interface shows today. `overall_coverage` is the Agent's own
+/// judgement; the interface must not present anything but `no_known_gap` as a complete scan.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanReportDto {
+    pub target: String,
+    pub database_version: Option<String>,
+    pub database_release_sequence: Option<u64>,
+    pub database_package_sha256: Option<String>,
+    pub signature_count: u64,
+    pub files_seen: u64,
+    pub files_scanned: u64,
+    pub bytes_scanned: u64,
+    pub detections: Vec<DetectionDto>,
+    pub issues: Vec<ScanIssueDto>,
+    pub overall_coverage: OverallCoverage,
+    pub report_truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectionDto {
+    pub path: String,
+    pub sha256: String,
+    /// Engine and rule; unique per file.
+    pub signature_id: String,
+    pub threat_name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanIssueDto {
+    pub path: String,
+    pub code: ScanIssueCodeDto,
+}
+
+/// The codes the interface has a text for; `not_fully_scanned` gets its general text for an
+/// item that could not be scanned.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanIssueCodeDto {
+    DepthLimitReached,
+    EntryUnavailable,
+    FileChanged,
+    FileTooLarge,
+    FileUnavailable,
+    LinkOrReparsePointSkipped,
+    MetadataUnavailable,
+    UnsupportedFileType,
+    NotFullyScanned,
+}
+
+impl From<ScanReportResponse> for ScanReportDto {
+    fn from(report: ScanReportResponse) -> Self {
+        Self {
+            target: report.target,
+            database_version: report.database_version,
+            database_release_sequence: report.database_release_sequence,
+            database_package_sha256: report.database_package_sha256,
+            signature_count: report.signature_count,
+            files_seen: report.files_seen,
+            files_scanned: report.files_scanned,
+            bytes_scanned: report.bytes_scanned,
+            detections: report.findings.into_iter().map(Into::into).collect(),
+            issues: report.coverage_issues.into_iter().map(Into::into).collect(),
+            overall_coverage: report.overall_coverage,
+            report_truncated: report.report_truncated,
+        }
+    }
+}
+
+impl From<FindingResponse> for DetectionDto {
+    fn from(finding: FindingResponse) -> Self {
+        let engine = match finding.engine_id {
+            EngineId::NazarHash => "nazar-hash",
+            EngineId::Clamav => "clamav",
+        };
+        Self {
+            path: finding.path,
+            sha256: finding.sha256,
+            signature_id: format!("{engine}:{}", finding.rule_name),
+            threat_name: finding.rule_name,
+        }
+    }
+}
+
+impl From<CoverageIssueResponse> for ScanIssueDto {
+    fn from(issue: CoverageIssueResponse) -> Self {
+        Self {
+            path: issue.path,
+            code: issue.code.into(),
+        }
+    }
+}
+
+impl From<CoverageIssueCode> for ScanIssueCodeDto {
+    fn from(code: CoverageIssueCode) -> Self {
+        match code {
+            CoverageIssueCode::DepthLimitReached => Self::DepthLimitReached,
+            CoverageIssueCode::EntryUnavailable => Self::EntryUnavailable,
+            CoverageIssueCode::FileChanged | CoverageIssueCode::ChangedDuringScan => {
+                Self::FileChanged
+            }
+            CoverageIssueCode::FileTooLarge => Self::FileTooLarge,
+            CoverageIssueCode::FileUnavailable | CoverageIssueCode::Unreadable => {
+                Self::FileUnavailable
+            }
+            CoverageIssueCode::LinkOrReparsePointSkipped => Self::LinkOrReparsePointSkipped,
+            CoverageIssueCode::MetadataUnavailable => Self::MetadataUnavailable,
+            CoverageIssueCode::UnsupportedFileType | CoverageIssueCode::UnsupportedContainer => {
+                Self::UnsupportedFileType
+            }
+            CoverageIssueCode::DamagedArchive
+            | CoverageIssueCode::EncryptedContent
+            | CoverageIssueCode::InconsistentArchive
+            | CoverageIssueCode::InspectionFailed
+            | CoverageIssueCode::LimitExceeded
+            | CoverageIssueCode::UnsupportedCompression
+            | CoverageIssueCode::Zip64Entry
+            | CoverageIssueCode::EngineError
+            | CoverageIssueCode::EngineInterrupted
+            | CoverageIssueCode::EngineNoResult
+            | CoverageIssueCode::EngineSkipped
+            | CoverageIssueCode::UnsupportedPath => Self::NotFullyScanned,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -1327,7 +1456,7 @@ fn scan_command_result(
             Ok(ScanCommandResult {
                 state: ScanCommandState::Completed,
                 selected_path: Some(selected_path),
-                report: Some(report),
+                report: Some(report.into()),
                 error_code: None,
                 database_trust_mode: Some(database_trust_mode()),
             })
@@ -1860,16 +1989,17 @@ mod tests {
     use super::{
         AgentInstance, AgentProcess, AgentProcessControl, AgentRecoveryBlock, AgentRuntime,
         AgentSpawnError, AgentStateDto, AgentStatusDto, CancellationDecision, RuntimeState,
-        ScanCommandState, ScanDeadlineEvent, ScanDeadlines, ScanJob, ScanJobState, ScanStartState,
-        ScanStatusState, VerifiedDatabaseIdentity, cancelled_scan_result, cancelled_scan_start,
-        expire_scan_and_stop_agent, fail_closed_cancel_after_ipc_error, finish_agent_stop,
-        record_spawn_failure, remaining_duration_millis, resolve_agent_scan_response,
-        scan_command_result, settle_scan_worker_outcome, timed_out_scan_result,
-        watch_scan_deadline,
+        ScanCommandState, ScanDeadlineEvent, ScanDeadlines, ScanIssueCodeDto, ScanJob,
+        ScanJobState, ScanStartState, ScanStatusState, VerifiedDatabaseIdentity,
+        cancelled_scan_result, cancelled_scan_start, expire_scan_and_stop_agent,
+        fail_closed_cancel_after_ipc_error, finish_agent_stop, record_spawn_failure,
+        remaining_duration_millis, resolve_agent_scan_response, scan_command_result,
+        settle_scan_worker_outcome, timed_out_scan_result, watch_scan_deadline,
     };
     use nazar_protocol::{
-        AgentResponse, ErrorCode, ErrorResponse, MAX_SCAN_DURATION_MS, PROTOCOL_VERSION,
-        ResponseEnvelope, ScanReportResponse,
+        ActionPolicy, AgentResponse, CoverageCounts, CoverageIssueCode, CoverageIssueResponse,
+        CoverageSource, EngineId, ErrorCode, ErrorResponse, FindingResponse, MAX_SCAN_DURATION_MS,
+        OverallCoverage, PROTOCOL_VERSION, ResponseEnvelope, ScanReportResponse,
     };
     use std::{
         sync::{
@@ -1941,8 +2071,16 @@ mod tests {
             files_seen: 1,
             files_scanned: 1,
             bytes_scanned: 128,
-            detections: Vec::new(),
-            issues: Vec::new(),
+            engines: Vec::new(),
+            coverage_counts: CoverageCounts {
+                examined: 1,
+                ..CoverageCounts::default()
+            },
+            overall_coverage: OverallCoverage::Unverified,
+            findings: Vec::new(),
+            coverage_issues: Vec::new(),
+            actions: Vec::new(),
+            action_policy: ActionPolicy::ReportOnly,
             report_truncated: false,
         }
     }
@@ -1980,6 +2118,73 @@ mod tests {
             identity.package_sha256.as_deref()
         );
         assert_eq!(report.signature_count, 42);
+    }
+
+    #[test]
+    fn report_mapping_keeps_the_agents_coverage_and_every_finding_and_issue() {
+        let mut report = matching_scan_report();
+        let finding = |engine_id| FindingResponse {
+            path: "C:\\fixture.txt".to_owned(),
+            sha256: "ab".repeat(32),
+            engine_id,
+            rule_name: "Test.Rule".to_owned(),
+        };
+        report.findings = vec![finding(EngineId::NazarHash), finding(EngineId::Clamav)];
+        report.coverage_issues = [
+            CoverageIssueCode::DepthLimitReached,
+            CoverageIssueCode::ChangedDuringScan,
+            CoverageIssueCode::EncryptedContent,
+        ]
+        .map(|code| CoverageIssueResponse {
+            path: "C:\\fixture.txt".to_owned(),
+            source: CoverageSource::Nazar,
+            code,
+        })
+        .to_vec();
+
+        for coverage in [
+            OverallCoverage::NoKnownGap,
+            OverallCoverage::Unverified,
+            OverallCoverage::Incomplete,
+        ] {
+            report.overall_coverage = coverage;
+            let shown = scan_command_result(
+                completed_response("scan-mapping", report.clone()),
+                "C:\\fixture.txt".to_owned(),
+                None,
+            )
+            .expect("report should be accepted")
+            .report
+            .expect("completed scan should keep its report");
+
+            assert_eq!(shown.overall_coverage, coverage);
+            assert_eq!(
+                shown
+                    .detections
+                    .iter()
+                    .map(|detection| (
+                        detection.signature_id.as_str(),
+                        detection.threat_name.as_str()
+                    ))
+                    .collect::<Vec<_>>(),
+                [
+                    ("nazar-hash:Test.Rule", "Test.Rule"),
+                    ("clamav:Test.Rule", "Test.Rule")
+                ]
+            );
+            assert_eq!(
+                shown
+                    .issues
+                    .iter()
+                    .map(|issue| issue.code)
+                    .collect::<Vec<_>>(),
+                [
+                    ScanIssueCodeDto::DepthLimitReached,
+                    ScanIssueCodeDto::FileChanged,
+                    ScanIssueCodeDto::NotFullyScanned
+                ]
+            );
+        }
     }
 
     #[test]

@@ -1910,9 +1910,12 @@ dependencies = [
  "interprocess",
  "libc",
  "nazar-core",
+ "nazar-coverage",
+ "nazar-engine",
  "nazar-ipc-client",
  "nazar-protocol",
  "nazar-threat-db",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.18",
@@ -1928,6 +1931,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror 2.0.18",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

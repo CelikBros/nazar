@@ -11,6 +11,10 @@ use std::sync::{
 use std::time::{Duration, Instant};
 use thiserror::Error;
 
+mod stamp;
+
+pub use stamp::{FileIdentity, FileStamp};
+
 const DEFAULT_MAX_FILE_SIZE: u64 = 512 * 1024 * 1024;
 const DEFAULT_MAX_FILES: u64 = 100_000;
 const DEFAULT_MAX_DEPTH: u32 = 64;
@@ -397,10 +401,13 @@ impl<L: ThreatLookup> Scanner<L> {
         let threat = self.lookup.lookup_sha256(&digest);
         check_scan_control(cancellation, deadline)?;
         Ok(FileScanResult {
-            path: path.to_path_buf(),
             bytes_scanned,
-            sha256: digest_to_hex(&digest),
-            threat,
+            file: ScannedFile {
+                path: path.to_path_buf(),
+                sha256: digest_to_hex(&digest),
+                threat,
+                stamp: FileStamp::new(&file, &final_metadata),
+            },
         })
     }
 }
@@ -415,6 +422,20 @@ pub struct ScanReport {
     pub detections: Vec<Detection>,
     pub issues: Vec<ScanIssue>,
     pub report_truncated: bool,
+    /// Every file that was read completely; bounded by `max_files`, not by `max_reported_entries`.
+    #[serde(skip)]
+    pub files: Vec<ScannedFile>,
+}
+
+/// A file whose whole content was read and hashed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScannedFile {
+    pub path: PathBuf,
+    pub sha256: String,
+    pub threat: Option<ThreatMatch>,
+    /// State right after the last byte was read; compare with [`FileStamp::read`] to notice a
+    /// later change.
+    pub stamp: FileStamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -454,23 +475,25 @@ impl ScanReport {
             detections: Vec::new(),
             issues: Vec::new(),
             report_truncated: false,
+            files: Vec::new(),
         }
     }
 
     fn record_file(&mut self, result: FileScanResult, max_reported_entries: usize) {
         self.files_scanned = self.files_scanned.saturating_add(1);
         self.bytes_scanned = self.bytes_scanned.saturating_add(result.bytes_scanned);
-        if let Some(threat) = result.threat {
+        if let Some(threat) = &result.file.threat {
             if self.detections.len().saturating_add(self.issues.len()) < max_reported_entries {
                 self.detections.push(Detection {
-                    path: result.path,
-                    sha256: result.sha256,
-                    threat,
+                    path: result.file.path.clone(),
+                    sha256: result.file.sha256.clone(),
+                    threat: threat.clone(),
                 });
             } else {
                 self.report_truncated = true;
             }
         }
+        self.files.push(result.file);
     }
 
     fn record_issue(&mut self, path: PathBuf, code: ScanIssueCode, max_reported_entries: usize) {
@@ -512,10 +535,8 @@ pub enum ScanIssueCode {
 
 #[derive(Debug)]
 struct FileScanResult {
-    path: PathBuf,
     bytes_scanned: u64,
-    sha256: String,
-    threat: Option<ThreatMatch>,
+    file: ScannedFile,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -592,7 +613,8 @@ fn is_link_or_reparse_point(metadata: &Metadata) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        CancellationToken, ScanError, ScanIssueCode, ScanLimits, Scanner, ThreatLookup, ThreatMatch,
+        CancellationToken, FileStamp, ScanError, ScanIssueCode, ScanLimits, Scanner, ThreatLookup,
+        ThreatMatch,
     };
     use sha2::{Digest, Sha256};
     use std::collections::HashMap;
@@ -658,6 +680,56 @@ mod tests {
 
         assert_eq!(report.files_scanned, 1);
         assert!(report.detections.is_empty());
+    }
+
+    #[test]
+    fn every_scanned_file_is_listed_even_when_the_report_is_cut() {
+        let directory = tempdir().expect("temporary directory should be created");
+        for name in ["a.bin", "b.bin", "c.bin"] {
+            fs::write(directory.path().join(name), b"same").expect("fixture should be written");
+        }
+        let limits = ScanLimits {
+            max_reported_entries: 1,
+            ..ScanLimits::default()
+        };
+        let scanner =
+            Scanner::new(TestLookup::with_content(b"same"), limits).expect("limits are valid");
+
+        let report = scanner
+            .scan_path(directory.path(), &CancellationToken::default())
+            .expect("scan should succeed");
+
+        assert!(report.report_truncated);
+        assert_eq!(report.detections.len(), 1);
+        assert_eq!(report.files.len(), 3);
+        for file in &report.files {
+            assert!(file.threat.is_some());
+            assert_eq!(file.stamp.size, 4);
+            assert_eq!(FileStamp::read(&file.path).expect("stamp"), file.stamp);
+        }
+    }
+
+    #[test]
+    fn a_replaced_file_of_equal_size_and_time_has_another_stamp() {
+        let directory = tempdir().expect("temporary directory should be created");
+        let path = directory.path().join("a.bin");
+        let other = directory.path().join("b.bin");
+        fs::write(&path, b"one").expect("fixture should be written");
+        fs::write(&other, b"two").expect("fixture should be written");
+        let before = FileStamp::read(&path).expect("stamp");
+        let modified = before.modified.expect("modification time");
+        fs::File::options()
+            .write(true)
+            .open(&other)
+            .and_then(|file| file.set_modified(modified))
+            .expect("time should be set");
+        fs::rename(&other, &path).expect("file should be replaced");
+
+        let after = FileStamp::read(&path).expect("stamp");
+        assert_eq!((after.size, after.modified), (before.size, before.modified));
+        if cfg!(any(windows, unix)) {
+            assert_ne!(after, before);
+        }
     }
 
     #[test]

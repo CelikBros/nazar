@@ -207,7 +207,7 @@ assertContract(
     agentLibrary.includes("expected_package_sha256") &&
     agentLibrary.includes("struct DatabaseIdentity") &&
     agentLibrary.includes("database_identity: &DatabaseIdentity") &&
-    protocolLibrary.includes("PROTOCOL_VERSION: u16 = 5") &&
+    protocolLibrary.includes("PROTOCOL_VERSION: u16 = 6") &&
     protocolLibrary.includes("ScanTimedOut") &&
     agentRuntime.includes("ScanCommandState::TimedOut") &&
     agentRuntime.includes("AGENT_GENERATION_COUNTER") &&
