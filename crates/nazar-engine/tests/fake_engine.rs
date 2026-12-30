@@ -34,7 +34,7 @@ fn fake_program() -> PathBuf {
 
 impl Lab {
     fn new(scenario: &str) -> Self {
-        // Unix: beside the program, so that it can be linked. Windows: in the user's own folder,
+        // Unix: beside the program, where programs may be started. Windows: in the user's own folder,
         // because the engine needs a directory over which the user has full control.
         #[cfg(unix)]
         let root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
@@ -46,9 +46,16 @@ impl Lab {
         let engine_dir = root.path().join("engine");
         let signature_dir = root.path().join("signatures");
         // A program that was just written cannot always be started on Unix while other tests
-        // start processes of their own; a link writes nothing.
+        // start processes of their own, because these inherit the open file; `cp` writes it in its
+        // own process. A hard link would do, but every new link changes the state of all others.
         #[cfg(unix)]
-        fs::hard_link(fake_program(), engine_dir.join(PROGRAM)).unwrap();
+        assert!(
+            std::process::Command::new("cp")
+                .args([fake_program(), engine_dir.join(PROGRAM)])
+                .status()
+                .unwrap()
+                .success()
+        );
         #[cfg(not(unix))]
         fs::copy(fake_program(), engine_dir.join(PROGRAM)).unwrap();
         fs::write(engine_dir.join("scenario.txt"), scenario).unwrap();
@@ -328,6 +335,56 @@ fn an_optional_engine_file_may_be_absent_but_not_different() {
         lab.scan().0.status,
         RunStatus::Incomplete(IncompleteReason::EngineFilesNotTrusted)
     );
+}
+
+#[test]
+fn engine_or_signature_files_that_change_during_the_run_make_it_incomplete() {
+    type Change = fn(&ClamAvConfig);
+    let add_signatures: Change = |config| {
+        fs::write(config.signature_dir.join("added.ndb"), b"more").unwrap();
+    };
+    let add_engine_file: Change = |config| {
+        fs::write(config.engine_dir.join("added.txt"), b"more").unwrap();
+    };
+    // Windows keeps the files that are in use from being changed.
+    let replace_signatures: Change = |config| {
+        let path = config.signature_dir.join("test.ndb");
+        assert_eq!(fs::write(&path, b"else").is_err(), cfg!(windows));
+        assert_eq!(fs::remove_file(&path).is_err(), cfg!(windows));
+    };
+    let update_state: Change = |config| {
+        fs::write(config.signature_dir.join("freshclam.dat"), b"state").unwrap();
+    };
+    let changes = [
+        (add_signatures, true),
+        (add_engine_file, true),
+        (replace_signatures, cfg!(not(windows))),
+        (update_state, false),
+    ];
+    for (number, (change, noticed)) in changes.into_iter().enumerate() {
+        let lab = Lab::new("normal");
+        let request = request(lab.files(), Duration::from_secs(60));
+        let mut results = 0;
+        let report = ClamAvEngine::new(lab.config.clone())
+            .unwrap()
+            .scan(&request, &mut |_| {
+                if results == 0 {
+                    change(&lab.config);
+                }
+                results += 1;
+            });
+        assert_eq!(results, 3);
+        if noticed {
+            assert_eq!(
+                report.status,
+                RunStatus::Incomplete(IncompleteReason::EngineFilesChanged),
+                "{number}"
+            );
+            assert_eq!(report.identity, None);
+        } else {
+            assert_eq!(report.status, RunStatus::Complete, "{number}");
+        }
+    }
 }
 
 #[test]

@@ -355,6 +355,8 @@ const tr = {
   databaseOperationFailed: "Veritabanı işlemi tamamlanamadı.",
   scanGaveNoResult: "Tarama sonuç vermedi",
   scanOperationFailed: "Tarama tamamlanamadı; seçilen yer hakkında bir şey söylenemez. Yeniden deneyebilirsiniz.",
+  issueAdditionalStreams:
+    "Görünen içeriğin yanında gizli ek veri var (NTFS veri akışı); bu veri incelenmedi",
   issueDepthLimitReached: "Klasör çok derin; alt klasörlerin bir bölümüne girilmedi",
   issueEntryUnavailable: "Klasördeki bir öğeye erişilemedi",
   issueFileChanged: "Dosya okunurken değişti",
@@ -364,6 +366,8 @@ const tr = {
   issueMetadataUnavailable: "Dosyanın boyut ve tarih bilgisi okunamadı",
   issueUnsupportedFileType: "Sıradan bir dosya değil (örneğin aygıt)",
   issueDamagedArchive: "Arşiv hasarlı ya da yarım; içi tam okunamadı",
+  issueEmbeddedArchive:
+    "Dosyanın içinde bir arşiv var (örneğin kurulum programı); tamamının incelendiği bilinmiyor",
   issueEncryptedContent: "Parolalı içerik; parola olmadan içine bakılamaz",
   issueInconsistentArchive:
     "Arşivin kayıtları birbiriyle çelişiyor; farklı programlar içinde farklı şeyler görebilir",
@@ -378,7 +382,7 @@ const tr = {
   issueEngineNoResult: "Motordan bu dosya için sonuç gelmedi",
   issueEngineSkipped: "Motor bu dosyayı atladı",
   issueUnreadable: "Motor dosyayı okuyamadı",
-  issueUnsupportedPath: "Dosyanın adı ya da yolu motora iletilemiyor",
+  issueUnsupportedPath: "Bu ad ya da yol güvenle açılamıyor veya motora iletilemiyor",
   issueUnknown: "Nazar'ın bu sürümünün tanımadığı bir neden",
   errorAgentBusy: "Tarama hizmeti başka bir işlemle meşgul",
   errorUnauthorized: "Tarama isteği doğrulanamadı",
@@ -760,6 +764,8 @@ const en: Record<keyof typeof tr, string> = {
   databaseOperationFailed: "The database operation could not be completed.",
   scanGaveNoResult: "The scan gave no result",
   scanOperationFailed: "The scan could not be completed, so nothing can be said about the selected place. You can try again.",
+  issueAdditionalStreams:
+    "Hidden extra data lies beside the visible content (NTFS data stream); it was not examined",
   issueDepthLimitReached: "The folder is too deep; some subfolders were not entered",
   issueEntryUnavailable: "An item in the folder could not be accessed",
   issueFileChanged: "The file changed while it was read",
@@ -770,6 +776,8 @@ const en: Record<keyof typeof tr, string> = {
   issueMetadataUnavailable: "The file's size and date could not be read",
   issueUnsupportedFileType: "Not an ordinary file (for example a device)",
   issueDamagedArchive: "The archive is damaged or cut off; it could not be read completely",
+  issueEmbeddedArchive:
+    "The file contains an archive (for example an installer); it is not known whether all of it was examined",
   issueEncryptedContent: "Password-protected content; it cannot be examined without the password",
   issueInconsistentArchive:
     "The archive's records contradict each other; programs may see different content in it",
@@ -784,7 +792,7 @@ const en: Record<keyof typeof tr, string> = {
   issueEngineNoResult: "The engine gave no result for this file",
   issueEngineSkipped: "The engine skipped this file",
   issueUnreadable: "The engine could not read the file",
-  issueUnsupportedPath: "The file's name or path cannot be passed to the engine",
+  issueUnsupportedPath: "This name or path cannot be opened safely or passed to the engine",
   issueUnknown: "A reason this version of Nazar does not know",
   errorAgentBusy: "The scanning service is busy with another operation",
   errorUnauthorized: "The scan request could not be authenticated",

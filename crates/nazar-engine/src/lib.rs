@@ -14,6 +14,12 @@ use thiserror::Error;
 
 /// An engine that examines an explicit list of files.
 pub trait ScanEngine: Send + Sync {
+    /// Removes what runs of an earlier Agent left behind because it was killed; the Agent calls it
+    /// once when it starts. `false` when something of that could not be removed.
+    fn remove_leftovers(&self) -> bool {
+        true
+    }
+
     /// Verifies that the engine is usable now and returns what would run.
     fn identity(&self) -> Result<EngineIdentity, IncompleteReason>;
 
@@ -103,6 +109,8 @@ pub struct RunReport {
     /// Files that ended as [`FileErrorCode::NoResult`].
     pub files_without_result: usize,
     pub unrecognised_lines: u64,
+    /// A file had more findings than are kept; the results hold only the first ones.
+    pub findings_cut: bool,
     pub duration: Duration,
     /// The private temporary directory of the run could not be removed.
     pub temp_cleanup_failed: bool,
@@ -128,6 +136,10 @@ pub enum IncompleteReason {
         "engine version differs from the pinned version / motor sürümü sabitlenmiş sürümden farklı"
     )]
     VersionMismatch,
+    #[error(
+        "engine or signature files changed during the run / motor veya imza dosyaları çalışma sırasında değişti"
+    )]
+    EngineFilesChanged,
     #[error("scan engine failed ({0}) / tarama motoru başarısız oldu ({0})")]
     EngineFailed(EngineFailure),
     #[error("scan engine timed out / tarama motoru süre sınırını aştı")]
@@ -162,6 +174,9 @@ pub enum EngineFailure {
     ProcessLost,
     #[error("end summary missing / bitiş özeti yok")]
     SummaryMissing,
+    /// The engine answers "OK" for everything when it has loaded no signature.
+    #[error("no signature loaded / hiç imza yüklenmedi")]
+    NoSignatures,
     #[error("unrecognised output / tanınmayan çıktı")]
     MalformedOutput,
     #[error("exit code contradicts the results / çıkış kodu sonuçlarla çelişiyor")]

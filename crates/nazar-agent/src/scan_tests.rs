@@ -33,6 +33,7 @@ type Answer = dyn Fn(&ScanRequest, &mut dyn FnMut(FileResult)) -> RunStatus + Se
 
 struct FakeEngine {
     check: Result<Duration, IncompleteReason>,
+    findings_cut: bool,
     answer: Box<Answer>,
 }
 
@@ -65,6 +66,7 @@ impl ScanEngine for FakeEngine {
             files_requested: request.files.len(),
             files_without_result: 0,
             unrecognised_lines: 0,
+            findings_cut: self.findings_cut,
             duration: Duration::ZERO,
             temp_cleanup_failed: false,
         }
@@ -111,6 +113,7 @@ impl Lab {
     ) -> Self {
         Self::with_engine(FakeEngine {
             check: Ok(Duration::ZERO),
+            findings_cut: false,
             answer: Box::new(answer),
         })
     }
@@ -354,6 +357,24 @@ fn content_decides_the_class_of_a_file() {
             Unverified,
         ),
         (
+            "hidden between entries",
+            {
+                let mut hiding = item("a.txt", b"text");
+                hiding.data.extend(b"hidden");
+                zip(&[hiding, item("b.txt", b"text")])
+            },
+            "partially_examined",
+            &[InconsistentArchive],
+            Incomplete,
+        ),
+        (
+            "archive inside another file",
+            [b"MZ".to_vec(), good.clone(), vec![b'.'; 100_000]].concat(),
+            "coverage_unverified",
+            &[EmbeddedArchive],
+            Unverified,
+        ),
+        (
             "end record without archive",
             end_record(1, 60, 0, b""),
             "partially_examined",
@@ -472,7 +493,7 @@ fn findings_of_both_engines_stand_beside_a_coverage_issue() {
 #[test]
 fn a_file_changed_during_the_scan_is_not_examined_but_keeps_its_finding() {
     type Change = fn(&Path);
-    let changes: [Change; 3] = [
+    let changes: [Change; 4] = [
         |path| fs::write(path, b"longer than before").unwrap(),
         |path| fs::remove_file(path).unwrap(),
         |path| {
@@ -484,6 +505,14 @@ fn a_file_changed_during_the_scan_is_not_examined_but_keeps_its_finding() {
             file.set_modified(modified).unwrap();
             drop(file);
             fs::rename(&other, path).unwrap();
+        },
+        |path| {
+            // The same file with its size and time restored.
+            let modified = fs::metadata(path).unwrap().modified().unwrap();
+            thread::sleep(Duration::from_millis(50));
+            fs::write(path, b"X").unwrap();
+            let file = fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(modified).unwrap();
         },
     ];
     for change in changes {
@@ -528,6 +557,7 @@ fn without_a_content_engine_coverage_is_unverified_at_best() {
 fn a_configured_but_unusable_engine_makes_the_scan_incomplete() {
     let lab = Lab::with_engine(FakeEngine {
         check: Err(IncompleteReason::EngineFilesNotTrusted),
+        findings_cut: false,
         answer: Box::new(|_, _| panic!("an unusable engine must not run")),
     });
     lab.file("a.bin", b"text");
@@ -642,6 +672,58 @@ fn errors_about_single_files_are_not_an_engine_failure() {
 }
 
 #[test]
+fn findings_the_engine_did_not_keep_cut_the_report() {
+    let lab = Lab::with_engine(FakeEngine {
+        check: Ok(Duration::ZERO),
+        findings_cut: true,
+        answer: Box::new(|_, on_result| {
+            on_result(FileResult {
+                index: 0,
+                outcomes: vec![finding("Rule.A")],
+            });
+            RunStatus::Complete
+        }),
+    });
+    lab.file("a.bin", b"text");
+    let report = lab.scan();
+    assert_eq!(clamav(&report), EngineStatus::Ran);
+    assert_eq!(report.findings.len(), 1);
+    assert!(report.report_truncated);
+    assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
+}
+
+#[cfg(windows)]
+#[test]
+fn additional_streams_and_changed_names_are_gaps() {
+    let lab = Lab::clean();
+    let path = lab.file("a.bin", b"text");
+    let stream = |name: &str| fs::write(format!("{}:{name}", path.display()), b"x").unwrap();
+    stream("Zone.Identifier");
+    assert_eq!(lab.scan().overall_coverage, OverallCoverage::NoKnownGap);
+    stream("hidden");
+    let report = lab.scan();
+    assert_eq!(class_of(&report), "partially_examined");
+    assert_eq!(
+        issues(&report),
+        [(CoverageSource::Nazar, CoverageIssueCode::AdditionalStreams)]
+    );
+    assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
+
+    fs::remove_file(&path).unwrap();
+    // Only this prefix creates such a name.
+    fs::write(format!(r"\\?\{}.", path.display()), b"text").unwrap();
+    let report = lab.scan();
+    assert_eq!(class_of(&report), "not_examined");
+    assert_eq!(
+        issues(&report),
+        [(CoverageSource::Nazar, CoverageIssueCode::UnsupportedPath)]
+    );
+    let chosen = PathBuf::from(format!("{}.", path.display()));
+    let response = lab.respond(&chosen, MAX_SCAN_DURATION_MS, |_| {});
+    assert_eq!(error(response), ErrorCode::InvalidPath);
+}
+
+#[test]
 fn a_cut_report_fits_the_frame_and_keeps_exact_counts() {
     const FILES: u64 = 700;
     let lab = Lab::giving(vec![finding("Rule.A"), encrypted()], RunStatus::Complete);
@@ -701,6 +783,7 @@ fn a_file_the_walker_could_not_read_is_not_examined() {
 fn health_answers_during_the_check_and_a_scan_waits_for_it() {
     let lab = Lab::with_engine(FakeEngine {
         check: Ok(Duration::from_millis(600)),
+        findings_cut: false,
         answer: Box::new(|_, on_result| {
             on_result(FileResult {
                 index: 0,

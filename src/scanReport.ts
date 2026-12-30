@@ -9,6 +9,7 @@ export type OverallCoverage = "no_known_gap" | "unverified" | "incomplete";
 export type CoverageSource = "nazar" | "clamav";
 
 export type CoverageIssueCode =
+  | "additional_streams"
   | "depth_limit_reached"
   | "entry_unavailable"
   | "file_changed"
@@ -18,6 +19,7 @@ export type CoverageIssueCode =
   | "metadata_unavailable"
   | "unsupported_file_type"
   | "damaged_archive"
+  | "embedded_archive"
   | "encrypted_content"
   | "inconsistent_archive"
   | "inspection_failed"
@@ -129,6 +131,7 @@ export const coverageClasses: ReadonlyArray<{
 ];
 
 export const coverageIssueKeys: Record<CoverageIssueCode, TranslationKey> = {
+  additional_streams: "issueAdditionalStreams",
   depth_limit_reached: "issueDepthLimitReached",
   entry_unavailable: "issueEntryUnavailable",
   file_changed: "issueFileChanged",
@@ -138,6 +141,7 @@ export const coverageIssueKeys: Record<CoverageIssueCode, TranslationKey> = {
   metadata_unavailable: "issueMetadataUnavailable",
   unsupported_file_type: "issueUnsupportedFileType",
   damaged_archive: "issueDamagedArchive",
+  embedded_archive: "issueEmbeddedArchive",
   encrypted_content: "issueEncryptedContent",
   inconsistent_archive: "issueInconsistentArchive",
   inspection_failed: "issueInspectionFailed",

@@ -70,11 +70,13 @@ gap never hides a finding. Besides the target, the database identity, and the co
   - `examined`: no gap was noticed.
   - `structureVerified`: a ZIP archive whose structure hides nothing from the engine. This
     is a statement about structure, not about content.
-  - `coverageUnverified`: a container Nazar recognises but cannot inspect, or an inspection
-    that could not be finished.
+  - `coverageUnverified`: a container Nazar recognises but cannot inspect, a file with an
+    archive inside it, or an inspection that could not be finished.
   - `partiallyExamined`: a part is known to be left out, for example encrypted or ZIP64
-    entries, a damaged archive, a RAR archive, or an exceeded engine limit.
-  - `notExamined`: unreadable, changed during the scan, or without an engine result.
+    entries, a damaged archive, a RAR archive, additional NTFS data streams, or an exceeded
+    engine limit.
+  - `notExamined`: unreadable, changed during the scan, with a name that cannot be opened
+    safely, or without an engine result.
 - `overallCoverage`: `incomplete` if any file is partially or not examined, the selection of
   files was cut short or skipped something, a list was cut, or a configured engine did not
   complete; otherwise `unverified` if any file is `coverageUnverified` or no content engine
@@ -82,17 +84,21 @@ gap never hides a finding. Besides the target, the database identity, and the co
   show a result as better, and `no_known_gap` does not mean that the files are safe.
 - `findings[]`: `path`, `sha256`, `engineId`, `ruleName`.
 - `coverageIssues[]`: `path`, `source` (`nazar` or the engine id), `code`. The codes are
-  `depth_limit_reached`, `entry_unavailable`, `file_changed`, `file_too_large`,
-  `file_unavailable`, `link_or_reparse_point_skipped`, `metadata_unavailable`,
-  `unsupported_file_type`, `damaged_archive`, `encrypted_content`, `inconsistent_archive`,
-  `inspection_failed`, `limit_exceeded`, `unsupported_compression`, `unsupported_container`,
+  `additional_streams`, `depth_limit_reached`, `entry_unavailable`, `file_changed`,
+  `file_too_large`, `file_unavailable`, `link_or_reparse_point_skipped`, `metadata_unavailable`,
+  `unsupported_file_type`, `damaged_archive`, `embedded_archive`, `encrypted_content`,
+  `inconsistent_archive`, `inspection_failed`, `limit_exceeded`, `unsupported_compression`, `unsupported_container`,
   `zip64_entry`, `changed_during_scan`, `engine_error`, `engine_interrupted`,
   `engine_no_result`, `engine_skipped`, `unreadable`, and `unsupported_path`. A container that
   is only `coverageUnverified` because of its type is counted but not listed.
+  `additional_streams` and `unsupported_path` can also name a folder: its own streams were not
+  read, or it was not entered. `entry_unavailable` names a folder that could not be listed
+  completely; the scan goes on without it.
 - `actions[]`: always empty, with `actionPolicy` `report_only`: nothing was changed on the
   computer.
 - `reportTruncated`: `findings` or `coverageIssues` lack entries because of the limit of
-  4,096 entries or of the frame size. Findings are kept first. The coverage counts stay exact.
+  4,096 entries or of the frame size, or because an engine had more findings for one file than
+  the 64 that are kept. Findings are kept first. The coverage counts stay exact.
 
 Names inside archives never appear in a report. When the content engine is configured but was
 found unusable before the scan, the classes describe only what the exact-hash engine and the

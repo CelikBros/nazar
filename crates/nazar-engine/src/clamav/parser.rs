@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 const MAX_LINE_BYTES: usize = 16 * 1024;
 const MAX_RULE_NAME_BYTES: usize = 512;
-/// Further findings of one file are not kept; coverage issues and errors always are.
+/// Further findings of one file are not kept, which the run report says; coverage issues and errors always are.
 const MAX_FINDINGS_PER_FILE: usize = 64;
 const SUMMARY_HEADER: &[u8] = b"----------- SCAN SUMMARY -----------";
 const ENCRYPTED_PREFIX: &str = "Heuristics.Encrypted.";
@@ -25,6 +25,8 @@ pub(super) struct Summary {
     started: bool,
     finished: bool,
     version: Option<Vec<u8>>,
+    /// How many signatures the engine says it has loaded.
+    signatures: Option<u64>,
 }
 
 struct OpenFile {
@@ -50,6 +52,7 @@ pub(super) struct OutputParser {
     summary: Summary,
     unrecognised: u64,
     found_lines: u64,
+    findings_cut: bool,
 }
 
 impl OutputParser {
@@ -62,6 +65,7 @@ impl OutputParser {
             summary: Summary::default(),
             unrecognised: 0,
             found_lines: 0,
+            findings_cut: false,
         }
     }
 
@@ -109,6 +113,10 @@ impl OutputParser {
         self.unrecognised
     }
 
+    pub(super) fn findings_cut(&self) -> bool {
+        self.findings_cut
+    }
+
     fn close_open(&mut self, emit: &mut dyn FnMut(FileResult)) {
         if let Some((_, file)) = self.open.take() {
             emit(FileResult {
@@ -144,13 +152,15 @@ impl OutputParser {
             match status {
                 Status::Found(name) => {
                     self.found_lines += 1;
-                    add_outcome(&mut file.outcomes, classify(name));
+                    self.findings_cut |= !add_outcome(&mut file.outcomes, classify(name));
                 }
                 Status::NoticeRepeated => {}
-                Status::Error => add_outcome(
-                    &mut file.outcomes,
-                    FileOutcome::Error(FileErrorCode::EngineError),
-                ),
+                Status::Error => {
+                    add_outcome(
+                        &mut file.outcomes,
+                        FileOutcome::Error(FileErrorCode::EngineError),
+                    );
+                }
                 Status::Examined | Status::Skipped => self.unrecognised += 1,
             }
             return;
@@ -238,8 +248,14 @@ impl OutputParser {
             }
             // A directory must never have been walked.
             b"Scanned directories" => value == b"0",
-            b"Known viruses" | b"Scanned files" | b"Infected files" | b"Total errors"
-            | b"Data scanned" | b"Data read" | b"Time" | b"Start Date" => true,
+            b"Known viruses" => {
+                self.summary.signatures = std::str::from_utf8(value)
+                    .ok()
+                    .and_then(|count| count.parse().ok());
+                true
+            }
+            b"Scanned files" | b"Infected files" | b"Total errors" | b"Data scanned"
+            | b"Data read" | b"Time" | b"Start Date" => true,
             _ => false,
         }
     }
@@ -274,6 +290,9 @@ impl OutputParser {
         if self.unrecognised > 0 {
             return failed(EngineFailure::MalformedOutput);
         }
+        if self.summary.signatures.is_none_or(|count| count == 0) {
+            return failed(EngineFailure::NoSignatures);
+        }
         if exit_code == 2 {
             return failed(EngineFailure::ReportedErrors);
         }
@@ -287,12 +306,16 @@ impl OutputParser {
     }
 }
 
-fn add_outcome(outcomes: &mut Vec<FileOutcome>, outcome: FileOutcome) {
-    let full =
-        matches!(outcome, FileOutcome::Finding { .. }) && outcomes.len() >= MAX_FINDINGS_PER_FILE;
-    if !full && !outcomes.contains(&outcome) {
-        outcomes.push(outcome);
+/// `false` when the outcome is new but there is no room for it.
+fn add_outcome(outcomes: &mut Vec<FileOutcome>, outcome: FileOutcome) -> bool {
+    if outcomes.contains(&outcome) {
+        return true;
     }
+    if matches!(outcome, FileOutcome::Finding { .. }) && outcomes.len() >= MAX_FINDINGS_PER_FILE {
+        return false;
+    }
+    outcomes.push(outcome);
+    true
 }
 
 fn read_status(text: &[u8]) -> Option<Status> {
@@ -504,6 +527,47 @@ mod tests {
                 FileOutcome::Coverage(CoverageCode::Interrupted)
             ]
         );
+    }
+
+    #[test]
+    fn findings_beyond_the_bound_are_dropped_but_not_silently() {
+        let lines = |count: usize| {
+            let mut output: String = (0..count)
+                .map(|number| format!("/a: Test.Rule.{number} FOUND\n"))
+                .collect();
+            // A repeated one needs no room; a notice always gets it.
+            output += "/a: Test.Rule.0 FOUND\n/a: Heuristics.Encrypted.Zip FOUND\n";
+            output + END
+        };
+        for (count, kept, cut) in [
+            (MAX_FINDINGS_PER_FILE, MAX_FINDINGS_PER_FILE, false),
+            (MAX_FINDINGS_PER_FILE + 1, MAX_FINDINGS_PER_FILE, true),
+        ] {
+            let run = run(&["/a"], &lines(count), 4096);
+            assert_eq!(run.parser.findings_cut(), cut);
+            assert_eq!(run.results[0].outcomes.len(), kept + 1);
+            assert_eq!(run.judge(1), RunStatus::Complete);
+        }
+    }
+
+    #[test]
+    fn completeness_needs_a_loaded_signature() {
+        for count in [
+            "Known viruses: 0",
+            "Known viruses: many",
+            "Known viruses:",
+            "",
+        ] {
+            let end = END.replace("Known viruses: 2", count);
+            let output = format!("/a: OK\n{end}");
+            for exit_code in [0, 2] {
+                assert_eq!(
+                    run(&["/a"], &output, 4096).judge(exit_code),
+                    failed(EngineFailure::NoSignatures),
+                    "{count}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -144,9 +144,14 @@ Ayrıntılar ve sınırlar [tarama motorunun bağlanması](engine-integration.tr
   tam sayılan çalışma. Dosya listesi yalnız Windows x64 için vardır; bu yüzden ClamAV bugün yalnız
   orada kullanılabilir.
 - Kapsayıcı dosyaları tanıyan ve ZIP arşivlerinin yapısını onları açmadan denetleyen kapsam
-  denetleyicisi (`nazar-coverage`). Şifreli ve ZIP64 girdileri, desteklenmeyen sıkıştırmayı ve
-  yarım kalmış arşivleri de bildirir. Düzgün yapılı bir arşivdeki bozuk sıkıştırılmış veriyi fark
-  etmez.
+  denetleyicisi (`nazar-coverage`). Şifreli ve ZIP64 girdileri, desteklenmeyen sıkıştırmayı,
+  yarım kalmış arşivleri, girdiler arasına gizlenmiş veriyi ve başka türden dosyaların içindeki
+  arşivleri de bildirir. Düzgün yapılı bir arşivdeki bozuk sıkıştırılmış veriyi fark etmez.
+- Tam olmayan bir incelemenin tam görünebildiği açıklar kapatıldı: Windows'un değiştireceği adlar,
+  NTFS veri akışları, zamanı geri alınarak değiştirilen dosyalar, boş olan veya çalışma sırasında
+  değişen imza dosyaları ve bir dosya için saklanandan fazla bulgu. Listelenemeyen bir alt klasör
+  artık taramayı bitirmez, eksik sayılır. Agent, zorla kapatılan bir Agent'ın bıraktığı çalışma
+  dizinlerini de siler.
 - Kapsamı, bulguyu ve eylemi ayrı tutan IPC v6 raporu: beş kapsam sınıfı, yalnız Agent'ın
   hesapladığı genel düzey ve her zaman boş olan eylem listesi.
 - Kesin hash motorunu, kapsam denetleyicisini ve isteğe bağlı içerik motorunu birlikte yöneten

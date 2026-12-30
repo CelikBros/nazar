@@ -39,9 +39,18 @@ asks for the version. No daemon is used. On Windows the ClamAV daemon offers onl
 TCP socket without authentication; in stage 1 another process was able to have it scan a path
 and to shut it down. The price is that every scan loads the signatures again.
 
-The Agent records size, modification time, and file identity while it hashes a file and
-compares them after the engine has finished. A file that differs is `notExamined` with
-`changed_during_scan`; a finding about it is kept.
+The Agent records size, modification time, change time, and file identity while it hashes a file
+and compares them after the engine has finished. The change time also shows a file whose size and
+modification time were restored. A file that differs is `notExamined` with `changed_during_scan`;
+a finding about it is kept.
+
+On Windows an ordinary path to a name such as `a.zip.` leads to its neighbour `a.zip`, because the
+system removes dots and spaces at the end and turns some names, such as `NUL`, into devices. An
+entry with such a name is not opened and such a folder is not entered; both are listed with
+`unsupported_path`. As the chosen target such a path is refused as `invalid_path`.
+
+A subfolder that cannot be listed is a gap (`entry_unavailable`) and the scan goes on. Only when the
+chosen folder itself cannot be listed does the scan end without a report.
 
 ## When an engine run is complete
 
@@ -53,6 +62,10 @@ A run is complete only if all of this holds:
 4. Every output line belongs to a listed file or to the summary.
 5. The exit code agrees with the results: 1 exactly when something was reported.
 6. Every listed file has a result.
+7. The summary says that at least one signature was loaded. An engine without signatures answers
+   "OK" for everything.
+8. The engine and signature directories hold the same unchanged files before and after the run.
+   Otherwise it is not known which signatures were used, and the report names none.
 
 Results received before a failure are kept; every file without a result is `notExamined`.
 
@@ -82,11 +95,19 @@ and contains no `unsafe` code.
 | ZIP64 entries or a ZIP64 end record | `zip64_entry` | `partiallyExamined` |
 | Compression other than stored, Deflate, Deflate64, or bzip2 | `unsupported_compression` | `partiallyExamined` |
 | Missing, truncated, or unreadable directory | `damaged_archive` | `partiallyExamined` |
-| Header fields that contradict each other, overlapping entries, extra data | `inconsistent_archive` | `partiallyExamined` |
+| Header fields that contradict each other, overlapping entries, data before, between, or after the entries that belongs to none of them | `inconsistent_archive` | `partiallyExamined` |
 | Declared sizes or counts above the engine limits | `limit_exceeded` | `partiallyExamined` |
 | RAR archive | `unsupported_container` | `partiallyExamined` |
+| NTFS data streams beside the main one, except `Zone.Identifier` | `additional_streams` | `partiallyExamined` |
+| A ZIP, RAR, 7z, or CAB archive inside a file of another kind, such as a self-extracting program | `embedded_archive` | `coverageUnverified` |
 | The inspection itself could not be finished | `inspection_failed` | `coverageUnverified` |
 | Another recognised container: 7z, gzip, bzip2, xz, zstd, tar, CAB, ISO, OLE2, PDF | counted, not listed | `coverageUnverified` |
+
+Between ZIP entries, data descriptors, zero bytes, and the signature block of Android packages are
+not taken for hidden data. An archive inside another file is searched for in the first 100 MiB,
+which is also the size limit of the engine, and counts only if the fields behind its magic bytes
+make sense. The streams of files and folders are listed by the file walker; the streams of a folder
+make the scan `incomplete` without changing a file's class.
 
 **What it cannot see.**
 
@@ -95,7 +116,11 @@ and contains no `unsafe` code.
 - **Nested archives.** Only the outermost level is inspected. An archive inside a ZIP is left
   to the engine, and a gap inside it may stay unnoticed.
 - **Unknown formats.** A container that is not in the table above is treated as an ordinary
-  file and can be counted as `examined`.
+  file and can be counted as `examined`. The same holds for an archive inside another file if its
+  header was altered or it is of a kind that is not searched for.
+- **Places inside an archive that belong to it.** Comments, extra fields, the space of a data
+  descriptor, and the signature block of an Android package can carry data that is not reported.
+- **The `Zone.Identifier` stream.** Its content is neither examined nor reported.
 - **False declarations.** Sizes are taken from the archive's own headers, which can lie.
 
 ## Coverage classes and overall levels
@@ -126,8 +151,9 @@ overall level is then `unverified` at best.
 - The ClamAV programs for Windows carry no code signature. The SHA-256 of the scanner, its
   libraries, and its certificate is therefore pinned in `nazar-engine`. The files are checked after the Agent starts and
   again before every scan; a different file, an additional library, or an additional
-  certificate makes the engine unusable. On Windows the checked files stay open during the
-  run so that they cannot be replaced.
+  certificate makes the engine unusable. On Windows the checked files and the signature files stay
+  open during the run so that they cannot be replaced. On every platform both directories are
+  compared before and after the run.
 - ClamAV itself verifies its official signature databases when it loads them. Other signature
   files in the directory are not verified by anyone; the report names them by SHA-256.
 - The UnRAR library has a restricted licence and is not used. ClamAV answered "OK" for files
@@ -140,7 +166,7 @@ overall level is then `unverified` at best.
 
 | | Windows | Linux and macOS |
 |---|---|---|
-| Environment, working directory, temporary directory | Clean environment; private directory per run, removed afterwards | Same |
+| Environment, working directory, temporary directory | Clean environment; private directory per run, removed afterwards, or at the next start of the Agent if it was killed | Same |
 | Rights | Low integrity level: can read the user's files but not change them; only its scratch directory is opened for writing | Same rights as the Agent |
 | Processes | Job object with a single process, ended together with the Agent | Own process group, ended by the Agent when it stops the scan |
 | Memory | At most 3 GiB | No limit |
@@ -175,8 +201,21 @@ reads them; nothing in the repository sets them for a shipped build.
 - **Timeout and cancellation** of a whole scan still return an error without a partial report,
   and the limit of 15 minutes is unchanged. Both were postponed deliberately.
 - **Health** describes the check made after the Agent started: program files, version, and
-  presence of signatures. It does not load the signatures. A damaged database, or an engine
-  that breaks later, is noticed by the scan itself.
+  presence of signatures. It does not load the signatures. A damaged database, signature files
+  without any signature, or an engine that breaks later is noticed by the scan itself; health
+  still says `ready`.
+- **Change time.** A program can set the change time of a file on Windows deliberately, and some
+  file systems give none. A file that was rewritten in place and restored in this way is not
+  noticed. The other way round, Windows moves this time when a signed program or library is started
+  for the first time; if that happens during the scan, the file counts as changed.
+- **Findings per file.** At most 64 findings of the engine are kept for one file. More of them set
+  `reportTruncated`, and the scan is `incomplete`.
+- **Leftovers.** Only run directories that carry the Agent's own lock file are removed at the
+  start, and only if that lock is free. Directories left by builds before this rule stay.
+- **Unix, to be done before stage 5.** An engine outlives an Agent that is killed there, because no
+  Job object ends it. A file name that contains `": "` can make a result line ambiguous there; an
+  ambiguous line counts as unknown and makes the run incomplete, but whether every such name is
+  covered has not been examined.
 - **Names inside archives** are not shown. The engine prints them unescaped, so a hostile name
   could forge a result line. A finding is reported for the archive as a whole.
 - **Paths** that are longer than 1,000 bytes, contain a line break, or (on Windows) are not

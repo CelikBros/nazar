@@ -258,7 +258,7 @@ fn entry_outside_the_file_is_reported() {
     far.offset = Some(0x7FFF_FFFF);
     assert_eq!(
         gaps(&inspect(&zip(&[item("a", b"x"), far]))),
-        [(EntryOutOfBounds, 1)]
+        [(EntryOutOfBounds, 1), (UnaccountedData, 1)]
     );
 
     let mut long = item("long", b"x");
@@ -273,7 +273,7 @@ fn overlapping_entries_are_reported() {
     same.offset = Some(0);
     assert_eq!(
         gaps(&inspect(&zip(&[item("a", b"x"), same]))),
-        [(OverlappingEntry, 1)]
+        [(OverlappingEntry, 1), (UnaccountedData, 1)]
     );
 
     // The first entry's data contains the second entry.
@@ -284,6 +284,86 @@ fn overlapping_entries_are_reported() {
         gaps(&inspect(&zip(&[outer, item("b", b"x")]))),
         [(OverlappingEntry, 1)]
     );
+}
+
+/// An entry whose data is followed by bytes that no header accounts for.
+fn followed_by(entry: Item, hidden: &[u8]) -> Item {
+    let mut entry = entry;
+    entry.data.extend(hidden);
+    entry
+}
+
+#[test]
+fn data_between_entries_or_before_the_directory_is_reported() {
+    let hidden = zip(&[item("hidden", b"hidden")]);
+    for size in [1, 11, 12, 16, 24, 25, hidden.len()] {
+        let hole = followed_by(item("a", b"x"), &hidden[..size]);
+        for items in [
+            [hole.clone(), item("b", b"y")],
+            [item("b", b"y"), hole.clone()],
+        ] {
+            assert_eq!(gaps(&inspect(&zip(&items))), [(UnaccountedData, 1)]);
+        }
+        assert_eq!(
+            gaps(&inspect(&zip(&[hole.clone(), hole]))),
+            [(UnaccountedData, 2)]
+        );
+    }
+    // An entry that was removed from the directory only.
+    let mut all = parts(&[item("a", b"x"), item("b", b"y")]);
+    all.directory = parts(&[item("a", b"x")]).directory;
+    all.count = 1;
+    assert_eq!(gaps(&inspect(&all.finish(b""))), [(UnaccountedData, 1)]);
+}
+
+#[test]
+fn a_data_descriptor_and_padding_are_no_hidden_data() {
+    let streamed = |size: usize| {
+        let mut entry = item("a", b"data").flags(1 << 3);
+        entry.local_sizes = (0, 0);
+        followed_by(entry, &vec![b'd'; size])
+    };
+    for size in [0, 12, 16, 20, 24] {
+        summary(&zip(&[streamed(size), streamed(size)]));
+    }
+    for size in [1, 13, 28, 100] {
+        assert_eq!(
+            gaps(&inspect(&zip(&[streamed(size)]))),
+            [(UnaccountedData, 1)]
+        );
+    }
+
+    summary(&zip(&[
+        followed_by(item("a", b"x"), &[0; 5_000]),
+        item("b", b"y"),
+    ]));
+    // Too much to look at is not taken for padding.
+    let long = followed_by(item("a", b"x"), &[0; 64 * 1024 + 1]);
+    assert_eq!(gaps(&inspect(&zip(&[long]))), [(UnaccountedData, 1)]);
+}
+
+#[test]
+fn the_signature_block_of_an_android_package_is_no_hidden_data() {
+    let block = |stated: u64| {
+        let mut block = qwords(&[stated]);
+        block.extend([7; 100]);
+        block.extend(qwords(&[124]));
+        block.extend(b"APK Sig Block 42");
+        block
+    };
+    let padded = [vec![0; 3_000], block(124)].concat();
+    for bytes in [block(124), padded] {
+        summary(&zip(&[followed_by(item("a", b"x"), &bytes)]));
+    }
+    let mut streamed = item("a", b"data").flags(1 << 3);
+    streamed.local_sizes = (0, 0);
+    let bytes = [vec![b'd'; 16], block(124)].concat();
+    summary(&zip(&[followed_by(streamed, &bytes)]));
+
+    for bytes in [block(123), [b"hidden".to_vec(), block(124)].concat()] {
+        let entry = followed_by(item("a", b"x"), &bytes);
+        assert_eq!(gaps(&inspect(&zip(&[entry]))), [(UnaccountedData, 1)]);
+    }
 }
 
 #[test]

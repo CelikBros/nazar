@@ -27,6 +27,9 @@ const WAIT_INTERVAL: Duration = Duration::from_millis(50);
 /// Leaves most of a frame to the rest of the message.
 const MAX_IDENTITY_BYTES: usize = 16 * 1024;
 
+const LEFTOVERS_REMAIN: &str = "Files of an earlier engine run could not be removed / \
+     Önceki bir motor çalışmasının dosyaları silinemedi";
+
 pub(crate) type LogSink = Arc<dyn Fn(&str) + Send + Sync>;
 
 #[derive(Clone)]
@@ -108,7 +111,12 @@ impl ContentEngine {
         let started = thread::Builder::new()
             .name("nazar-engine-check".to_owned())
             .spawn(move || {
-                let outcome = catch_unwind(AssertUnwindSafe(|| engine.identity()));
+                let outcome = catch_unwind(AssertUnwindSafe(|| {
+                    if !engine.remove_leftovers() {
+                        log(LEFTOVERS_REMAIN);
+                    }
+                    engine.identity()
+                }));
                 let (state, problem) = match outcome {
                     Ok(Ok(identity)) => {
                         let identity = identity_response(&identity);

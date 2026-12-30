@@ -70,11 +70,12 @@ sayaçlarının yanında şunları taşır:
   - `examined`: bir eksik fark edilmedi.
   - `structureVerified`: yapısı motordan bir şey gizlemeyen ZIP arşivi. Bu, içerik değil yapı
     hakkında bir ifadedir.
-  - `coverageUnverified`: Nazar'ın tanıdığı ama denetleyemediği bir kapsayıcı veya
-    tamamlanamayan bir denetim.
+  - `coverageUnverified`: Nazar'ın tanıdığı ama denetleyemediği bir kapsayıcı, içinde arşiv
+    bulunan bir dosya veya tamamlanamayan bir denetim.
   - `partiallyExamined`: bir bölümün dışarıda kaldığı biliniyor; örneğin şifreli veya ZIP64
-    girdiler, hasarlı arşiv, RAR arşivi veya aşılan motor sınırı.
-  - `notExamined`: okunamadı, tarama sırasında değişti veya motor sonucu yok.
+    girdiler, hasarlı arşiv, RAR arşivi, ek NTFS veri akışları veya aşılan motor sınırı.
+  - `notExamined`: okunamadı, tarama sırasında değişti, adı güvenle açılamıyor veya motor
+    sonucu yok.
 - `overallCoverage`: herhangi bir dosya kısmen incelendiyse veya incelenmediyse, dosya seçimi
   yarıda kesildiyse ya da bir şeyi atladıysa, bir liste kısaltıldıysa veya yapılandırılmış bir
   motor işini tamamlamadıysa `incomplete`; değilse, bir dosya `coverageUnverified` ise veya
@@ -83,17 +84,21 @@ sayaçlarının yanında şunları taşır:
   anlamına gelmez.
 - `findings[]`: `path`, `sha256`, `engineId`, `ruleName`.
 - `coverageIssues[]`: `path`, `source` (`nazar` veya motor kimliği), `code`. Kodlar:
-  `depth_limit_reached`, `entry_unavailable`, `file_changed`, `file_too_large`,
-  `file_unavailable`, `link_or_reparse_point_skipped`, `metadata_unavailable`,
-  `unsupported_file_type`, `damaged_archive`, `encrypted_content`, `inconsistent_archive`,
-  `inspection_failed`, `limit_exceeded`, `unsupported_compression`, `unsupported_container`,
+  `additional_streams`, `depth_limit_reached`, `entry_unavailable`, `file_changed`,
+  `file_too_large`, `file_unavailable`, `link_or_reparse_point_skipped`, `metadata_unavailable`,
+  `unsupported_file_type`, `damaged_archive`, `embedded_archive`, `encrypted_content`,
+  `inconsistent_archive`, `inspection_failed`, `limit_exceeded`, `unsupported_compression`, `unsupported_container`,
   `zip64_entry`, `changed_during_scan`, `engine_error`, `engine_interrupted`,
   `engine_no_result`, `engine_skipped`, `unreadable` ve `unsupported_path`. Yalnız türü
-  nedeniyle `coverageUnverified` olan kapsayıcı sayılır ama listelenmez.
+  nedeniyle `coverageUnverified` olan kapsayıcı sayılır ama listelenmez. `additional_streams`
+  ve `unsupported_path` bir klasörü de gösterebilir: klasörün kendi akışları okunmadı veya
+  klasöre girilmedi. `entry_unavailable`, tam listelenemeyen bir klasörü gösterir; tarama onsuz
+  sürer.
 - `actions[]`: her zaman boştur ve `actionPolicy` `report_only` olur: bilgisayarda hiçbir şey
   değiştirilmedi.
-- `reportTruncated`: 4.096 kayıt sınırı veya çerçeve boyutu nedeniyle `findings` ya da
-  `coverageIssues` içinde eksik kayıt var. Önce bulgular korunur. Kapsam sayıları kesin kalır.
+- `reportTruncated`: 4.096 kayıt sınırı veya çerçeve boyutu nedeniyle ya da motor bir dosya için
+  saklanan 64 bulgudan fazlasını bildirdiği için `findings` veya `coverageIssues` içinde eksik
+  kayıt var. Önce bulgular korunur. Kapsam sayıları kesin kalır.
 
 Arşiv içindeki adlar raporda hiçbir zaman yer almaz. İçerik motoru yapılandırılmış ama
 taramadan önce kullanılamaz bulunmuşsa sınıflar yalnız kesin hash motorunun ve yapı

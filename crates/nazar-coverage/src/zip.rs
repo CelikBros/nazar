@@ -25,6 +25,12 @@ const FLAG_ENCRYPTED: u16 = 1;
 const FLAG_DATA_DESCRIPTOR: u16 = 1 << 3;
 const FLAG_STRONG_ENCRYPTION: u16 = 1 << 6;
 const FLAG_ENCRYPTED_DIRECTORY: u16 = 1 << 13;
+/// Checksum and two sizes of 4 or 8 bytes, with or without a signature in front.
+const DATA_DESCRIPTOR_BYTES: [u64; 4] = [12, 16, 20, 24];
+/// Closes the block with the signatures of an Android package, in front of the central directory.
+const APK_SIGNATURE_MAGIC: &[u8; 16] = b"APK Sig Block 42";
+/// Longest hole that is read to see whether it is only padding.
+const MAX_PADDING_BYTES: u64 = 64 * 1024;
 const METHOD_AES: u16 = 99;
 const EXTRA_ZIP64: u16 = 0x0001;
 const EXTRA_AES: u16 = 0x9901;
@@ -143,6 +149,9 @@ pub enum GapReason {
     /// Header or data reaches past the space in front of the central directory.
     EntryOutOfBounds,
     OverlappingEntry,
+    /// Bytes between two entries, or between the last one and the central directory, that belong to
+    /// nothing. A program that reads the archive never shows them.
+    UnaccountedData,
     MalformedExtraField,
     EntrySizeLimitExceeded,
     // Archive as a whole.
@@ -190,6 +199,7 @@ fn note(gaps: &mut GapCounts, reason: GapReason, affected: bool) {
 
 struct Entry {
     offset: u64,
+    flags: u16,
     compressed: u64,
     uncompressed: u64,
     method: u16,
@@ -540,6 +550,7 @@ fn parse_entry(header: &[u8], extra: &[u8], gaps: &mut GapCounts) -> Option<Entr
     }
     Some(Entry {
         offset,
+        flags,
         compressed,
         uncompressed,
         method,
@@ -597,7 +608,9 @@ fn check_entries<R: Read + Seek>(
     });
     note(gaps, GapReason::DataBeforeFirstEntry, first != Some(0));
 
-    let mut occupied = 0_u64;
+    let mut occupied = first.unwrap_or(u64::MAX);
+    // Whether a data descriptor follows the previous entry; `None` when its end is not known.
+    let mut streamed = Some(false);
     for entry in entries {
         let mut encrypted = entry.encrypted;
         let mut zip64 = entry.zip64;
@@ -611,6 +624,14 @@ fn check_entries<R: Read + Seek>(
             let mut header = [0_u8; LOCAL_BYTES as usize];
             source.read_at(start, &mut header)?;
             let local = LocalHeader::parse(&header);
+            note(
+                gaps,
+                GapReason::UnaccountedData,
+                has_hole(source, streamed, occupied, start)?,
+            );
+            streamed = local
+                .as_ref()
+                .map(|local| (local.flags | entry.flags) & FLAG_DATA_DESCRIPTOR != 0);
             note(
                 gaps,
                 GapReason::LocalHeaderMismatch,
@@ -653,7 +674,64 @@ fn check_entries<R: Read + Seek>(
             entry.uncompressed > options.limits.max_file_size,
         );
     }
+    let unaccounted = has_hole(source, streamed, occupied, directory.start)?
+        && !is_apk_signature(source, streamed, occupied, directory.start)?;
+    note(gaps, GapReason::UnaccountedData, unaccounted);
     Ok(())
+}
+
+/// Whether something lies between the end of the previous entry and `next`. A data descriptor
+/// belongs to its entry, and zeros are padding that hides nothing.
+fn has_hole<R: Read + Seek>(
+    source: &mut Source<'_, R>,
+    streamed: Option<bool>,
+    occupied: u64,
+    next: u64,
+) -> Result<bool, InspectError> {
+    let (Some(streamed), Some(size)) = (streamed, next.checked_sub(occupied)) else {
+        return Ok(false);
+    };
+    if size == 0 || (streamed && DATA_DESCRIPTOR_BYTES.contains(&size)) {
+        return Ok(false);
+    }
+    Ok(size > MAX_PADDING_BYTES
+        || source
+            .read_vec(occupied, size)?
+            .iter()
+            .any(|byte| *byte != 0))
+}
+
+/// The block states its size at both ends, without counting the first statement. The descriptor of
+/// the last entry and zeros may stand in front of it.
+fn is_apk_signature<R: Read + Seek>(
+    source: &mut Source<'_, R>,
+    streamed: Option<bool>,
+    start: u64,
+    end: u64,
+) -> Result<bool, InspectError> {
+    const FOOTER_BYTES: u64 = 24;
+    const SIZE_BYTES: u64 = 8;
+    let space = end.saturating_sub(start);
+    if space < FOOTER_BYTES + SIZE_BYTES {
+        return Ok(false);
+    }
+    let footer = source.read_vec(end.saturating_sub(FOOTER_BYTES), FOOTER_BYTES)?;
+    if !footer.ends_with(APK_SIGNATURE_MAGIC) {
+        return Ok(false);
+    }
+    let Some(padding) = u64_at(&footer, 0)
+        .and_then(|size| size.checked_add(SIZE_BYTES))
+        .filter(|total| *total >= FOOTER_BYTES + SIZE_BYTES)
+        .and_then(|total| space.checked_sub(total))
+        .filter(|padding| *padding <= MAX_PADDING_BYTES)
+    else {
+        return Ok(false);
+    };
+    let first = source.read_vec(start, padding.saturating_add(SIZE_BYTES))?;
+    let (zeros, size) = first.split_at(first.len().saturating_sub(SIZE_BYTES as usize));
+    let descriptor = if streamed == Some(true) { 24 } else { 0 };
+    Ok(zeros.iter().skip(descriptor).all(|byte| *byte == 0)
+        && size == footer.get(..8).unwrap_or_default())
 }
 
 struct LocalHeader {

@@ -1,3 +1,4 @@
+use crate::embedded::has_embedded_archive;
 use crate::error::InspectError;
 use crate::source::Source;
 use crate::zip::{TAIL_BYTES, has_plausible_end_record};
@@ -17,6 +18,9 @@ pub enum FileKind {
     Zip,
     /// A container this crate recognises but cannot inspect.
     Other(OtherContainer),
+    /// Not a container itself, but an archive starts somewhere inside, such as in a
+    /// self-extracting program. It is not known whether an engine looks into it.
+    EmbeddedArchive,
     /// No known container signature. Formats outside the table also end up here.
     Plain,
 }
@@ -38,7 +42,8 @@ pub enum OtherContainer {
 }
 
 /// Classifies a source by its first bytes and, when these name no container, by a ZIP end record in
-/// its last bytes (self-extracting programs and other files with an archive appended).
+/// its last bytes (self-extracting programs and other files with an archive appended). A file that
+/// is still nothing is searched for an archive inside it.
 pub fn classify<R: Read + Seek>(source: &mut R, length: u64) -> Result<FileKind, InspectError> {
     let mut source = Source::new(source, length, MAX_CLASSIFY_OPERATIONS);
     let head = source.read_vec(0, length.min(HEAD_BYTES))?;
@@ -51,6 +56,9 @@ pub fn classify<R: Read + Seek>(source: &mut R, length: u64) -> Result<FileKind,
     let tail = source.read_vec(tail_start, tail_size)?;
     if has_plausible_end_record(&tail, tail_start) {
         return Ok(FileKind::Zip);
+    }
+    if has_embedded_archive(&mut source, length)? {
+        return Ok(FileKind::EmbeddedArchive);
     }
     Ok(FileKind::Plain)
 }

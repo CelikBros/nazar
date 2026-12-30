@@ -34,6 +34,9 @@
 | Kötü niyetli dosyanın harici motoru ele geçirmesi veya çökertmesi | Tarama başına ayrı süreç; Windows'ta düşürülmüş yetki ve iş nesnesi (job object); başarısız çalışma eksik olarak bildirilir |
 | Harici motorun her şeyi incelemeden "OK" demesi | Çalışmanın tam olduğunun kanıtlanması, Nazar'ın kendi kapsam denetimi, kapsam ile bulgunun ayrı bildirilmesi |
 | Motor dosyalarının değiştirilmesi veya aralarına dosya eklenmesi | Her taramadan önce sabitlenmiş SHA-256 listesi ve sürüm denetimi; listede olmayan kitaplık ve sertifikalar reddedilir |
+| İmza dosyalarının boşaltılması veya motor yüklerken değiştirilmesi | Motor en az bir imza yüklediğini bildirmelidir; Windows'ta dosyalar çalışma boyunca açık tutulur; iki dizin çalışmadan önce ve sonra karşılaştırılır |
+| İçeriğin ne Nazar'ın ne de motorun baktığı bir yere gizlenmesi | Windows'un değiştireceği adlar, NTFS veri akışları, ZIP girdileri arasındaki veri ve başka dosyaların içindeki arşivler eksik olarak bildirilir |
+| Dosyanın tarama sırasında değiştirilip boyut ve zamanının geri alınması | Motor çalışmasından sonra durum değişikliği zamanının (change time) ve dosya kimliğinin karşılaştırılması |
 | Kötü niyetli dosya adının motorun sonuç satırını taklit etmesi | Arşiv içindeki adlar hiç istenmez; satır ancak listedeki tek bir yolla tam eşleşirse geçerlidir; satır sonu içeren yollar motora verilmez; tanınmayan tek satır çalışmayı eksik yapar |
 
 ## Harici tarama motoru
@@ -54,8 +57,14 @@ sürmektedir:
   dosyalarını yakalar; ancak aynı kullanıcıya ait olup Agent'ı, ayarlarını veya imza dizinini de
   değiştiren bir sürece karşı korumaz. Resmî imza veritabanlarını yüklerken ClamAV doğrular;
   başka imza dosyaları yalnız raporda belirtilir.
-- Nazar'ın kapsam denetimi, düzgün yapılı bir arşivdeki bozuk sıkıştırılmış veriyi ve iç içe
-  arşivlerin içindeki eksikleri fark etmez.
+- Nazar'ın kapsam denetimi; düzgün yapılı bir arşivdeki bozuk sıkıştırılmış veriyi, iç içe
+  arşivlerin içindeki eksikleri, arşivin açıklama ve ek alanlarındaki veriyi, `Zone.Identifier`
+  akışının içeriğini ve başka bir dosyanın içinde başlığı değiştirilmiş arşivi fark etmez.
+- Windows'ta bir program, yerinde değiştirdiği dosyanın durum değişikliği zamanını da geri
+  alabilir; bu fark edilmez.
+- Linux ve macOS'ta motor, zorla kapatılan Agent'tan sonra çalışmayı sürdürür; `": "` içeren bir
+  dosya adı da sonuç satırını belirsiz yapabilir. İkisi de motor orada kullanılmadan önce
+  çözülecektir.
 
 ## Geri alma korumasının sınırı
 

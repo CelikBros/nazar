@@ -34,6 +34,9 @@
 | A hostile file exploits or crashes the external engine | Separate process per scan with reduced rights and a Job object on Windows; a failed run is reported as incomplete |
 | The external engine answers "OK" without examining everything | Proof of a complete run, Nazar's own coverage check, and separate reporting of coverage and findings |
 | Engine files are replaced or added | Pinned SHA-256 manifest and version check before every scan; unlisted libraries and certificates are refused |
+| Signature files are emptied, or replaced while the engine loads them | The engine must report at least one loaded signature; on Windows the files stay open during the run; both directories are compared before and after it |
+| Content hides where neither Nazar nor the engine looks | Names that Windows would change, NTFS data streams, data between ZIP entries, and archives inside other files are reported as gaps |
+| A file is exchanged during the scan and its size and time are restored | Comparison of the change time and file identity after the engine run |
 | A hostile file name forges a result line of the engine | Names inside archives are never requested; a line counts only if it matches exactly one listed path; paths with line breaks are not handed over; one unknown line makes the run incomplete |
 
 ## External scan engine
@@ -53,8 +56,13 @@ that can fail or be taken over. How the controls work is described in
   program files, but it does not protect against a process of the same user that also changes
   the Agent, its settings, or the signature directory. Official signature databases are verified
   by ClamAV when it loads them; other signature files are only named in the report.
-- Nazar's coverage check does not notice damaged compressed data in a well-formed archive or
-  gaps inside nested archives.
+- Nazar's coverage check does not notice damaged compressed data in a well-formed archive, gaps
+  inside nested archives, data in the comments and extra fields of an archive, the content of a
+  `Zone.Identifier` stream, or an archive inside another file whose header was altered.
+- On Windows a program can also restore the change time of a file it has exchanged in place; this
+  is not noticed.
+- On Linux and macOS the engine outlives an Agent that is killed, and a file name containing `": "`
+  can make a result line ambiguous. Both are to be settled before the engine is used there.
 
 ## Rollback-protection boundary
 

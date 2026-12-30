@@ -23,13 +23,13 @@ use crate::{
     EngineFailure, EngineIdentity, FileErrorCode, FileOutcome, FileResult, IncompleteReason,
     RunReport, RunStatus, ScanEngine, ScanRequest, SignatureSource, UnavailableCause,
 };
-use nazar_core::CancellationToken;
+use nazar_core::{CancellationToken, FileStamp};
 use parser::OutputParser;
 use process::{EngineProcess, LaunchSpec};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, BufWriter, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
@@ -185,11 +185,12 @@ impl ClamAvEngine {
         run: &RunDir,
         control: &Control,
     ) -> Result<(EngineIdentity, Vec<File>), IncompleteReason> {
-        let guards = self
+        let mut guards = self
             .config
             .manifest
             .verify(&self.config.engine_dir, control)?;
-        let signatures = read_signatures(&self.config.signature_dir, control)?;
+        let (signatures, files) = read_signatures(&self.config.signature_dir, control)?;
+        guards.extend(files);
         self.check_version(run, control)?;
         Ok((
             EngineIdentity {
@@ -272,6 +273,24 @@ impl ClamAvEngine {
         arguments
     }
 
+    /// Names and state of everything in the engine and signature directories.
+    fn engine_files(&self) -> Result<Vec<(OsString, Option<FileStamp>)>, IncompleteReason> {
+        let engine = &self.config.engine_dir;
+        let certificates = engine.join("certs");
+        let mut files = list_state(engine, UnavailableCause::EngineDirectory)?;
+        if certificates.is_dir() {
+            files.extend(list_state(
+                &certificates,
+                UnavailableCause::EngineDirectory,
+            )?);
+        }
+        files.extend(list_state(
+            &self.config.signature_dir,
+            UnavailableCause::SignatureDirectory,
+        )?);
+        Ok(files)
+    }
+
     /// Runs the scanner program to its end or stops it when `control` says so.
     fn run_process(
         &self,
@@ -343,6 +362,9 @@ impl ClamAvEngine {
         identity: &mut Option<EngineIdentity>,
         progress: &mut Progress<'_>,
     ) -> Result<RunStatus, IncompleteReason> {
+        // Taken first, so that every later change shows. The open files cannot be replaced on
+        // Windows, but files can still be added; on Unix nothing is held.
+        let before = self.engine_files()?;
         let (verified, _guards) = self.prepare(run, control)?;
         *identity = Some(verified);
         let listed = write_file_list(&request.files, &run.list(), control, progress)?;
@@ -353,7 +375,13 @@ impl ClamAvEngine {
         });
         let missing = parser.finish(&mut |result| progress.deliver(result));
         progress.unrecognised_lines = parser.unrecognised();
+        progress.findings_cut = parser.findings_cut();
         let end = end?;
+        if end.stopped.is_none() && !self.engine_files().is_ok_and(|after| after == before) {
+            // It is not known which signatures were used.
+            *identity = None;
+            return Ok(RunStatus::Incomplete(IncompleteReason::EngineFilesChanged));
+        }
         Ok(parser.judge(
             end.stopped,
             end.exit_code,
@@ -364,6 +392,10 @@ impl ClamAvEngine {
 }
 
 impl ScanEngine for ClamAvEngine {
+    fn remove_leftovers(&self) -> bool {
+        remove_leftovers(&self.config.temp_dir)
+    }
+
     fn identity(&self) -> Result<EngineIdentity, IncompleteReason> {
         let control = Control {
             deadline: Instant::now() + IDENTITY_TIME_LIMIT,
@@ -384,6 +416,7 @@ impl ScanEngine for ClamAvEngine {
         let mut progress = Progress {
             delivered: vec![false; request.files.len()],
             unrecognised_lines: 0,
+            findings_cut: false,
             on_result,
         };
         let mut identity = None;
@@ -406,6 +439,7 @@ impl ScanEngine for ClamAvEngine {
             files_requested: request.files.len(),
             files_without_result,
             unrecognised_lines: progress.unrecognised_lines,
+            findings_cut: progress.findings_cut,
             duration: started.elapsed(),
             temp_cleanup_failed,
         }
@@ -421,6 +455,7 @@ struct ProcessEnd {
 struct Progress<'a> {
     delivered: Vec<bool>,
     unrecognised_lines: u64,
+    findings_cut: bool,
     on_result: &'a mut dyn FnMut(FileResult),
 }
 
@@ -450,24 +485,40 @@ impl Progress<'_> {
 
 /// Private directory of one run. The scanner can write only to `scratch`, not to the file list
 /// or to its own working directory.
-struct RunDir(TempDir);
+struct RunDir {
+    /// Held locked for the whole run; the system releases it when the Agent ends in any way.
+    /// Comes first, so that it is closed before the directory is removed.
+    lock: File,
+    directory: TempDir,
+}
+
+const RUN_PREFIX: &str = "run-";
+const RUN_LOCK: &str = "nazar-run.lock";
+/// Written under the lock: a directory without exactly this is not certainly ours.
+const RUN_MARK: &[u8] = b"Nazar engine run / Nazar motor calismasi\n";
 
 impl RunDir {
     fn create(parent: &Path) -> Result<Self, IncompleteReason> {
         let unavailable = |_| IncompleteReason::EngineUnavailable(UnavailableCause::TempDirectory);
-        let run = Self(
-            tempfile::Builder::new()
-                .prefix("run-")
-                .tempdir_in(parent)
-                .map_err(unavailable)?,
-        );
+        let directory = tempfile::Builder::new()
+            .prefix(RUN_PREFIX)
+            .tempdir_in(parent)
+            .map_err(unavailable)?;
+        let mut lock = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(directory.path().join(RUN_LOCK))
+            .map_err(unavailable)?;
+        lock.try_lock().map_err(|error| unavailable(error.into()))?;
+        lock.write_all(RUN_MARK).map_err(unavailable)?;
+        let run = Self { lock, directory };
         fs::create_dir(run.scratch()).map_err(unavailable)?;
         process::allow_engine_writes(&run.scratch()).map_err(unavailable)?;
         Ok(run)
     }
 
     fn root(&self) -> &Path {
-        self.0.path()
+        self.directory.path()
     }
 
     fn scratch(&self) -> PathBuf {
@@ -478,18 +529,63 @@ impl RunDir {
         self.root().join("files.txt")
     }
 
-    /// Another program, such as an antivirus, can hold a file for a moment: tries a few times.
     fn remove(self) -> bool {
-        let path = self.0.keep();
-        for _ in 0..20 {
-            match fs::remove_dir_all(&path) {
-                Ok(()) => return true,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
-                Err(_) => thread::sleep(Duration::from_millis(100)),
-            }
-        }
-        false
+        drop(self.lock);
+        remove_run_directory(&self.directory.keep())
     }
+}
+
+/// Never follows a link. Another program, such as an antivirus, can hold a file for a moment: tries
+/// a few times.
+fn remove_run_directory(path: &Path) -> bool {
+    for _ in 0..20 {
+        match fs::remove_dir_all(path) {
+            Ok(()) => return true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
+            Err(_) => thread::sleep(Duration::from_millis(100)),
+        }
+    }
+    false
+}
+
+/// Removes the directories of runs whose Agent was killed; they hold paths of the user's files and
+/// may hold extracted content. Everything else in `parent` stays.
+fn remove_leftovers(parent: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(parent) else {
+        // Without the directory there is nothing in it.
+        return true;
+    };
+    let mut removed = true;
+    for entry in entries.flatten() {
+        let ours = entry.file_name().to_string_lossy().starts_with(RUN_PREFIX);
+        if ours && is_abandoned_run(&entry.path()) {
+            removed &= remove_run_directory(&entry.path());
+        }
+    }
+    removed
+}
+
+/// A real directory with our lock file in it, and no living Agent holds that lock.
+fn is_abandoned_run(directory: &Path) -> bool {
+    // On Windows a junction counts as a link here, too.
+    let is_real = |path: &Path, wanted: fn(&fs::FileType) -> bool| {
+        fs::symlink_metadata(path).is_ok_and(|metadata| wanted(&metadata.file_type()))
+    };
+    let lock = directory.join(RUN_LOCK);
+    if !is_real(directory, fs::FileType::is_dir) || !is_real(&lock, fs::FileType::is_file) {
+        return false;
+    }
+    let Ok(mut file) = OpenOptions::new().read(true).write(true).open(&lock) else {
+        return false;
+    };
+    let mut content = Vec::with_capacity(RUN_MARK.len());
+    file.try_lock().is_ok()
+        && file.rewind().is_ok()
+        && (&mut file)
+            .take(RUN_MARK.len() as u64 + 1)
+            .read_to_end(&mut content)
+            .is_ok()
+        && content == RUN_MARK
 }
 
 /// Writes the list and returns the exact bytes of every listed path. Files that must not reach
@@ -551,20 +647,59 @@ fn list_entry(path: &Path) -> Option<Vec<u8>> {
     usable.then_some(bytes)
 }
 
+/// The updater's own state is no signature file and may change at any time.
+const UPDATER_STATE: &str = "freshclam.dat";
+
+/// Directories are only named. The order does not depend on the file system.
+fn list_state(
+    directory: &Path,
+    cause: UnavailableCause,
+) -> Result<Vec<(OsString, Option<FileStamp>)>, IncompleteReason> {
+    let unavailable = |_| IncompleteReason::EngineUnavailable(cause);
+    let mut files = Vec::new();
+    for entry in fs::read_dir(directory).map_err(unavailable)? {
+        let entry = entry.map_err(unavailable)?;
+        let name = entry.file_name();
+        if name == UPDATER_STATE {
+            continue;
+        }
+        let stamp = if entry.file_type().map_err(unavailable)?.is_dir() {
+            None
+        } else {
+            let mut stamp = FileStamp::read(&entry.path()).map_err(unavailable)?;
+            // Windows notes in a signed library that it was loaded, which moves this time. The
+            // files that matter are held open there and cannot change.
+            if cfg!(windows) {
+                stamp.changed = None;
+            }
+            Some(stamp)
+        };
+        files.push((name, stamp));
+    }
+    files.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(files)
+}
+
+/// The returned files stay open for the whole run, like those of the engine.
 fn read_signatures(
     directory: &Path,
     control: &Control,
-) -> Result<Vec<SignatureSource>, IncompleteReason> {
+) -> Result<(Vec<SignatureSource>, Vec<File>), IncompleteReason> {
     let unavailable = || IncompleteReason::EngineUnavailable(UnavailableCause::SignatureDirectory);
     let mut signatures = Vec::new();
+    let mut guards = Vec::new();
     for entry in fs::read_dir(directory).map_err(|_| unavailable())? {
         let entry = entry.map_err(|_| unavailable())?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        // Detached signatures and the updater's own state are not signature databases.
-        if name.ends_with(".sign") || name == "freshclam.dat" || !entry.path().is_file() {
+        if name == UPDATER_STATE || !entry.path().is_file() {
             continue;
         }
-        let mut file = File::open(entry.path()).map_err(|_| unavailable())?;
+        let mut file = manifest::open_guarded(&entry.path()).map_err(|_| unavailable())?;
+        // A detached signature is not a signature database, but the engine reads it.
+        if name.ends_with(".sign") {
+            guards.push(file);
+            continue;
+        }
         let identity = if name.ends_with(".cvd") || name.ends_with(".cld") {
             format!(
                 "version:{}",
@@ -575,12 +710,13 @@ fn read_signatures(
             format!("sha256:{digest}")
         };
         signatures.push(SignatureSource { name, identity });
+        guards.push(file);
     }
     if signatures.is_empty() {
         return Err(unavailable());
     }
     signatures.sort_by(|left, right| left.name.cmp(&right.name));
-    Ok(signatures)
+    Ok((signatures, guards))
 }
 
 /// Reads the version from the header `ClamAV-VDB:DATE:VERSION:...`. The scanner itself checks
@@ -639,6 +775,69 @@ mod tests {
             assert_eq!(error, ClamAvConfigError::MissingSetting { name: missing });
             assert!(error.to_string().contains(missing));
         }
+    }
+
+    /// What a killed Agent leaves behind: everything but the lock.
+    fn abandon(run: RunDir) -> PathBuf {
+        drop(run.lock);
+        run.directory.keep()
+    }
+
+    fn link_directory(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .args([link, target])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+
+    #[test]
+    fn only_abandoned_run_directories_are_removed_and_no_link_is_followed() {
+        let root = tempfile::tempdir().unwrap();
+        let parent = root.path().join("temp");
+        let outside = root.path().join("outside");
+        fs::create_dir(&parent).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join(RUN_LOCK), RUN_MARK).unwrap();
+        fs::write(outside.join("user.txt"), b"user").unwrap();
+
+        let run = RunDir::create(&parent).unwrap();
+        fs::write(run.list(), b"/a/path").unwrap();
+        fs::write(run.scratch().join("extracted"), b"content").unwrap();
+        link_directory(&outside, &run.scratch().join("link"));
+        let abandoned = abandon(run);
+        let living = RunDir::create(&parent).unwrap();
+
+        // Looks like a run, but is not certainly one.
+        let unmarked = parent.join("run-abcdef");
+        fs::create_dir(&unmarked).unwrap();
+        let other_mark = parent.join("run-ghijkl");
+        fs::create_dir(&other_mark).unwrap();
+        fs::write(other_mark.join(RUN_LOCK), b"something else").unwrap();
+        let other_name = parent.join("mine");
+        fs::create_dir(&other_name).unwrap();
+        fs::write(other_name.join(RUN_LOCK), RUN_MARK).unwrap();
+        let file = parent.join("run-file");
+        fs::write(&file, RUN_MARK).unwrap();
+        let link = parent.join("run-link");
+        link_directory(&outside, &link);
+
+        assert!(remove_leftovers(&parent));
+        assert!(!abandoned.exists());
+        for kept in [living.root(), &unmarked, &other_mark, &other_name, &file] {
+            assert!(kept.exists(), "{kept:?}");
+        }
+        assert!(fs::symlink_metadata(&link).is_ok());
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 2);
+        assert!(living.remove());
+        assert!(remove_leftovers(&root.path().join("missing")));
     }
 
     #[test]

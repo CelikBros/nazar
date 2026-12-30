@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 mod classify;
+mod embedded;
 mod error;
 mod source;
 mod zip;

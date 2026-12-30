@@ -10,7 +10,14 @@ pub struct FileStamp {
     pub modified: Option<SystemTime>,
     /// `None` when the platform or the file system gives none.
     pub identity: Option<FileIdentity>,
+    /// Last change of the content or of the metadata, in units of the platform. Reading does not
+    /// touch it, and programs that restore the modification time leave it alone. `None` when the
+    /// file system gives none.
+    pub changed: Option<ChangeTime>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangeTime(i64, i64);
 
 /// Names one file on one volume, whatever its path is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +32,7 @@ impl FileStamp {
             size: metadata.len(),
             modified: metadata.modified().ok(),
             identity: identity(file, metadata),
+            changed: change_time(file, metadata),
         }
     }
 
@@ -54,6 +62,7 @@ impl FileStamp {
             size: metadata.len(),
             modified: metadata.modified().ok(),
             identity: metadata_identity(&metadata),
+            changed: metadata_change_time(&metadata),
         })
     }
 }
@@ -92,5 +101,43 @@ fn metadata_identity(metadata: &Metadata) -> Option<FileIdentity> {
 
 #[cfg(not(any(windows, unix)))]
 fn metadata_identity(_metadata: &Metadata) -> Option<FileIdentity> {
+    None
+}
+
+#[cfg(windows)]
+fn change_time(file: &File, _metadata: &Metadata) -> Option<ChangeTime> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx,
+    };
+
+    let mut information = FILE_BASIC_INFO::default();
+    // SAFETY: the handle belongs to the borrowed open file; pointer and size describe a live, writable structure of the requested class. / GÜVENLİK: tutamaç ödünç alınan açık dosyaya aittir; işaretçi ve boyut istenen sınıfın canlı ve yazılabilir yapısını anlatır.
+    let succeeded = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            (&raw mut information).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    } != 0;
+    // Zero: the file system does not know this time.
+    (succeeded && information.ChangeTime != 0).then_some(ChangeTime(information.ChangeTime, 0))
+}
+
+#[cfg(not(windows))]
+fn change_time(_file: &File, metadata: &Metadata) -> Option<ChangeTime> {
+    metadata_change_time(metadata)
+}
+
+#[cfg(unix)]
+fn metadata_change_time(metadata: &Metadata) -> Option<ChangeTime> {
+    use std::os::unix::fs::MetadataExt;
+
+    Some(ChangeTime(metadata.ctime(), metadata.ctime_nsec()))
+}
+
+#[cfg(not(any(windows, unix)))]
+fn metadata_change_time(_metadata: &Metadata) -> Option<ChangeTime> {
     None
 }

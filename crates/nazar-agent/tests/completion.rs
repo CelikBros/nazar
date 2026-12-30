@@ -415,6 +415,18 @@ fn the_engine_ends_together_with_the_agent() {
         thread::sleep(Duration::from_millis(20));
     }
     assert!(scan.join().unwrap().is_err());
+
+    // The killed Agent could not clean up; the next one does, and touches nothing else.
+    let temp = real.root.path().join("temp");
+    fs::write(temp.join("other.txt"), b"not ours").unwrap();
+    assert_eq!(fs::read_dir(&temp).unwrap().count(), 2);
+    let next = real.agent(real.root.path().join("signatures").into());
+    assert_eq!(next.checked_health().state, ContentEngineState::Ready);
+    let left: Vec<_> = fs::read_dir(&temp)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["other.txt"]);
 }
 
 #[test]
@@ -494,7 +506,6 @@ fn signatures_altered_or_removed_after_the_check_make_the_scan_incomplete() {
 }
 
 #[test]
-#[ignore = "fault: an engine that loaded no signature at all counts as a complete examination"]
 fn an_engine_without_any_signature_is_not_a_complete_examination() {
     let Some(real) = RealEngine::new() else {
         return;
@@ -506,14 +517,35 @@ fn an_engine_without_any_signature_is_not_a_complete_examination() {
     )
     .unwrap();
     real.file("marked.txt", MARKED);
+    let agent = agent_with_test_signatures(&real);
+    let (report, _) = agent.scan(&real.files());
+    assert_eq!(engine_status(&report), EngineStatus::Failed);
+    assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
+    // Documented: the check after the start does not load the signatures.
+    assert_eq!(agent.checked_health().state, ContentEngineState::Ready);
+    assert!(agent.log().contains("no signature loaded"));
+}
+
+/// One file with more findings than are kept for it.
+#[test]
+fn findings_that_are_not_kept_cut_the_report() {
+    let Some(real) = RealEngine::new() else {
+        return;
+    };
+    let rules: String = (0..100)
+        .map(|number| SIGNATURES.replace("Nazar.Test.Body", &format!("Nazar.Test.Body.{number}")))
+        .collect();
+    fs::write(real.root.path().join("signatures/nazar.ndb"), rules).unwrap();
+    let marked = real.file("marked.txt", MARKED);
     let (report, _) = agent_with_test_signatures(&real).scan(&real.files());
-    assert_ne!(engine_status(&report), EngineStatus::Ran);
+    assert_eq!(engine_status(&report), EngineStatus::Ran);
+    assert_eq!(self::rules(&report, &marked).len(), 64);
+    assert!(report.report_truncated);
     assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
 }
 
 /// The Agent reads which signatures there are, and only then the engine loads them.
 #[test]
-#[ignore = "fault: signatures replaced while the engine starts are reported as the ones that were used"]
 fn signatures_replaced_while_the_engine_loads_are_not_reported_as_used() {
     let Some(real) = RealEngine::new() else {
         return;
@@ -524,22 +556,36 @@ fn signatures_replaced_while_the_engine_loads_are_not_reported_as_used() {
     let marked = real.file("marked.txt", MARKED);
     let agent = agent_with_test_signatures(&real);
     assert_eq!(agent.checked_health().state, ContentEngineState::Ready);
-    let report = thread::scope(|scope| {
-        let scan = scope.spawn(|| agent.scan(&real.files()).0);
-        EngineProcess::wait_for_scan(&agent, &real);
-        for name in ["nazar.ndb", "nazar-test.ndb"] {
-            // A folder of official signatures alone has no second one.
-            if folder.join(name).exists() {
-                fs::write(folder.join(name), "# no signature\n").unwrap();
+    let scan_while = |change: &dyn Fn()| {
+        thread::scope(|scope| {
+            let scan = scope.spawn(|| agent.scan(&real.files()).0);
+            let engine = EngineProcess::wait_for_scan(&agent, &real);
+            change();
+            assert!(engine.is_running(), "changed too late");
+            scan.join().unwrap()
+        })
+    };
+
+    // What is in use cannot be replaced, so the report names what was really used.
+    let report = scan_while(&|| {
+        for entry in fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.ends_with("freshclam.dat") {
+                continue;
             }
+            assert!(fs::write(&path, "# no signature\n").is_err(), "{path:?}");
+            assert!(fs::rename(&path, folder.join("moved")).is_err(), "{path:?}");
         }
-        scan.join().unwrap()
     });
-    assert!(
-        rules(&report, &marked) == [BODY_RULE]
-            || report.overall_coverage == OverallCoverage::Incomplete,
-        "{report:?}"
-    );
+    assert!(rules(&report, &marked).contains(&BODY_RULE), "{report:?}");
+    assert_eq!(engine_status(&report), EngineStatus::Ran);
+    assert_eq!(report.overall_coverage, OverallCoverage::NoKnownGap);
+
+    // An added file is noticed after the run, and no signatures are named at all.
+    let report = scan_while(&|| fs::write(folder.join("added.ndb"), SIGNATURES).unwrap());
+    assert_eq!(engine_status(&report), EngineStatus::Failed);
+    assert!(report.engines[1].signature_sources.is_empty());
+    assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
 }
 
 /// The walker has finished and the engine is still loading its signatures.
@@ -551,6 +597,7 @@ fn files_changed_deleted_or_locked_during_the_engine_run_are_not_examined() {
     let _in_use = official_signatures_in_use();
     let steady = real.file("steady.txt", b"ordinary text");
     let grown = real.file("grown.txt", b"ordinary text");
+    let restored = real.file("restored.txt", b"ordinary text");
     let rewritten = real.file("rewritten.txt", b"ordinary text");
     let deleted = real.file("deleted.txt", b"ordinary text");
     let locked = real.file("locked.txt", b"ordinary text");
@@ -561,6 +608,11 @@ fn files_changed_deleted_or_locked_during_the_engine_run_are_not_examined() {
         let mut file = File::options().append(true).open(&grown).unwrap();
         file.write_all(b" and more").unwrap();
         fs::write(&rewritten, b"ORDINARY TEXT").unwrap();
+        let modified = fs::metadata(&restored).unwrap().modified().unwrap();
+        fs::write(&restored, b"ORDINARY TEXT").unwrap();
+        let file = File::options().write(true).open(&restored).unwrap();
+        file.set_modified(modified).unwrap();
+        drop(file);
         fs::remove_file(&deleted).unwrap();
         let _lock = File::options()
             .read(true)
@@ -575,12 +627,13 @@ fn files_changed_deleted_or_locked_during_the_engine_run_are_not_examined() {
     assert_eq!(issues(&report, &steady), []);
     assert_eq!(issues(&report, &grown), [changed]);
     assert_eq!(issues(&report, &rewritten), [changed]);
+    assert_eq!(issues(&report, &restored), [changed]);
     assert_eq!(issues(&report, &deleted), [unreadable, changed]);
     assert_eq!(issues(&report, &locked), [unreadable]);
     // The complaints are about named files, so the run itself is accepted.
     assert_eq!(engine_status(&report), EngineStatus::Ran);
     assert_eq!(report.coverage_counts.examined, 1);
-    assert_eq!(report.coverage_counts.not_examined, 4);
+    assert_eq!(report.coverage_counts.not_examined, 5);
     assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
 }
 
@@ -643,6 +696,14 @@ fn long_and_unusual_names_are_examined_or_named_as_a_gap() {
     for path in [&over_260, &over_1000, &emoji, &trailing, &unpaired] {
         fs::write(path, MARKED).unwrap();
     }
+    // Windows reads an ordinary path to one of these as its neighbour without the dot.
+    let neighbour = real.file("a.zip", &zip(&[item("a.txt", b"harmless")]));
+    let archive = files.join("a.zip.");
+    fs::write(&archive, ENCRYPTED).unwrap();
+    let folder = files.join("sub.");
+    fs::create_dir(&folder).unwrap();
+    fs::create_dir(files.join("sub")).unwrap();
+    fs::write(folder.join("marked.txt"), MARKED).unwrap();
     let agent = agent_with_test_signatures(&real);
     let (report, _) = agent.scan(&real.files());
     let shown = |path: &Path| path.to_string_lossy().replacen(r"\\?\", "", 1);
@@ -654,10 +715,41 @@ fn long_and_unusual_names_are_examined_or_named_as_a_gap() {
         let expected = [(Clamav, Code::UnsupportedPath)];
         assert_eq!(issues(&report, &shown(path)), expected, "{path:?}");
     }
-    let expected = [(Nazar, Code::MetadataUnavailable)];
-    assert_eq!(issues(&report, &shown(&trailing)), expected);
+    assert_eq!(issues(&report, &neighbour), []);
+    for path in [&trailing, &archive, &folder] {
+        let expected = [(Nazar, Code::UnsupportedPath)];
+        assert_eq!(issues(&report, &shown(path)), expected, "{path:?}");
+        let response = agent.ask("scan-1", Path::new(&shown(path)), NO_LIMIT, |_| {});
+        assert_eq!(error(response), ErrorCode::InvalidPath, "{path:?}");
+    }
     assert_eq!(report.coverage_counts.examined, 2);
-    assert_eq!(report.coverage_counts.not_examined, 2);
+    assert_eq!(report.coverage_counts.structure_verified, 1);
+    assert_eq!(report.coverage_counts.not_examined, 4);
+    assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
+}
+
+/// The marker is in both files; only the engine can say whether it looked there.
+#[test]
+fn an_archive_inside_another_file_and_a_data_stream_are_never_examined() {
+    let Some(real) = RealEngine::new() else {
+        return;
+    };
+    let mut program = b"MZ".to_vec();
+    program.resize(5_000, b'.');
+    program.extend(MARKED_DEFLATED);
+    program.resize(200_000, b'.');
+    let embedded = real.file("setup.bin", &program);
+    let agent = agent_with_test_signatures(&real);
+    let (report, _) = agent.scan(&real.files());
+    assert_eq!(issues(&report, &embedded), [(Nazar, Code::EmbeddedArchive)]);
+    assert_eq!(report.coverage_counts.coverage_unverified, 1);
+    assert_eq!(report.overall_coverage, OverallCoverage::Unverified);
+
+    let hiding = real.file("hiding.txt", b"ordinary text");
+    fs::write(format!("{hiding}:hidden"), MARKED).unwrap();
+    let (report, _) = agent.scan(&real.files());
+    assert_eq!(issues(&report, &hiding), [(Nazar, Code::AdditionalStreams)]);
+    assert_eq!(rules(&report, &hiding), [""; 0]);
     assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
 }
 
@@ -703,13 +795,13 @@ fn a_folder_in_which_nothing_could_be_examined_is_incomplete() {
     drop(lock);
 }
 
-/// Today one folder that may not be listed ends the whole scan without a report.
+/// A subfolder that may not be listed is a gap; only the chosen folder itself ends the scan.
 #[test]
 fn a_folder_that_may_not_be_listed_never_gives_a_complete_report() {
     let Some(real) = RealEngine::new() else {
         return;
     };
-    real.file("clean.txt", b"ordinary text");
+    let marked = real.file("marked.txt", MARKED);
     let closed = real.files().join("closed");
     fs::create_dir(&closed).unwrap();
     let agent = agent_with_test_signatures(&real);
@@ -717,13 +809,18 @@ fn a_folder_that_may_not_be_listed_never_gives_a_complete_report() {
     run(Command::new("icacls")
         .arg(&closed)
         .args(["/deny", "*S-1-1-0:(RD)"]));
-    let answers = [&closed, &real.files()].map(|path| agent.ask("scan-1", path, NO_LIMIT, |_| {}));
+    let [alone, whole] =
+        [&closed, &real.files()].map(|path| agent.ask("scan-1", path, NO_LIMIT, |_| {}));
     run(Command::new("icacls")
         .arg(&closed)
         .args(["/remove:d", "*S-1-1-0"]));
-    for answer in answers {
-        assert_eq!(error(answer), ErrorCode::ScanFailed);
-    }
+    assert_eq!(error(alone), ErrorCode::ScanFailed);
+    let report = completed(whole);
+    let expected = [(Nazar, Code::EntryUnavailable)];
+    assert_eq!(issues(&report, closed.to_str().unwrap()), expected);
+    assert_eq!(rules(&report, &marked), [BODY_RULE]);
+    assert_eq!(engine_status(&report), EngineStatus::Ran);
+    assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
 }
 
 /// Two scans run side by side with an engine process each; a third one is refused.

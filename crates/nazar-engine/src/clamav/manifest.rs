@@ -247,7 +247,8 @@ impl EngineManifest {
     }
 }
 
-fn open_guarded(path: &Path) -> std::io::Result<File> {
+/// Others may read the file, but on Windows nobody can change, replace or delete it.
+pub(super) fn open_guarded(path: &Path) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(windows)]

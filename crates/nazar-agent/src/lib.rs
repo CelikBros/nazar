@@ -691,9 +691,9 @@ fn scan_error_code(error: &ScanError) -> ErrorCode {
         ScanError::FileLimitExceeded { .. } | ScanError::FileTooLarge { .. } => {
             ErrorCode::ScanLimitExceeded
         }
-        ScanError::RootLinkOrReparsePoint | ScanError::UnsupportedRootType => {
-            ErrorCode::InvalidPath
-        }
+        ScanError::RootLinkOrReparsePoint
+        | ScanError::UnsupportedRootPath
+        | ScanError::UnsupportedRootType => ErrorCode::InvalidPath,
         ScanError::FileChanged | ScanError::InvalidLimits | ScanError::Io { .. } => {
             ErrorCode::ScanFailed
         }

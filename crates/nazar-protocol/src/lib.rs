@@ -224,6 +224,8 @@ pub enum CoverageSource {
 #[serde(rename_all = "snake_case")]
 pub enum CoverageIssueCode {
     // Selection of files.
+    /// Data streams of a file or folder that neither Nazar nor an engine reads.
+    AdditionalStreams,
     DepthLimitReached,
     EntryUnavailable,
     FileChanged,
@@ -234,6 +236,8 @@ pub enum CoverageIssueCode {
     UnsupportedFileType,
     // Structure of containers.
     DamagedArchive,
+    /// An archive lies inside a file of another kind; it is not known whether the engine looked.
+    EmbeddedArchive,
     EncryptedContent,
     /// Header fields contradict each other, so programs may disagree about the content.
     InconsistentArchive,

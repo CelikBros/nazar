@@ -8,7 +8,8 @@
 use crate::content_engine::{Availability, ContentEngine, check_control, identity_response};
 use crate::{DatabaseIdentity, display_path, hash_engine_report};
 use nazar_core::{
-    CancellationToken, FileStamp, ScanIssueCode as WalkerIssue, ScanReport, ScannedFile,
+    CancellationToken, ExtraStreams, FileStamp, ScanIssueCode as WalkerIssue, ScanReport,
+    ScannedFile,
 };
 use nazar_coverage::{
     EngineLimits, FileKind, GapReason, InspectError, OtherContainer, ZipCoverage, ZipOptions,
@@ -102,16 +103,30 @@ impl FileRecord {
 }
 
 impl Examination<'_> {
-    pub(crate) fn run(&self, walked: ScanReport) -> Result<ResponseEnvelope, ErrorCode> {
+    pub(crate) fn run(&self, mut walked: ScanReport) -> Result<ResponseEnvelope, ErrorCode> {
         let mut records = Vec::with_capacity(walked.files.len());
         for file in &walked.files {
             self.next_file(&file.path)?;
             let mut record = FileRecord::new(file);
+            match file.extra_streams {
+                ExtraStreams::None => {}
+                ExtraStreams::Present => record.gap(
+                    CoverageClass::PartiallyExamined,
+                    CoverageSource::Nazar,
+                    CoverageIssueCode::AdditionalStreams,
+                ),
+                ExtraStreams::Unknown => record.gap(
+                    CoverageClass::CoverageUnverified,
+                    CoverageSource::Nazar,
+                    CoverageIssueCode::InspectionFailed,
+                ),
+            }
             inspect_structure(&file.path, self.content_engine.limits(), &mut record);
             records.push(record);
         }
 
-        let engine = self.run_content_engine(&walked.files, &mut records)?;
+        let (engine, findings_cut) = self.run_content_engine(&walked.files, &mut records)?;
+        walked.report_truncated |= findings_cut;
 
         for (file, record) in walked.files.iter().zip(&mut records) {
             self.next_file(&file.path)?;
@@ -132,11 +147,12 @@ impl Examination<'_> {
         Ok(())
     }
 
+    /// The second value says that findings of the engine are missing in `records`.
     fn run_content_engine(
         &self,
         files: &[ScannedFile],
         records: &mut [FileRecord],
-    ) -> Result<EngineReport, ErrorCode> {
+    ) -> Result<(EngineReport, bool), ErrorCode> {
         let without_run = |status| EngineReport {
             id: EngineId::Clamav,
             program_version: None,
@@ -147,8 +163,12 @@ impl Examination<'_> {
             .content_engine
             .wait_until_checked(self.cancellation, self.deadline)?
         {
-            Availability::NotConfigured => return Ok(without_run(EngineStatus::NotConfigured)),
-            Availability::Unavailable => return Ok(without_run(EngineStatus::Unavailable)),
+            Availability::NotConfigured => {
+                return Ok((without_run(EngineStatus::NotConfigured), false));
+            }
+            Availability::Unavailable => {
+                return Ok((without_run(EngineStatus::Unavailable), false));
+            }
             Availability::Ready(engine) => engine,
         };
 
@@ -177,7 +197,7 @@ impl Examination<'_> {
         }
         let status = engine_status(&run, &outcomes);
         self.log_run(&run, status);
-        Ok(match run.identity {
+        let report = match run.identity {
             Some(identity) => {
                 let identity = identity_response(&identity);
                 EngineReport {
@@ -188,7 +208,8 @@ impl Examination<'_> {
                 }
             }
             None => without_run(status),
-        })
+        };
+        Ok((report, run.findings_cut))
     }
 
     fn log_run(&self, run: &RunReport, status: EngineStatus) {
@@ -418,6 +439,13 @@ fn inspect_structure(path: &Path, limits: &EngineLimits, record: &mut FileRecord
     };
     match classify(&mut file, length) {
         Ok(FileKind::Plain) => {}
+        Ok(FileKind::EmbeddedArchive) => {
+            record.gap(
+                CoverageUnverified,
+                NAZAR,
+                CoverageIssueCode::EmbeddedArchive,
+            );
+        }
         Ok(FileKind::Other(OtherContainer::Rar4 | OtherContainer::Rar5)) => record.gap(
             PartiallyExamined,
             NAZAR,
@@ -471,6 +499,7 @@ fn gap_code(reason: GapReason) -> CoverageIssueCode {
         GapReason::LocalHeaderMismatch
         | GapReason::EntryOutOfBounds
         | GapReason::OverlappingEntry
+        | GapReason::UnaccountedData
         | GapReason::MalformedExtraField
         | GapReason::MultiDisk
         | GapReason::EntryCountMismatch
@@ -502,6 +531,7 @@ fn error_code(code: FileErrorCode) -> CoverageIssueCode {
 
 fn walker_code(code: WalkerIssue) -> CoverageIssueCode {
     match code {
+        WalkerIssue::AdditionalStreams => CoverageIssueCode::AdditionalStreams,
         WalkerIssue::DepthLimitReached => CoverageIssueCode::DepthLimitReached,
         WalkerIssue::EntryUnavailable => CoverageIssueCode::EntryUnavailable,
         WalkerIssue::FileChanged => CoverageIssueCode::FileChanged,
@@ -510,5 +540,6 @@ fn walker_code(code: WalkerIssue) -> CoverageIssueCode {
         WalkerIssue::LinkOrReparsePointSkipped => CoverageIssueCode::LinkOrReparsePointSkipped,
         WalkerIssue::MetadataUnavailable => CoverageIssueCode::MetadataUnavailable,
         WalkerIssue::UnsupportedFileType => CoverageIssueCode::UnsupportedFileType,
+        WalkerIssue::UnsupportedName => CoverageIssueCode::UnsupportedPath,
     }
 }

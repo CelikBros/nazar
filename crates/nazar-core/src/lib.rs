@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
+use std::ffi::OsStr;
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -12,8 +13,10 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 mod stamp;
+mod streams;
 
 pub use stamp::{FileIdentity, FileStamp};
+pub use streams::ExtraStreams;
 
 const DEFAULT_MAX_FILE_SIZE: u64 = 512 * 1024 * 1024;
 const DEFAULT_MAX_FILES: u64 = 100_000;
@@ -153,6 +156,12 @@ impl<L: ThreatLookup> Scanner<L> {
 
         check_scan_control(cancellation, deadline)?;
         let target = target.as_ref();
+        if !target.components().all(|component| match component {
+            Component::Normal(name) => names_itself(name),
+            _ => true,
+        }) {
+            return Err(ScanError::UnsupportedRootPath);
+        }
         let metadata = fs::symlink_metadata(target);
         check_scan_control(cancellation, deadline)?;
         let metadata = metadata.map_err(|source| ScanError::Io {
@@ -213,10 +222,32 @@ impl<L: ThreatLookup> Scanner<L> {
             check_scan_control(cancellation, deadline)?;
             let entries = fs::read_dir(&directory);
             check_scan_control(cancellation, deadline)?;
-            let entries = entries.map_err(|source| ScanError::Io {
-                operation: IoOperation::ReadDirectory,
-                source,
-            })?;
+            let entries = match entries {
+                Ok(entries) => entries,
+                // Only the chosen folder itself is worth giving up for.
+                Err(source) if depth == 0 => {
+                    return Err(ScanError::Io {
+                        operation: IoOperation::ReadDirectory,
+                        source,
+                    });
+                }
+                Err(_) => {
+                    report.record_issue(
+                        directory,
+                        ScanIssueCode::EntryUnavailable,
+                        self.limits.max_reported_entries,
+                    );
+                    continue;
+                }
+            };
+            let streams_issue = match streams::of_directory(&directory) {
+                ExtraStreams::None => None,
+                ExtraStreams::Present => Some(ScanIssueCode::AdditionalStreams),
+                ExtraStreams::Unknown => Some(ScanIssueCode::EntryUnavailable),
+            };
+            if let Some(code) = streams_issue {
+                report.record_issue(directory.clone(), code, self.limits.max_reported_entries);
+            }
 
             for entry in entries {
                 check_scan_control(cancellation, deadline)?;
@@ -234,6 +265,19 @@ impl<L: ThreatLookup> Scanner<L> {
                     }
                 };
                 let path = entry.path();
+                if !names_itself(&entry.file_name()) {
+                    // The type comes from the listing; the path would lead to another entry.
+                    if entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                        self.count_file(report)?;
+                    }
+                    report.record_issue(
+                        path.clone(),
+                        ScanIssueCode::UnsupportedName,
+                        self.limits.max_reported_entries,
+                    );
+                    emit_progress(report, Some(&path), 0, progress);
+                    continue;
+                }
                 let metadata = fs::symlink_metadata(&path);
                 check_scan_control(cancellation, deadline)?;
                 let metadata = match metadata {
@@ -287,14 +331,9 @@ impl<L: ThreatLookup> Scanner<L> {
                     continue;
                 }
 
-                report.files_seen = report.files_seen.saturating_add(1);
+                self.count_file(report)?;
                 emit_progress(report, Some(&path), 0, progress);
                 check_scan_control(cancellation, deadline)?;
-                if report.files_seen > self.limits.max_files {
-                    return Err(ScanError::FileLimitExceeded {
-                        limit: self.limits.max_files,
-                    });
-                }
 
                 match self.scan_file(&path, &metadata, cancellation, deadline, report, progress) {
                     Ok(result) => {
@@ -330,6 +369,16 @@ impl<L: ThreatLookup> Scanner<L> {
         Ok(())
     }
 
+    fn count_file(&self, report: &mut ScanReport) -> Result<(), ScanError> {
+        report.files_seen = report.files_seen.saturating_add(1);
+        if report.files_seen > self.limits.max_files {
+            return Err(ScanError::FileLimitExceeded {
+                limit: self.limits.max_files,
+            });
+        }
+        Ok(())
+    }
+
     fn scan_file<F>(
         &self,
         path: &Path,
@@ -349,13 +398,21 @@ impl<L: ThreatLookup> Scanner<L> {
             });
         }
 
-        let initial_modified = initial_metadata.modified().ok();
         let file = File::open(path);
         check_scan_control(cancellation, deadline)?;
         let mut file = file.map_err(|source| ScanError::Io {
             operation: IoOperation::OpenFile,
             source,
         })?;
+        let stamp = |file: &File| {
+            file.metadata()
+                .map(|metadata| FileStamp::new(file, &metadata))
+                .map_err(|source| ScanError::Io {
+                    operation: IoOperation::ReadMetadata,
+                    source,
+                })
+        };
+        let initial_stamp = stamp(&file)?;
         let mut hasher = Sha256::new();
         let mut buffer = vec![0_u8; READ_BUFFER_BYTES];
         let mut bytes_scanned = 0_u64;
@@ -384,14 +441,11 @@ impl<L: ThreatLookup> Scanner<L> {
             check_scan_control(cancellation, deadline)?;
         }
 
-        let final_metadata = file.metadata();
+        let final_stamp = stamp(&file)?;
         check_scan_control(cancellation, deadline)?;
-        let final_metadata = final_metadata.map_err(|source| ScanError::Io {
-            operation: IoOperation::ReadMetadata,
-            source,
-        })?;
-        if final_metadata.len() != initial_metadata.len()
-            || final_metadata.modified().ok() != initial_modified
+        if final_stamp != initial_stamp
+            || final_stamp.size != initial_metadata.len()
+            || final_stamp.modified != initial_metadata.modified().ok()
         {
             return Err(ScanError::FileChanged);
         }
@@ -406,7 +460,8 @@ impl<L: ThreatLookup> Scanner<L> {
                 path: path.to_path_buf(),
                 sha256: digest_to_hex(&digest),
                 threat,
-                stamp: FileStamp::new(&file, &final_metadata),
+                stamp: final_stamp,
+                extra_streams: streams::of_file(&file),
             },
         })
     }
@@ -436,6 +491,7 @@ pub struct ScannedFile {
     /// State right after the last byte was read; compare with [`FileStamp::read`] to notice a
     /// later change.
     pub stamp: FileStamp,
+    pub extra_streams: ExtraStreams,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -523,6 +579,8 @@ pub struct ScanIssue {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ScanIssueCode {
+    /// A folder carries data streams that nobody reads.
+    AdditionalStreams,
     DepthLimitReached,
     EntryUnavailable,
     FileChanged,
@@ -531,6 +589,8 @@ pub enum ScanIssueCode {
     LinkOrReparsePointSkipped,
     MetadataUnavailable,
     UnsupportedFileType,
+    /// An ordinary path with this name leads to another entry or to a device.
+    UnsupportedName,
 }
 
 #[derive(Debug)]
@@ -569,6 +629,10 @@ pub enum ScanError {
     },
     #[error("root target is a link or reparse point / kök hedef link veya reparse noktası")]
     RootLinkOrReparsePoint,
+    #[error(
+        "root target has a name the system would change / kök hedefin adını sistem değiştirirdi"
+    )]
+    UnsupportedRootPath,
     #[error("unsupported root target type / desteklenmeyen kök hedef türü")]
     UnsupportedRootType,
 }
@@ -594,6 +658,22 @@ fn digest_to_hex(digest: &[u8; 32]) -> String {
         encoded.push(HEX[(byte & 0x0f) as usize] as char);
     }
     encoded
+}
+
+/// Whether an ordinary path leads to the entry of this name. Windows removes dots and spaces at the
+/// end and turns some names into devices, so `a.zip.` would be read as its neighbour `a.zip`. The
+/// system itself is asked, because the rules differ between its versions.
+#[cfg(windows)]
+fn names_itself(name: &OsStr) -> bool {
+    let path = Path::new(r"C:\nazar").join(name);
+    // A colon names a stream of a file; no entry of a folder contains one.
+    !name.as_encoded_bytes().contains(&b':')
+        && std::path::absolute(&path).is_ok_and(|kept| kept.as_os_str() == path.as_os_str())
+}
+
+#[cfg(not(windows))]
+fn names_itself(_name: &OsStr) -> bool {
+    true
 }
 
 #[cfg(windows)]
@@ -730,6 +810,185 @@ mod tests {
         if cfg!(any(windows, unix)) {
             assert_ne!(after, before);
         }
+    }
+
+    /// Same file, size and modification time, but other content.
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn rewritten_content_with_a_restored_time_has_another_stamp() {
+        let directory = tempdir().expect("temporary directory should be created");
+        let path = directory.path().join("a.bin");
+        fs::write(&path, b"one").expect("fixture should be written");
+        let before = FileStamp::read(&path).expect("stamp");
+        if before.changed.is_none() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        fs::write(&path, b"two").expect("fixture should be written");
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|file| file.set_modified(before.modified.expect("modification time")))
+            .expect("time should be set");
+
+        let after = FileStamp::read(&path).expect("stamp");
+        assert_eq!(
+            (after.size, after.modified, after.identity),
+            (before.size, before.modified, before.identity)
+        );
+        assert_ne!(after, before);
+    }
+
+    #[test]
+    fn reading_a_file_does_not_change_its_stamp() {
+        let directory = tempdir().expect("temporary directory should be created");
+        let path = directory.path().join("a.bin");
+        fs::write(&path, b"content").expect("fixture should be written");
+        let before = FileStamp::read(&path).expect("stamp");
+        std::thread::sleep(Duration::from_millis(50));
+        for _ in 0..3 {
+            fs::read(&path).expect("fixture should be read");
+        }
+        assert_eq!(FileStamp::read(&path).expect("stamp"), before);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn names_that_windows_would_change_are_gaps_and_never_opened() {
+        let directory = tempdir().expect("temporary directory should be created");
+        let root = directory.path();
+        // Only this prefix creates such names.
+        let verbatim = std::path::PathBuf::from(format!(r"\\?\{}", root.display()));
+        fs::write(root.join("a.zip"), b"neighbour").expect("fixture should be written");
+        fs::create_dir(root.join("sub")).expect("folder should be created");
+        fs::write(root.join("sub").join("inner.bin"), b"inner").expect("fixture");
+        fs::create_dir(verbatim.join("sub.")).expect("folder should be created");
+        fs::write(verbatim.join("sub.").join("hidden.bin"), b"hidden").expect("fixture");
+        let files = ["a.zip.", "a.zip ", "a.zip. .", "NUL"];
+        for name in files {
+            fs::write(verbatim.join(name), b"hidden").expect("fixture should be written");
+        }
+        let lookup = TestLookup::with_content(b"hidden");
+        let scanner = Scanner::new(lookup, ScanLimits::default()).expect("limits are valid");
+        let scan = |path: &std::path::Path| scanner.scan_path(path, &CancellationToken::default());
+
+        let report = scan(root).expect("scan should succeed");
+        let mut scanned: Vec<_> = report.files.iter().map(|file| file.path.clone()).collect();
+        scanned.sort();
+        assert_eq!(
+            scanned,
+            [root.join("a.zip"), root.join("sub").join("inner.bin")]
+        );
+        assert_eq!(report.files_seen, 2 + files.len() as u64);
+        let mut gaps: Vec<_> = report
+            .issues
+            .iter()
+            .map(|issue| {
+                assert_eq!(issue.code, ScanIssueCode::UnsupportedName);
+                issue.path.file_name().expect("name").to_owned()
+            })
+            .collect();
+        gaps.sort();
+        assert_eq!(gaps, ["NUL", "a.zip ", "a.zip.", "a.zip. .", "sub."]);
+
+        for chosen in [
+            "a.zip.",
+            "a.zip ",
+            "sub.",
+            r"sub.\hidden.bin",
+            "NUL",
+            "a.zip:x",
+        ] {
+            for parent in [root, &verbatim] {
+                assert!(
+                    matches!(
+                        scan(&parent.join(chosen)),
+                        Err(ScanError::UnsupportedRootPath)
+                    ),
+                    "{chosen}"
+                );
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn additional_streams_are_noticed_and_the_download_mark_is_not() {
+        use super::ExtraStreams;
+        let directory = tempdir().expect("temporary directory should be created");
+        let root = directory.path();
+        let folder = root.join("folder");
+        fs::create_dir(&folder).expect("folder should be created");
+        for name in ["plain.bin", "marked.bin", "hiding.bin"] {
+            fs::write(folder.join(name), b"content").expect("fixture should be written");
+        }
+        let stream = |path: &str| fs::write(folder.join(path), b"[ZoneTransfer]");
+        stream("marked.bin:Zone.Identifier").expect("stream should be written");
+        stream("hiding.bin:Zone.Identifier").expect("stream should be written");
+        for number in 0..100 {
+            stream(&format!("hiding.bin:a long stream name {number}")).expect("stream");
+        }
+        let scanner = Scanner::new(TestLookup::default(), ScanLimits::default())
+            .expect("limits should be valid");
+        let scan = || {
+            let report = scanner
+                .scan_path(root, &CancellationToken::default())
+                .expect("scan should succeed");
+            let mut files: Vec<_> = report
+                .files
+                .iter()
+                .map(|file| {
+                    let name = file.path.file_name().expect("name");
+                    (name.to_str().expect("text").to_owned(), file.extra_streams)
+                })
+                .collect();
+            files.sort_by(|left, right| left.0.cmp(&right.0));
+            (files, report.issues)
+        };
+        let (files, issues) = scan();
+        assert_eq!(
+            files,
+            [
+                ("hiding.bin".to_owned(), ExtraStreams::Present),
+                ("marked.bin".to_owned(), ExtraStreams::None),
+                ("plain.bin".to_owned(), ExtraStreams::None),
+            ]
+        );
+        assert!(issues.is_empty(), "{issues:?}");
+
+        fs::write(format!("{}:hidden", folder.display()), b"x").expect("stream");
+        let (_, issues) = scan();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].path, folder);
+        assert_eq!(issues[0].code, ScanIssueCode::AdditionalStreams);
+    }
+
+    /// Runs as an ordinary user only: the administrator of a Unix system may list every folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_subfolder_that_may_not_be_listed_is_a_gap_and_the_scan_goes_on() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempdir().expect("temporary directory should be created");
+        let closed = directory.path().join("closed");
+        fs::create_dir(&closed).expect("folder should be created");
+        fs::write(directory.path().join("found.bin"), b"found").expect("fixture");
+        let allow = |mode| fs::set_permissions(&closed, fs::Permissions::from_mode(mode));
+        allow(0o000).expect("permissions should be set");
+        if fs::read_dir(&closed).is_ok() {
+            return;
+        }
+        let scanner = Scanner::new(TestLookup::with_content(b"found"), ScanLimits::default())
+            .expect("limits should be valid");
+        let whole = scanner.scan_path(directory.path(), &CancellationToken::default());
+        let alone = scanner.scan_path(&closed, &CancellationToken::default());
+        allow(0o700).expect("permissions should be restored");
+
+        let report = whole.expect("the other files should be scanned");
+        assert_eq!(report.detections.len(), 1);
+        assert_eq!(report.issues.len(), 1);
+        assert_eq!(report.issues[0].path, closed);
+        assert_eq!(report.issues[0].code, ScanIssueCode::EntryUnavailable);
+        assert!(matches!(alone, Err(ScanError::Io { .. })));
     }
 
     #[test]

@@ -143,8 +143,13 @@ Details and limits are in [scan engine integration](engine-integration.en.md).
   with proof. There is a manifest only for Windows x64, so ClamAV can be used only there today.
 - A coverage inspector (`nazar-coverage`) that recognises containers and checks the structure of
   ZIP archives without decompressing them. It reports, among others, encrypted and ZIP64 entries,
-  unsupported compression, and truncated archives. It does not notice damaged compressed data in
-  a well-formed archive.
+  unsupported compression, truncated archives, data hidden between entries, and archives inside
+  files of another kind. It does not notice damaged compressed data in a well-formed archive.
+- Closed gaps in which an incomplete examination could look complete: names that Windows would
+  change, NTFS data streams, files exchanged with their time restored, signature files that are
+  empty or change during the run, and more findings than are kept for a file. A subfolder that
+  cannot be listed is now a gap instead of the end of the scan, and the Agent removes run
+  directories that a killed Agent left behind.
 - An IPC v6 report that keeps coverage, finding, and action apart: five coverage classes, an
   overall level computed only by the Agent, and an action list that is always empty.
 - Agent orchestration of the exact-hash engine, the coverage inspector, and the optional content
