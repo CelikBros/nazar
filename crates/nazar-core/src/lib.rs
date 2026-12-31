@@ -338,6 +338,32 @@ impl<L: ThreatLookup> Scanner<L> {
         deadline: Instant,
         progress: &mut dyn FnMut(u64),
     ) -> Result<ScannedFile, ScanError> {
+        // OneDrive moves the change time of a file that is opened or read for the first time in a
+        // long while, although nothing was written. The file is then opened and read once more from
+        // the start, and that reading counts only if nothing at all moved during it.
+        let mut furthest = 0;
+        let mut progress = |bytes: u64| {
+            furthest = bytes.max(furthest);
+            progress(furthest);
+        };
+        match self.read_once(path, cancellation, deadline, &mut progress)? {
+            Reading::Steady(file) => Ok(file),
+            Reading::ChangeTimeMoved => {
+                match self.read_once(path, cancellation, deadline, &mut progress)? {
+                    Reading::Steady(file) => Ok(file),
+                    Reading::ChangeTimeMoved => Err(ScanError::FileChanged),
+                }
+            }
+        }
+    }
+
+    fn read_once(
+        &self,
+        path: &Path,
+        cancellation: &CancellationToken,
+        deadline: Instant,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<Reading, ScanError> {
         check_scan_control(cancellation, deadline)?;
         let failed = |operation| move |source| ScanError::Io { operation, source };
         let residence = self.residence.of_path(path);
@@ -355,7 +381,11 @@ impl<L: ThreatLookup> Scanner<L> {
                 .map(|metadata| FileStamp::new(file, &metadata))
                 .map_err(failed(IoOperation::ReadMetadata))
         };
-        if stamp(&file)? != listed_stamp {
+        let opened_stamp = stamp(&file)?;
+        if opened_stamp.differs_only_in_change_time(&listed_stamp) {
+            return Ok(Reading::ChangeTimeMoved);
+        }
+        if opened_stamp != listed_stamp {
             return Err(ScanError::FileChanged);
         }
         let mut hasher = Sha256::new();
@@ -377,20 +407,31 @@ impl<L: ThreatLookup> Scanner<L> {
         }
 
         let final_stamp = stamp(&file)?;
-        if final_stamp != listed_stamp || final_stamp.size != bytes_scanned {
+        if final_stamp.size != bytes_scanned {
+            return Err(ScanError::FileChanged);
+        }
+        if final_stamp.differs_only_in_change_time(&listed_stamp) {
+            return Ok(Reading::ChangeTimeMoved);
+        }
+        if final_stamp != listed_stamp {
             return Err(ScanError::FileChanged);
         }
 
         let digest: [u8; 32] = hasher.finalize().into();
-        Ok(ScannedFile {
+        Ok(Reading::Steady(ScannedFile {
             path: path.to_path_buf(),
             sha256: digest_to_hex(&digest),
             threat: self.lookup.lookup_sha256(&digest),
             bytes: bytes_scanned,
             stamp: final_stamp,
             extra_streams: streams::of_file(&file),
-        })
+        }))
     }
+}
+
+enum Reading {
+    Steady(ScannedFile),
+    ChangeTimeMoved,
 }
 
 /// Why the walk through the folders ended early.
@@ -630,7 +671,7 @@ mod tests {
     use std::collections::HashMap;
     use std::fs::{self, DirEntry};
     use std::io;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
     use tempfile::tempdir;
@@ -973,6 +1014,39 @@ mod tests {
         assert_ne!(after, before);
     }
 
+    /// OneDrive does the first of the two to files that were not read for a long time.
+    #[test]
+    fn a_change_time_that_moves_once_costs_a_second_reading_and_twice_the_file() {
+        let directory = tempdir().expect("temporary directory should be created");
+        let path = directory.path().join("a.bin");
+        let scanner =
+            Scanner::new(TestLookup::default(), ScanLimits::default()).expect("limits are valid");
+        for (moves, steady) in [(1, true), (2, false)] {
+            fs::write(&path, b"content").expect("fixture should be written");
+            let mut readings = 0;
+            let result =
+                scanner.read_file(&path, &CancellationToken::default(), soon(), &mut |_| {
+                    readings += 1;
+                    if readings <= moves {
+                        std::thread::sleep(Duration::from_millis(50));
+                        let before = FileStamp::read(&path).expect("stamp");
+                        let mut permissions = fs::metadata(&path).expect("metadata").permissions();
+                        for readonly in [true, false] {
+                            permissions.set_readonly(readonly);
+                            fs::set_permissions(&path, permissions.clone()).expect("permissions");
+                        }
+                        let now = FileStamp::read(&path).expect("stamp");
+                        assert!(now.differs_only_in_change_time(&before));
+                    }
+                });
+            assert_eq!(readings, 2);
+            match result {
+                Ok(file) => assert!(steady && file.bytes == 7),
+                Err(error) => assert!(!steady && matches!(error, ScanError::FileChanged)),
+            }
+        }
+    }
+
     #[test]
     fn reading_a_file_does_not_change_its_stamp() {
         let directory = tempdir().expect("temporary directory should be created");
@@ -992,7 +1066,7 @@ mod tests {
         let directory = tempdir().expect("temporary directory should be created");
         let root = directory.path();
         // Only this prefix creates such names.
-        let verbatim = PathBuf::from(format!(r"\\?\{}", root.display()));
+        let verbatim = std::path::PathBuf::from(format!(r"\\?\{}", root.display()));
         fs::write(root.join("a.zip"), b"neighbour").expect("fixture should be written");
         fs::create_dir(root.join("sub")).expect("folder should be created");
         fs::write(root.join("sub").join("inner.bin"), b"inner").expect("fixture");

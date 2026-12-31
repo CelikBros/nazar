@@ -27,6 +27,16 @@ pub struct FileIdentity {
 }
 
 impl FileStamp {
+    /// The same file with the same size and modification time; only its change time moved.
+    pub(crate) fn differs_only_in_change_time(&self, other: &Self) -> bool {
+        self != other
+            && *self
+                == Self {
+                    changed: self.changed,
+                    ..*other
+                }
+    }
+
     pub(crate) fn new(file: &File, metadata: &Metadata) -> Self {
         Self {
             size: metadata.len(),
