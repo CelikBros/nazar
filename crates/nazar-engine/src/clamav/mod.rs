@@ -855,6 +855,9 @@ mod tests {
 
     /// What a killed Agent leaves behind: everything but the lock.
     fn abandon(run: RunDir) -> PathBuf {
+        // On Unix a program that another test starts just now holds a copy of the open file for a
+        // moment, and closing alone would leave the lock with it.
+        run.lock.unlock().unwrap();
         drop(run.lock);
         run.directory.keep()
     }
