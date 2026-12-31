@@ -43,9 +43,11 @@ const CRATES_WITHOUT_TEXT = {
   "unic-common": "Apache-2.0 is chosen; its text is given with openssl below.",
   "unic-ucd-ident": "Apache-2.0 is chosen; its text is given with openssl below.",
   "unic-ucd-version": "Apache-2.0 is chosen; its text is given with openssl below.",
-  "webview2-com": "MIT is declared; the package holds neither the text nor a copyright line.",
-  "webview2-com-sys": "MIT is declared; the package holds neither the text nor a copyright line.",
+  "webview2-com": "The package holds no text; it is taken from its repository.",
+  "webview2-com-sys": "The package holds no text; it is taken from its repository.",
 };
+/** Texts for those of them that the notices do not have elsewhere, fetched on 31 December 2026. */
+const CRATE_TEXTS = { "webview2-com": "webview2-rs.txt", "webview2-com-sys": "webview2-rs.txt" };
 
 /** What the pinned official package brings beside ClamAV itself; versions as its files say. */
 const CLAMAV_LIBRARIES = [
@@ -57,8 +59,8 @@ const CLAMAV_LIBRARIES = [
   ["libmspack (libclammspack)", ["libclammspack.dll"], "LGPL-2.1", "COPYING.LGPL"],
   ["zlib 1.3.2 (inside other files)", [], "Zlib", "COPYING.zlib"],
   ["pthreads4w 3.0.2", ["pthreadVC3.dll"], "Apache-2.0", "local:Apache-2.0.txt"],
-  ["PDCurses 3.9", ["pdcurses.dll"], "public domain, as the file itself says", null],
-  ["json-c 0.19", ["json-c.dll"], "MIT, \"2009-2012\", as the file itself says", null],
+  ["PDCurses 3.9", ["pdcurses.dll"], "public domain", "local:pdcurses.txt"],
+  ["json-c 0.19", ["json-c.dll"], "MIT", "local:json-c.txt"],
   ["libxml2 2.15.4", ["libxml2.dll"], "MIT", "local:libxml2.txt"],
   [
     "Microsoft Visual C++ runtime 14.40.33810",
@@ -67,7 +69,7 @@ const CLAMAV_LIBRARIES = [
       "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll", "vcruntime140.dll",
       "vcruntime140_1.dll",
     ],
-    "Microsoft's own terms for redistributable files",
+    "Microsoft's terms for redistributable files: https://visualstudio.microsoft.com/license-terms/",
     null,
   ],
 ];
@@ -88,6 +90,8 @@ function run(command, args) {
 
 const readText = (path) =>
   readFileSync(path, "utf8").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").replace(/[ \t\f]+$/gm, "").trim();
+
+const localText = (name) => ({ name, text: readText(join(localTexts, name)) });
 
 function licenceFiles(folder) {
   return readdirSync(folder, { withFileTypes: true })
@@ -126,10 +130,11 @@ function rustCrates(target) {
     if (!item) fail(`cargo names no package for ${id}`, "paket bulunamadı");
     // Our own crates: one line for the whole of Nazar stands at the top.
     if (item.source === null) return [];
-    const texts = licenceFiles(dirname(item.manifest_path));
+    let texts = licenceFiles(dirname(item.manifest_path));
     if ((texts.length === 0) !== item.name in CRATES_WITHOUT_TEXT) {
       fail(`the licence text of ${id} is missing or has appeared`, "lisans metni eksik ya da eklenmiş");
     }
+    if (item.name in CRATE_TEXTS) texts = [localText(CRATE_TEXTS[item.name])];
     return [{
       name: id,
       licence: item.license ?? fail(`${id} declares no licence`, "lisans bildirilmemiş"),
@@ -199,8 +204,7 @@ function toolchainParts() {
       name: "MinGW-w64 runtime",
       licence: "ZPL-2.1 and public domain, as the project says",
       source: "https://www.mingw-w64.org",
-      note: "Its text is not on the building computer and is therefore missing here.",
-      texts: [],
+      texts: [localText("mingw-w64-runtime.txt")],
     });
   }
   return { parts, standardLibrary };
@@ -234,7 +238,7 @@ export function writeNotices({ buildId, engine, files, modules, out, target }) {
     texts: text === null
       ? []
       : text.startsWith("local:")
-        ? [{ name: text.slice(6), text: readText(join(localTexts, text.slice(6))) }]
+        ? [localText(text.slice(6))]
         : [{ name: text, text: readText(join(engine, "COPYING", text)) }],
   }));
   const usedCopying = new Set(CLAMAV_LIBRARIES.map(([, , , text]) => text));
@@ -261,10 +265,9 @@ export function writeNotices({ buildId, engine, files, modules, out, target }) {
       ...npmPackages(modules),
       {
         name: "Microsoft Edge WebView2 Loader (WebView2Loader.dll)",
-        licence: "Microsoft's terms for the WebView2 SDK",
+        licence: "BSD-3-Clause, as the WebView2 SDK says",
         source: "https://www.nuget.org/packages/Microsoft.Web.WebView2",
-        note: "Comes with the crate webview2-com-sys, which holds no text of these terms.",
-        texts: [],
+        texts: [localText("webview2-sdk.txt")],
       },
     ]],
     ["INSTALLER", [
@@ -272,7 +275,7 @@ export function writeNotices({ buildId, engine, files, modules, out, target }) {
         name: "NSIS (the installer itself and uninstall.exe)",
         licence: "Zlib, bzip2-1.0.6 and CPL-1.0",
         source: "https://nsis.sourceforge.io/License",
-        texts: [{ name: "COPYING", text: readText(join(localTexts, "nsis.txt")) }],
+        texts: [localText("nsis.txt")],
       },
     ]],
   ];
