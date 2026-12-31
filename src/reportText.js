@@ -1,4 +1,4 @@
-import { fileName, formatDate, formatMoment, signatureText } from "./formatting.js";
+import { fileName, formatDate, formatMoment, signatureText, visibleText } from "./formatting.js";
 import { endText, engineRemark, gapAdvice, numbersText, scanTitle } from "./resultText.js";
 import { groupCoverageIssues, summarizeReport } from "./scanHeadline.js";
 import {
@@ -28,18 +28,6 @@ const knownEndings = new Set(
     "xlsm xlsx xml xz zip zst"
   ).split(" "),
 );
-
-/**
- * Control, direction and other invisible characters as their code, so that a name can neither
- * begin a line of its own nor turn the order of a line round.
- */
-export function visibleText(text) {
-  return text.replace(
-    /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu,
-    (character) =>
-      `[U+${character.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]`,
-  );
-}
 
 function knownEnding(path) {
   const ending = /\.([a-z0-9]+)$/i.exec(fileName(path))?.[1].toLowerCase();
@@ -113,7 +101,7 @@ export function reportText(scan, { appVersion, language, platform, t, withNames 
       for (const { code } of gap.reasons) {
         lines.push(`    - ${t(coverageIssueKeys[code] ?? "issueUnknown")}`);
       }
-      const advice = gapAdvice(gap).map((key) => t(key));
+      const advice = gapAdvice(gap, report).map((key) => t(key));
       if (advice.length > 0) lines.push(`    ${t("adviceLabel")}: ${advice.join(" ")}`);
     }
   }
@@ -123,6 +111,9 @@ export function reportText(scan, { appVersion, language, platform, t, withNames 
     lines.push(
       `  ${t(harmlessTest ? "developmentDemoNoMatchDescription" : "noKnownMatchDescription")}`,
     );
+  } else if (!harmlessTest) {
+    // The screen says this at its top. The matches of the harmless test are expected.
+    lines.push(`  ${t("verdictFinding")}`);
   }
   for (const { path, ruleName, engineId, sha256 } of report.findings) {
     lines.push(

@@ -11,7 +11,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use tauri::{AppHandle, async_runtime};
-use tauri_plugin_dialog::DialogExt;
+
+use crate::file_dialog;
 
 /// A report of 64 KiB written out with its explanations stays far below this.
 const MAX_TEXT_BYTES: usize = 1024 * 1024;
@@ -55,8 +56,7 @@ pub async fn save_report_text(
 
 async fn pick_place(app: &AppHandle, name: String) -> Result<Option<PathBuf>, ReportExportError> {
     let (tx, mut rx) = async_runtime::channel(1);
-    app.dialog()
-        .file()
+    file_dialog(app)
         .set_title("Save the report / Raporu kaydedin")
         .add_filter("Text / Metin", &[EXTENSION])
         .set_file_name(name)

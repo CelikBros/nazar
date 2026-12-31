@@ -49,6 +49,17 @@ export function AskingWindow({
         event.preventDefault();
         decline();
       }}
+      onClose={() => {
+        // The system can close it without asking first, for example at a second Escape.
+        const dialog = dialogRef.current;
+        if (!dialog || dialog.open) return;
+        if (!working) {
+          onDecline();
+          return;
+        }
+        dialog.showModal();
+        declineRef.current?.focus();
+      }}
       onKeyDown={(event) => {
         if (event.key !== "Tab") return;
         const stops = Array.from(

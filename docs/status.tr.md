@@ -157,7 +157,7 @@ Ayrıntılar ve sınırlar [tarama motorunun bağlanması](engine-integration.tr
   hesapladığı genel düzey ve her zaman boş olan eylem listesi.
 - Kesin hash motorunu, kapsam denetleyicisini ve isteğe bağlı içerik motorunu birlikte yöneten
   Agent; tarama sırasında değişen dosyaları da yakalar. Motor yapılandırılmamışsa genel kapsam en
-  iyi durumda `unverified` olur.
+  iyi durumda `unverified` olur ve hiçbir dosya `examined` sayılmaz.
 - Masaüstünün sonuç ekranı kapsamı, bulguyu ve eylemi ayrı ayrı gösterir; tam incelenemeyen dosyaları
   adıyla bildirir.
 

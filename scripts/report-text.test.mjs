@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { translate } from "../src/i18n.ts";
-import { reportFileName, reportText, visibleText } from "../src/reportText.js";
+import { visibleText } from "../src/formatting.js";
+import { reportFileName, reportText } from "../src/reportText.js";
 import { coverageIssueKeys } from "../src/scanReport.ts";
 
 const words = (language) => (key, variables) => translate(language, key, variables);
@@ -259,6 +260,19 @@ test("the table never stands alone when the content engine did not do its part",
       assert.ok(say(status).includes(`\n  ${line}\n`), status);
       assert.ok(!say("ran").includes(line));
     }
+  }
+});
+
+test("a report with a match warns not to open it and gives no advice to extract it", () => {
+  for (const language of ["tr", "en"]) {
+    const t = words(language);
+    const say = (changes, more = {}) => write(scan(more, changes), { language });
+    const matched = say({ findings: [finding(ZIP)] });
+    assert.ok(matched.includes(`${t("findingsHeading")}\n  ${t("verdictFinding")}\n`));
+    assert.ok(!matched.includes(t("advicePassword")));
+    assert.ok(say({}).includes(t("advicePassword")));
+    assert.ok(!say({}).includes(t("verdictFinding")));
+    assert.ok(!say({ findings: [finding(ZIP)] }, { harmlessTest: true }).includes(t("verdictFinding")));
   }
 });
 

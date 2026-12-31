@@ -131,9 +131,9 @@ Her dosya en iyi sınıfta başlar; her gözlem onu ancak düşürebilir.
 
 | `coverageCounts` alanı | Anlamı |
 |---|---|
-| `examined` | Dosya işlendi ve bir eksik fark edilmedi |
+| `examined` | İçerik motoru dosyayı işledi ve bir eksik fark edilmedi |
 | `structureVerified` | ZIP arşivi: yapısı denetlendi ve motordan bir şey gizlemiyor. İçeriği doğrulanmadı |
-| `coverageUnverified` | Tamamının incelenip incelenmediği bilinmiyor |
+| `coverageUnverified` | Tamamının incelenip incelenmediği bilinmiyor veya hazır bir içerik motoru yoktu |
 | `partiallyExamined` | Bir bölümün dışarıda kaldığı biliniyor |
 | `notExamined` | Dosya okunamadı, değişti veya motor sonucu yok |
 
@@ -145,8 +145,10 @@ Her dosya en iyi sınıfta başlar; her gözlem onu ancak düşürebilir.
 | `unverified` | Bilinen bir eksik yok; ancak en az bir dosya `coverageUnverified` veya içerik motoru yapılandırılmamış |
 | `incomplete` | En az bir dosya kısmen incelendi ya da incelenmedi, dosya seçimi veya rapor yarıda kesildi ya da yapılandırılmış bir motor işini tamamlamadı |
 
-İçerik motoru yoksa `examined` yalnız kesin hash motorunun dosyayı okuduğu anlamına gelir; genel
-düzey o zaman en iyi durumda `unverified` olur.
+İçerik motoru yapılandırılmamışsa veya yapılandırılmış motor kullanılamıyorsa yalnız hash'ler
+karşılaştırılır. Bu, içeriğin incelenmesi değildir: o zaman hiçbir dosya, yapısı sağlam bir arşiv
+bile, `coverageUnverified` düzeyinden iyi olamaz. Genel düzey, motor yapılandırılmamışsa en iyi
+durumda `unverified`, yapılandırılmış motor kullanılamıyorsa `incomplete` olur.
 
 ## Motor dosyalarına güven
 

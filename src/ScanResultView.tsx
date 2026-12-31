@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { fileName, formatBytes, formatDate, formatMoment, signatureText } from "./formatting.js";
 import type { Language, TranslateFn } from "./i18n";
 import { ToneIcon, type Tone } from "./Icon";
@@ -15,6 +15,7 @@ import {
   scanHeadline,
   summarizeReport,
 } from "./scanHeadline.js";
+import { ShownName } from "./ShownName";
 import type { ScanHistoryState } from "./scanHistory";
 import {
   coverageClasses,
@@ -278,7 +279,12 @@ function CompletedScanReport({
               <ToneIcon tone="error" />
               <span>
                 <strong>
-                  {matchedNames.slice(0, 3).join(", ")}
+                  {matchedNames.slice(0, 3).map((name, index) => (
+                    <Fragment key={index}>
+                      {index > 0 && ", "}
+                      <ShownName>{name}</ShownName>
+                    </Fragment>
+                  ))}
                   {matchedNames.length > 3 && " …"}
                 </strong>
                 {t("verdictFinding")}
@@ -317,7 +323,7 @@ function CompletedScanReport({
       )}
       <div className="path-row">
         <span>{t("path")}</span>
-        <code>{selectedPath ?? report.target}</code>
+        <code><ShownName>{selectedPath ?? report.target}</ShownName></code>
       </div>
       {signaturesUsed && signaturesBuiltAt !== null && (
         <div className="path-row" data-testid="scan-signature-date">
@@ -352,7 +358,7 @@ function CompletedScanReport({
               {gaps.slice(0, activePagination.visibleIssues).map((gap, index) => (
                 <article className="gap" data-result-index={index} key={gap.path} role="listitem">
                   <ToneIcon tone="warning" />
-                  <strong>{fileName(gap.path)}</strong>
+                  <strong><ShownName>{fileName(gap.path)}</ShownName></strong>
                   <div>
                     {gap.reasons.map(({ code, sources }) => (
                       <p key={code}>
@@ -366,15 +372,15 @@ function CompletedScanReport({
                         </small>
                       </p>
                     ))}
-                    {gapAdvice(gap).length > 0 && (
+                    {gapAdvice(gap, report).length > 0 && (
                       <p data-testid="gap-advice">
                         {t("adviceLabel")}:{" "}
-                        {gapAdvice(gap)
+                        {gapAdvice(gap, report)
                           .map((key) => t(key))
                           .join(" ")}
                       </p>
                     )}
-                    <code>{gap.path}</code>
+                    <code><ShownName>{gap.path}</ShownName></code>
                   </div>
                 </article>
               ))}
@@ -425,12 +431,12 @@ function CompletedScanReport({
                   >
                     <ToneIcon tone={developmentDemoScan ? "neutral" : "error"} />
                     <div>
-                      <strong>{fileName(finding.path)}</strong>
-                      <code>{finding.path}</code>
+                      <strong><ShownName>{fileName(finding.path)}</ShownName></strong>
+                      <code><ShownName>{finding.path}</ShownName></code>
                       <dl className="fact-list">
                         <div>
                           <dt>{t("findingRule")}</dt>
-                          <dd><span>{finding.ruleName}</span></dd>
+                          <dd><span><ShownName>{finding.ruleName}</ShownName></span></dd>
                         </div>
                         <div>
                           <dt>{t("findingEngine")}</dt>

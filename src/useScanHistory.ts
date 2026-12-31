@@ -85,7 +85,7 @@ export function useScanHistory(
     refresh,
     clearFeedback: () => setFeedback(null),
     setSaving: async (saving) => {
-      await act("saving", async () => {
+      await act(saving ? "saving_on" : "saving_off", async () => {
         await invoke("set_scan_history_saving", { saving });
         return null;
       });

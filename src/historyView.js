@@ -14,14 +14,16 @@ const errorKeys = {
     not_deleted: "historyErrorNotDeleted",
   },
   delete_all: {},
-  saving: { settings_not_saved: "historyErrorSettings" },
+  saving_off: { settings_not_saved: "historyErrorSettingOff" },
+  saving_on: { settings_not_saved: "historyErrorSettingOn" },
   open: { not_found: "historyErrorGone", unreadable: "recordUnreadableDescription" },
   export: { invalid_text: "exportErrorText", not_saved: "exportErrorNotSaved" },
 };
 const fallbackKeys = {
   delete: "historyErrorDelete",
   delete_all: "historyErrorDeleteAll",
-  saving: "historyErrorSaving",
+  saving_off: "historyErrorSaving",
+  saving_on: "historyErrorSaving",
   open: "historyErrorOpen",
   export: "exportErrorUnknown",
 };
@@ -58,6 +60,20 @@ export function examinedText(entry, language) {
  */
 export function lastEndedScan(entries) {
   return entries.find(({ state }) => state !== "running" && state !== "unreadable") ?? null;
+}
+
+/** Whether a record that cannot be read is newer than the shown scan, which is then not the last. */
+export function newerUnreadable(history, id) {
+  const place = history?.entries.findIndex((entry) => entry.id === id) ?? -1;
+  return place > 0 && history.entries.slice(0, place).some(({ state }) => state === "unreadable");
+}
+
+/**
+ * Whether an opened record is asked for. Without its row it was deleted here and there is nothing
+ * more to ask, except for a running scan: that one may have ended or be gone.
+ */
+export function asksForRecord(record, listedState) {
+  return !record || listedState !== undefined || record.entry.state === "running";
 }
 
 /** What the place of the last scan says while there is none. */

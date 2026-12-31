@@ -26,7 +26,8 @@ use crate::{
     database_runtime::{DatabaseTrustModeDto, scan_history_root},
 };
 use nazar_protocol::{EngineId, EngineStatus, OverallCoverage, ScanReportResponse};
-use store::{Claim, Content, Folder, Record, RecordId, RecordState, Removal, Seen, clock};
+pub(crate) use store::clock;
+use store::{Claim, Content, Folder, Record, RecordId, RecordState, Removal, Seen};
 
 type Root = Box<dyn Fn() -> Result<PathBuf, String> + Send + Sync>;
 
@@ -98,9 +99,9 @@ impl fmt::Debug for ScanHistory {
 
 impl HistoryTicket {
     /// To be called once, with exactly what the interface is told; `None` for a scan that failed
-    /// without a result. Only hands it over.
-    pub fn end(self: &Arc<Self>, result: Option<ScanCommandResult>) {
-        let record = Box::new(self.begun.ended(clock(), result));
+    /// without a result. `at` is the time of the end in seconds since 1970. Only hands it over.
+    pub fn end(self: &Arc<Self>, at: u64, result: Option<ScanCommandResult>) {
+        let record = Box::new(self.begun.ended(at, result));
         if self.jobs.send(Job::End(Arc::clone(self), record)).is_err() {
             self.settle(HistoryOutcome::NotSaved);
         }
@@ -217,7 +218,7 @@ impl Shared {
         let mut claims = HashMap::new();
         if let Some(folder) = self.folder() {
             folder.tidy();
-            folder.prune(clock());
+            folder.prune(clock(), None);
         }
         for job in jobs {
             match job {
@@ -275,7 +276,8 @@ impl Shared {
             None => {}
         }
         if let Some(folder) = folder {
-            folder.prune(clock());
+            let written = (outcome == HistoryOutcome::Saved).then_some(&ticket.id);
+            folder.prune(clock(), written);
         }
     }
 
@@ -415,8 +417,8 @@ pub struct ScanSummaryDto {
     pub matched_files: usize,
     /// The three counts before this are then only lower limits.
     pub report_truncated: bool,
-    /// Without a content engine that ran, `examined` only means that hashes were compared. Absent
-    /// when the report names no such engine.
+    /// Tells why nothing is `examined` when only hashes were compared. Absent when the report names
+    /// no content engine.
     pub content_engine_status: Option<EngineStatus>,
 }
 

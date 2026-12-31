@@ -23,4 +23,7 @@ export function isHarmlessTest(scan: {
 export function scanTitle(end: ScanEnd, language: Language, t: TranslateFn): string;
 export function scanTone(end: ScanEnd): "ready" | "warning" | "error" | "neutral";
 export function numbersText(report: ScanReport, language: Language, t: TranslateFn): string | null;
-export function gapAdvice(gap: CoverageGap): TranslationKey[];
+export function gapAdvice(
+  gap: CoverageGap,
+  report: Pick<ScanReport, "findings" | "reportTruncated">,
+): TranslationKey[];

@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ExportWindow } from "./ExportWindow";
 import { formatBytes, formatWhen, signatureText } from "./formatting.js";
 import { HistoryPage } from "./HistoryPage";
-import { entryTime, lastEndedScan, noLastScanKey, savingNote } from "./historyView.js";
+import { entryTime, lastEndedScan, newerUnreadable, noLastScanKey, savingNote } from "./historyView.js";
 import {
   detectLanguage,
   LANGUAGE_STORAGE_KEY,
@@ -36,6 +36,7 @@ import {
   formatDatabaseTrustMode,
   renderTechnicalError,
 } from "./ScanResultView";
+import { ShownName } from "./ShownName";
 import type {
   ScanHistory,
   ScanHistoryEntry,
@@ -125,6 +126,8 @@ type ScanStatus = {
   historyId?: string | null;
   /** `null` until the scan has ended. */
   history?: ScanSaving | null;
+  /** As in the record, in seconds since 1970; `null` until the scan has ended. */
+  endedAt?: number | null;
 };
 
 /** How the scan on the scan page ended, and what became of its record. */
@@ -541,10 +544,9 @@ function App() {
   };
 
   /** After a start, home and the status bar go on with the newest scan of the history. */
-  const restoreLastScan = async (history: ScanHistory | null) => {
+  const restoreLastScan = async (history: ScanHistory | null, begun = scansBegunRef.current) => {
     const entry = history && lastEndedScan(history.entries);
     if (!entry) return;
-    const begun = scansBegunRef.current;
     // Without its report a completed scan is no longer called completed.
     const record = await invoke<ScanRecord>("get_scan_record", { id: entry.id }).catch(() => null);
     if (scansBegunRef.current !== begun) return;
@@ -688,7 +690,9 @@ function App() {
   }, []);
 
   useEffect(() => {
-    void scans.refresh().then(restoreLastScan);
+    // A scan can begin while the list is still being read.
+    const begun = scansBegunRef.current;
+    void scans.refresh().then((history) => restoreLastScan(history, begun));
   }, []);
 
   useEffect(() => {
@@ -764,7 +768,7 @@ function App() {
           continuePolling = true;
         } else {
           setScanResult(status.result);
-          setLastScanAt(Math.floor(Date.now() / 1_000));
+          setLastScanAt(status.endedAt ?? Math.floor(Date.now() / 1_000));
           setLastEnd({
             state: status.state,
             selectedPath: status.selectedPath,
@@ -1211,6 +1215,11 @@ function App() {
   const lastScanTitleTime = scanError && errorWithoutEnd ? null : lastScanTime;
   const lastScanNote = lastEnd && !errorWithoutEnd && savingNote(lastEnd, scans.history);
   const lastReport = scanError ? null : (scanResult?.report ?? null);
+  // What did not start has no place, and the one of the scan before it does not stand in for it.
+  const failedStart = scanError !== null && errorWithoutEnd;
+  const lastScanPlace = failedStart
+    ? null
+    : (scanResult?.selectedPath ?? lastEnd?.selectedPath ?? lastReport?.target ?? null);
   // In development builds the hash database blocks nothing and its demo record protects nothing.
   const hashTone: Tone =
     isDevelopmentBuild &&
@@ -1632,12 +1641,13 @@ function App() {
                   )}
                   <div className="path-row">
                     <span>{t("path")}</span>
-                    <code>
-                      {(lastReport && (scanResult?.selectedPath ?? lastReport.target)) ??
-                        lastEnd?.selectedPath ??
-                        "–"}
-                    </code>
+                    <code>{lastScanPlace ? <ShownName>{lastScanPlace}</ShownName> : "–"}</code>
                   </div>
+                  {!failedStart && newerUnreadable(scans.history, lastEnd?.id ?? null) && (
+                    <p className="inline-warning" data-testid="newer-record-unreadable">
+                      {t("newerRecordUnreadable")}
+                    </p>
+                  )}
                   <CoverageTable
                     counts={lastReport?.coverageCounts ?? null}
                     findingCount={lastReport?.findings.length ?? null}
@@ -1887,7 +1897,7 @@ function App() {
                         {activeScanProgress?.currentPath && (
                           <span className="scan-live-metrics">{t("scanLastReportedFile")}</span>
                         )}
-                        <code>{activeScanProgress?.currentPath ?? activeScanPath}</code>
+                        <code><ShownName>{activeScanProgress?.currentPath ?? activeScanPath}</ShownName></code>
                         {activeScanProgress && (
                           <span className="scan-live-metrics">
                             {t("filesSeen")}: {activeScanProgress.filesSeen.toLocaleString(language)} · {t("filesScanned")}: {activeScanProgress.filesScanned.toLocaleString(language)} · {t("bytesScanned")}: {formatBytes(activeScanProgress.bytesScanned, language)}

@@ -11,7 +11,8 @@ use std::{
     sync::Mutex,
 };
 use tauri::{AppHandle, Manager, async_runtime};
-use tauri_plugin_dialog::DialogExt;
+
+use crate::file_dialog;
 
 const MAX_SELECTED_PACKAGE_BYTES: u64 = 256 * 1024 * 1024;
 const DATABASE_PUBLIC_KEY_HEX: &str = env!("NAZAR_DATABASE_PUBLIC_KEY_HEX");
@@ -267,8 +268,7 @@ impl From<StoreError> for StoreErrorText {
 
 pub async fn pick_database_package(app: AppHandle) -> Result<Option<PathBuf>, String> {
     let (tx, mut rx) = async_runtime::channel(1);
-    app.dialog()
-        .file()
+    file_dialog(&app)
         .set_title("Select Nazar threat database / Nazar tehdit veritabanı seçin")
         .add_filter("Nazar Threat Database", &["etdb", "json"])
         .pick_file(move |selection| {

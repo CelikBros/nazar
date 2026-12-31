@@ -64,6 +64,18 @@ export function fileName(path) {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 }
 
+/**
+ * Control, direction and other invisible characters as their code, so that a name can neither
+ * begin a line of its own nor turn the order of a line round.
+ */
+export function visibleText(text) {
+  return text.replace(
+    /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu,
+    (character) =>
+      `[U+${character.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]`,
+  );
+}
+
 /** Fills age, time and date into a sentence. */
 export function signatureText(message, language, t) {
   const variables = {};

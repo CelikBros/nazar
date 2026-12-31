@@ -34,12 +34,12 @@ export function endText(state, errorCode, t) {
 
 /** The remark that belongs beside the numbers when the content engine did not do its part. */
 export function engineRemark(report, t) {
-  const summary = summarizeReport(report);
-  if (onlyHashesCompared(summary)) return t("coverageEngineNotConfigured");
-  if (summary.contentEngineStatus === "ran") return null;
+  const status = summarizeReport(report).contentEngineStatus;
+  if (status === null || status === "not_configured") return t("coverageEngineNotConfigured");
+  if (status === "ran") return null;
   return t("coverageEngineProblem", {
     engine: t("engineClamav"),
-    status: t(engineStatusKeys[summary.contentEngineStatus] ?? "unknownValue"),
+    status: t(engineStatusKeys[status] ?? "unknownValue"),
   });
 }
 
@@ -119,9 +119,10 @@ export function numbersText(report, language, t) {
   const single = total === 1;
   const gaps = partiallyExamined + notExamined;
   const count = (key, number) => t(key, { count: number.toLocaleString(language) });
+  const hashOnly = onlyHashesCompared(summarizeReport(report));
   const parts = [];
 
-  if (onlyHashesCompared(summarizeReport(report))) {
+  if (hashOnly) {
     const read = total - notExamined;
     if (read > 0) parts.push(count(read === 1 ? "numbersHashOnlyOne" : "numbersHashOnly", read));
   } else if (single) {
@@ -144,7 +145,8 @@ export function numbersText(report, language, t) {
     parts.push(single ? t(singleKey) : count(number === 1 ? oneKey : manyKey, number));
   };
   add(structureVerified, "numbersSingleStructure", "numbersStructureOne", "numbersStructure");
-  add(coverageUnverified, "numbersSingleUnverified", "numbersUnverifiedOne", "numbersUnverified");
+  // The comparison by hash above names the same files.
+  add(hashOnly ? 0 : coverageUnverified, "numbersSingleUnverified", "numbersUnverifiedOne", "numbersUnverified");
   if (report.reportTruncated && gaps > 0) parts.push(count("numbersGapsAtLeast", gaps));
   else add(gaps, "numbersSingleGap", "numbersGapsOne", "numbersGaps");
 
@@ -165,7 +167,23 @@ function summaryIsIncomplete(report) {
   );
 }
 
-/** What can be done about one file; two reasons with the same way out give it once. */
-export function gapAdvice(gap) {
-  return [...new Set(gap.reasons.map(({ code }) => coverageAdviceKeys[code]).filter(Boolean))];
+/** Advice that would bring the content of a file onto the disk or start it. */
+const opensTheFile = new Set([
+  "adviceExtract",
+  "adviceFetchAgain",
+  "adviceIfArchive",
+  "advicePassword",
+  "adviceTrustedSource",
+]);
+
+/**
+ * What can be done about one file; two reasons with the same way out give it once. Nobody is told
+ * to open a file that matched. A shortened report may have left out that very finding.
+ */
+export function gapAdvice(gap, { findings, reportTruncated }) {
+  const matched =
+    findings.some(({ path }) => path === gap.path) || (reportTruncated && findings.length > 0);
+  return [...new Set(gap.reasons.map(({ code }) => coverageAdviceKeys[code]))].filter(
+    (key) => key && !(matched && opensTheFile.has(key)),
+  );
 }

@@ -155,7 +155,7 @@ Details and limits are in [scan engine integration](engine-integration.en.md).
   overall level computed only by the Agent, and an action list that is always empty.
 - Agent orchestration of the exact-hash engine, the coverage inspector, and the optional content
   engine, including detection of files that change during the scan. Without a configured engine
-  the overall coverage is `unverified` at best.
+  the overall coverage is `unverified` at best, and no file counts as `examined`.
 - The desktop's result screen shows coverage, finding, and action separately and names files that
   were not fully examined.
 

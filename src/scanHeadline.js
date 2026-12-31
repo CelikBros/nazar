@@ -15,13 +15,13 @@ export function summarizeReport(report) {
 }
 
 /**
- * Without a content engine the Agent's best class means only that a file was read and compared by
- * its hash, so no file counts as fully examined. A status that is missing is no proof of one.
+ * Without a content engine that ran, a file was only read and compared by its hash, so none counts
+ * as fully examined. A status that is missing is no proof of one.
  */
 export function onlyHashesCompared(summary) {
   return (
     (summary.contentEngineStatus ?? null) === null ||
-    summary.contentEngineStatus === "not_configured"
+    ["not_configured", "unavailable"].includes(summary.contentEngineStatus)
   );
 }
 

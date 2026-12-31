@@ -665,6 +665,7 @@ const tr = {
   recordUnreadableDescription:
     "Bu kayıt bozulmuş ya da Nazar'ın bu sürümünün tanımadığı bir biçimde. Taramanın sonucu bilinmiyor.",
   lastScanUnknown: "Geçmiş okunamadı; son tarama bilinmiyor",
+  newerRecordUnreadable: "Geçmişte bundan daha yeni bir kayıt var ama okunamıyor; sonucu bilinmiyor.",
   harmlessTestMark: "Zararsız test",
   resultSaved: "Bu sonuç Geçmiş sayfasında kayıtlı.",
   resultRecordGone: "Bu sonucun kaydı artık geçmişte yok; sonuç Nazar kapanınca kaybolur.",
@@ -707,8 +708,10 @@ const tr = {
     "Kayıt silinemedi ve duruyor. Klasör izinlerini kontrol edip yeniden deneyin.",
   historyErrorDelete: "Kaydın silinip silinmediği bilinmiyor. Listeyi kontrol edin.",
   historyErrorDeleteAll: "Geçmişin silinip silinmediği bilinmiyor. Listeyi kontrol edin.",
-  historyErrorSettings:
-    "Ayar kaydedilemedi; Nazar yeniden açılınca eski ayar geçerli olur. Diskteki boş yeri kontrol edin.",
+  historyErrorSettingOff:
+    "Yeni taramalar şimdi kaydedilmiyor; ancak ayar diske yazılamadı ve Nazar yeniden açılınca eski ayar geçerli olur. Diskteki boş yeri kontrol edin.",
+  historyErrorSettingOn:
+    "Ayar diske yazılamadı ve kayıt açılmadı; yeni taramalar kaydedilmiyor. Diskteki boş yeri kontrol edin.",
   historyErrorSaving: "Ayarın değişip değişmediği bilinmiyor. Yeniden deneyin.",
   historyErrorOpen: "Kayıt açılamadı. Listeye dönüp yeniden deneyin.",
   deleteOneTitle: "Bu kayıt silinsin mi?",
@@ -1440,6 +1443,8 @@ const en: Record<keyof typeof tr, string> = {
   recordUnreadableDescription:
     "This record is damaged or in a form this version of Nazar does not know. The result of the scan is not known.",
   lastScanUnknown: "The history could not be read; the last scan is not known",
+  newerRecordUnreadable:
+    "The history has a newer record than this one, but it cannot be read; its result is not known.",
   harmlessTestMark: "Harmless test",
   resultSaved: "This result is kept on the History page.",
   resultRecordGone:
@@ -1484,8 +1489,10 @@ const en: Record<keyof typeof tr, string> = {
     "The record could not be deleted and is still there. Check the folder permissions and try again.",
   historyErrorDelete: "It is not known whether the record was deleted. Check the list.",
   historyErrorDeleteAll: "It is not known whether the history was deleted. Check the list.",
-  historyErrorSettings:
-    "The setting could not be saved; after Nazar is restarted the old setting applies again. Check the free space on the disk.",
+  historyErrorSettingOff:
+    "New scans are not saved now, but the setting could not be written to the disk; after Nazar is restarted the old setting applies again. Check the free space on the disk.",
+  historyErrorSettingOn:
+    "The setting could not be written to the disk and saving was not switched on; new scans are not saved. Check the free space on the disk.",
   historyErrorSaving: "It is not known whether the setting changed. Try again.",
   historyErrorOpen: "The record could not be opened. Go back to the list and try again.",
   deleteOneTitle: "Delete this record?",

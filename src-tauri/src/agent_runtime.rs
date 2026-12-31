@@ -20,14 +20,14 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, async_runtime};
-use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_shell::{ShellExt, process::CommandChild};
 
 use crate::database_runtime::{
     DatabaseTrustModeDto, database_store_root, database_trust_mode, signature_update_root,
     trusted_database_package_sha256, trusted_database_public_key_hex,
 };
-use crate::scan_history::{HistoryOutcome, HistoryTicket, ScanHistory};
+use crate::file_dialog;
+use crate::scan_history::{HistoryOutcome, HistoryTicket, ScanHistory, clock};
 use crate::signature_updates::{SignatureCheckAnswer, SignatureCheckResult};
 
 const AGENT_SIDECAR_NAME: &str = "nazar-agent-sidecar";
@@ -92,6 +92,8 @@ struct ScanJob {
     cancel_ipc_in_flight: u32,
     operation_closeout_pending: bool,
     operation_dispatched: bool,
+    /// Seconds since 1970, once the scan has ended.
+    ended_at: Option<u64>,
     /// Learns the one end of this scan. Absent when nothing can be written down.
     history: Option<Arc<HistoryTicket>>,
 }
@@ -633,6 +635,8 @@ pub struct ScanStatusDto {
     pub progress: Option<ScanProgressResponse>,
     pub result: Option<ScanCommandResult>,
     pub error: Option<String>,
+    /// Seconds since 1970, the same as in the record. Absent until the scan has ended.
+    pub ended_at: Option<u64>,
     /// The record of this scan in the history, while there is one.
     pub history_id: Option<String>,
     /// Absent until the scan has ended, and after that only while its record is still being
@@ -1241,6 +1245,7 @@ impl AgentRuntime {
                     cancel_ipc_in_flight: 0,
                     operation_closeout_pending: false,
                     operation_dispatched: false,
+                    ended_at: None,
                     history,
                 },
             );
@@ -1511,11 +1516,16 @@ impl ScanJob {
             candidate
         };
         // The only place where a scan ends, so the history learns every end once and as it is.
+        let ended_at = clock();
+        self.ended_at = Some(ended_at);
         if let Some(history) = &self.history {
-            history.end(match &self.state {
-                ScanJobState::Finished(result) => Some(result.clone()),
-                _ => None,
-            });
+            history.end(
+                ended_at,
+                match &self.state {
+                    ScanJobState::Finished(result) => Some(result.clone()),
+                    _ => None,
+                },
+            );
         }
         true
     }
@@ -1626,6 +1636,7 @@ impl ScanJob {
             history_id: self.history.as_ref().and_then(|history| history.id()),
             result,
             error,
+            ended_at: self.ended_at,
         }
     }
 }
@@ -2079,8 +2090,7 @@ impl AgentStatusDto {
 pub async fn pick_scan_file(app: AppHandle) -> Result<Option<PathBuf>, String> {
     let (tx, mut rx) = async_runtime::channel(1);
 
-    app.dialog()
-        .file()
+    file_dialog(&app)
         .set_title("Select a file to scan / Taranacak dosyayı seçin")
         .pick_file(move |selection| {
             let _ = tx.blocking_send(selection);
@@ -2103,8 +2113,7 @@ pub async fn pick_scan_file(app: AppHandle) -> Result<Option<PathBuf>, String> {
 pub async fn pick_scan_folder(app: AppHandle) -> Result<Option<PathBuf>, String> {
     let (tx, mut rx) = async_runtime::channel(1);
 
-    app.dialog()
-        .file()
+    file_dialog(&app)
         .set_title("Select a folder to scan / Taranacak klasörü seçin")
         .pick_folder(move |selection| {
             let _ = tx.blocking_send(selection);
@@ -2348,6 +2357,7 @@ mod tests {
             cancel_ipc_in_flight: 0,
             operation_closeout_pending: false,
             operation_dispatched,
+            ended_at: None,
             history: None,
         }
     }
@@ -4765,6 +4775,8 @@ mod tests {
             let entry = entries.remove(0);
             assert_eq!(entry.id, id);
             assert_eq!(history.result(id), status.result);
+            assert!(status.ended_at.is_some());
+            assert_eq!(entry.ended_at, status.ended_at);
             entry
         }
 
@@ -4865,7 +4877,8 @@ mod tests {
                 let folder = TestFolder::new();
                 let history = folder.window();
                 let runtime = running_scan(&history);
-                assert_eq!(runtime.scan_status(ID).unwrap().history, None, "{case}");
+                let running = runtime.scan_status(ID).unwrap();
+                assert_eq!((running.history, running.ended_at), (None, None), "{case}");
                 end(&runtime);
                 let status = runtime.scan_status(ID).unwrap();
                 let entry = recorded(&history, &status);
@@ -5003,6 +5016,7 @@ mod tests {
             let shown = serde_json::to_value(&status).unwrap();
             assert_eq!(shown["history"], "not_saved");
             assert!(shown["historyId"].is_null());
+            assert!(shown["endedAt"].is_u64());
         }
     }
 }

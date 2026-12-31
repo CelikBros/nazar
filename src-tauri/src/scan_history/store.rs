@@ -82,7 +82,7 @@ fn seconds(time: SystemTime) -> u64 {
         .map_or(0, |duration| duration.as_secs())
 }
 
-pub(super) fn clock() -> u64 {
+pub(crate) fn clock() -> u64 {
     seconds(SystemTime::now())
 }
 
@@ -277,54 +277,85 @@ impl Seen {
             .is_none_or(|record| record.state == RecordState::Begun)
     }
 
-    /// A date that is still to come says nothing; the last change of the file stands in for it.
+    fn recorded(&self) -> Option<u64> {
+        self.record()
+            .map(|record| record.ended_at.unwrap_or(record.started_at))
+    }
+
     fn sorting_time(&self, now: u64) -> (u64, u64) {
         let started = self.record().map(|record| record.started_at);
-        let time = started
-            .filter(|time| *time <= now)
-            .unwrap_or_else(|| self.touched.map_or(now, |touched| touched.min(now)));
-        (time, started.unwrap_or_default())
+        let place = self
+            .touched
+            .map_or(now, |touched| place(self.recorded(), touched, now));
+        (place, started.unwrap_or_default())
     }
 
     fn age(&self, now: u64) -> Age {
-        let recorded = self
-            .record()
-            .map(|record| record.ended_at.unwrap_or(record.started_at));
         self.touched
-            .map_or(Age::Keep, |touched| age(recorded, touched, now))
+            .map_or(Age::Keep, |touched| age(self.recorded(), touched, now))
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Age {
     Keep,
-    /// Keep, and set the last change of the file to the present time.
-    Mark,
+    /// Keep, and set the last change of the file to this time.
+    Mark(u64),
     Delete,
 }
+
+const KEEP: u64 = KEEP_DAYS * DAY;
+/// From here on a record is old: one day before its time.
+const OLD: u64 = KEEP - DAY;
 
 /// A clock that runs ahead makes every record look old, so age alone deletes nothing: the file is
 /// marked when its record is first seen as old, one day before its time, and deleted only when a
 /// later look, at least a day after, still finds it old. A record dated in the future is kept as
 /// long as any other, counted from the first look that finds it so.
+///
+/// So is a record that no look has found young: the clock may have been behind when it was
+/// written. The first look a day or more after its date is marked too, which tells the two apart.
+/// The mark for its whole time lies ahead, one day before its end like every other.
 pub(super) fn age(recorded: Option<u64>, touched: u64, now: u64) -> Age {
-    const KEEP: u64 = KEEP_DAYS * DAY;
     let Some(recorded) = recorded.filter(|time| *time <= now) else {
         return match now.checked_sub(touched) {
-            None => Age::Mark,
+            None => Age::Mark(now),
             Some(age) if age >= KEEP => Age::Delete,
             Some(_) => Age::Keep,
         };
     };
-    let old = recorded + KEEP - DAY;
-    if now < old {
+    let (seen_again, old, end) = (recorded + DAY, recorded + OLD, recorded + KEEP);
+    if now < seen_again {
         Age::Keep
-    } else if !(old..=now).contains(&touched) {
-        Age::Mark
-    } else if now >= recorded + KEEP && now - touched >= DAY {
-        Age::Delete
+    } else if now < old {
+        if (seen_again..=now).contains(&touched) {
+            Age::Keep
+        } else {
+            Age::Mark(now)
+        }
+    } else if (old..=now + OLD).contains(&touched) {
+        if now >= end && now >= touched + DAY {
+            Age::Delete
+        } else {
+            Age::Keep
+        }
+    } else if now < end || (seen_again..old).contains(&touched) {
+        Age::Mark(now)
     } else {
-        Age::Keep
+        Age::Mark(now + OLD)
+    }
+}
+
+/// The time that decides which records are the newest: the date of the record, or the look that
+/// stands in for it because the date is still to come or was too old from the beginning.
+fn place(recorded: Option<u64>, touched: u64, now: u64) -> u64 {
+    match recorded.filter(|time| *time <= now) {
+        None => touched.min(now),
+        Some(recorded) => match age(Some(recorded), touched, now) {
+            Age::Mark(time) if time > now => now,
+            _ if (recorded + KEEP..=now + OLD).contains(&touched) => touched - OLD,
+            _ => recorded,
+        },
     }
 }
 
@@ -569,15 +600,23 @@ impl Folder {
         }
     }
 
-    /// Deletes what is older than 90 days or beyond the newest 500. A running scan stays.
-    pub(super) fn prune(&self, now: u64) {
-        let mut kept = 0;
+    /// Deletes what is older than 90 days or beyond the newest 500. A running scan stays, and so
+    /// does the record that was `written` in this step, whatever its date says.
+    pub(super) fn prune(&self, now: u64, written: Option<&RecordId>) {
+        let mut kept = usize::from(written.is_some());
         for seen in self.list(now).unwrap_or_default() {
+            if Some(&seen.id) == written {
+                // Its file is new, so a date that is old already can only be wrong.
+                if seen.recorded().is_some_and(|date| date + OLD <= now) {
+                    let _ = self.mark(&seen.id, now + OLD);
+                }
+                continue;
+            }
             let delete = kept >= KEEP_SCANS
                 || match seen.age(now) {
                     Age::Keep => false,
-                    Age::Mark => {
-                        let _ = self.mark(&seen.id, now);
+                    Age::Mark(time) => {
+                        let _ = self.mark(&seen.id, time);
                         false
                     }
                     Age::Delete => true,
@@ -588,11 +627,11 @@ impl Folder {
         }
     }
 
-    fn mark(&self, id: &RecordId, now: u64) -> io::Result<()> {
+    fn mark(&self, id: &RecordId, time: u64) -> io::Result<()> {
         OpenOptions::new()
             .write(true)
             .open(self.file(id, RECORD))?
-            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(now))
+            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(time))
     }
 
     /// On until it is switched off. Of a setting that is damaged or cannot be read only this much

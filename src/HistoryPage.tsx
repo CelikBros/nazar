@@ -11,8 +11,9 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { AskingWindow } from "./AskingWindow";
 import { ExportWindow, type ReportWriter } from "./ExportWindow";
-import { formatMoment, formatWhen } from "./formatting.js";
+import { formatMoment, formatWhen, visibleText } from "./formatting.js";
 import {
+  asksForRecord,
   entryEnd,
   entryTime,
   examinedText,
@@ -23,6 +24,7 @@ import { ToneIcon } from "./Icon";
 import type { ReportedScan } from "./reportText.js";
 import { scanTitle, scanTone } from "./resultText.js";
 import { ScanEndNotice, ScanResultView, renderTechnicalError } from "./ScanResultView";
+import { ShownName } from "./ShownName";
 import type { ScanHistoryEntry, ScanRecord } from "./scanHistory";
 import { useRepeatedLook, type ScanHistoryHandle } from "./useScanHistory";
 
@@ -255,14 +257,18 @@ function HistoryList({
   );
 }
 
-/** Lets a long path break after a separator before it breaks inside a name; copying is unchanged. */
+/** Like `ShownName`, but a long path breaks after a separator before it breaks inside a name. */
 function PathText({ path }: { path: string }) {
-  return path.split(/(?<=[\\/])/).map((part, index) => (
-    <Fragment key={index}>
-      {index > 0 && <wbr />}
-      {part}
-    </Fragment>
-  ));
+  return (
+    <bdi>
+      {visibleText(path).split(/(?<=[\\/])/).map((part, index) => (
+        <Fragment key={index}>
+          {index > 0 && <wbr />}
+          {part}
+        </Fragment>
+      ))}
+    </bdi>
+  );
 }
 
 function HistoryRow({
@@ -322,8 +328,7 @@ function HistoryRecord({
   useEffect(() => headingRef.current?.focus({ preventScroll: true }), []);
   // Asked again when a running scan has ended meanwhile.
   useEffect(() => {
-    // The row is gone because the record was deleted here; there is nothing more to ask.
-    if (record && listedState === undefined) return;
+    if (!asksForRecord(record, listedState)) return;
     let current = true;
     invoke<ScanRecord>("get_scan_record", { id })
       .then((answer) => {
@@ -401,7 +406,7 @@ function HistoryRecord({
           {entry?.selectedPath && !(record?.result?.report && !lost) && (
             <div className="path-row">
               <span>{t("path")}</span>
-              <code>{entry.selectedPath}</code>
+              <code><ShownName>{entry.selectedPath}</ShownName></code>
             </div>
           )}
         </div>
@@ -466,7 +471,7 @@ function HistoryRecord({
             <strong>{scanTitle(end, language, t)}</strong>
             {time !== null && ` · ${formatMoment(time, language)}`}
           </p>
-          {entry?.selectedPath && <p><code>{entry.selectedPath}</code></p>}
+          {entry?.selectedPath && <p><code><ShownName>{entry.selectedPath}</ShownName></code></p>}
           <p>{t("deleteOneText")}</p>
           <p>{t("deleteFilesStay")}</p>
         </AskingWindow>
