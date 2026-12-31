@@ -40,7 +40,7 @@ kanallarında farklı anahtar kullanılması harici release politikası kararıd
 uygulama bunu garanti etmez.
 
 Tamamlanan taramanın teknik köken bilgisi, tarama öncesi frontend durumundan yeniden
-üretilmez; Agent'ın IPC v6 raporundan gösterilir. Sonuç kapsamı, bulguları
+üretilmez; Agent'ın IPC raporundan gösterilir. Sonuç kapsamı, bulguları
 ve eylemi ayrı gösterir; ekran, Agent'ın bildirdiği kapsamı yükseltemez. Sonuç ayrıca veritabanı sürümünü, imza
 sayısını, yayın sırasını, kesin paket SHA-256 kimliğini ve masaüstü build'inin güven
 modunu gösterebilir. Geliştirme akışında bu değerler tam olarak sabitlenmiş zararsız
@@ -56,7 +56,7 @@ güvenlik kararı veya etkin koruma olarak sunulamaz.
 | Güvenlik | İsteğe bağlı tarama, tehdit veritabanı, algılama derinliği, gerçek zamanlı koruma ve karantina | Her yeteneğin gerçek durumunu gösteren tek katalog sayfası |
 | Ağ ve Gizlilik | Güvenlik duvarı ve VPN | Yol haritası kanıtına bağlı planlı yetenekler |
 | Nazar Zekâsı | İmza, statik analiz, davranış, itibar ve ölçülmüş ML korelasyonu | M7 planlandı; etkin AI koruması gibi gösterilmez |
-| Etkinlik Merkezi | Yerel olaylar, tarama geçmişi ve denetlenebilir kararlar | Kapsam henüz tamamlanmadı |
+| Geçmiş | Bu bilgisayardaki taramalar, sonuçları ve dışa aktarılan rapor | Liste ve açılan kayıt; silinebilir ve kapatılabilir |
 | Yol Haritası | M0–M7 kapıları ve teknik temeller | Tam katalog ve bağımlılıklar |
 
 src/productRoadmap.ts, kullanıcıya dönük tek katalog kaynağıdır. Vaat edilen herhangi

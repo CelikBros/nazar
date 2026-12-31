@@ -38,7 +38,7 @@ at build time without an externally supplied public key that differs from the de
 Whether preview and stable use different keys is an external release-policy decision,
 not a guarantee made by the current implementation.
 
-For a completed scan, technical provenance is rendered from the Agent's IPC v6 report,
+For a completed scan, technical provenance is rendered from the Agent's IPC report,
 not reconstructed from frontend state captured before the scan. The result shows coverage,
 findings, and actions separately, and the screen never raises the coverage the Agent
 reported. It may also show
@@ -56,7 +56,7 @@ presented as real-malware coverage, a safety verdict, or active protection.
 | Security | On-demand scan, threat database, detection depth, real-time protection, quarantine | One catalog page with a truthful state per capability |
 | Network & Privacy | Firewall and VPN | Planned capabilities, linked to their roadmap evidence |
 | Nazar Intelligence | Signature, static, behavior, reputation, and measured ML correlation | M7 planned; never shown as active AI protection |
-| Activity Center | Local events, scan history, and auditable decisions | Scope not yet complete |
+| History | The scans on this computer, their results, and the exported report | List and opened record; can be deleted and switched off |
 | Roadmap | M0 through M7 gates and technical foundations | Complete catalog and dependencies |
 
 src/productRoadmap.ts is the single user-facing catalog. A TypeScript build-time guard

@@ -76,7 +76,8 @@ aşama proje sahibinin "devam" kararıyla biter.
 
 **31 Aralık 2026 itibarıyla durum:** 0–3. aşamalar bitti; 2 ve 3. aşamalar yalnız geliştirme içindir,
 ayrıntılar [tarama motorunun bağlanması](engine-integration.tr.md) belgesindedir. İmza
-güncellemesi resmî sunucudan bir kez başarıyla yapıldı. 4–8. aşamalar başlamadı.
+güncellemesi resmî sunucudan bir kez başarıyla yapıldı. 4. aşama yapıldı,
+yalnız beş kişilik deneme kaldı; 4a. aşama tasarlandı. 5–8. aşamalar başlamadı.
 Yukarıdaki yön kararı, 1. aşamadan önce yazıldığı
 biçimiyle korunmuştur.
 
