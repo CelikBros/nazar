@@ -10,7 +10,7 @@ The project's direction was decided on 30 December 2026; the purpose, stages, an
 are in the [roadmap](roadmap.en.md). Stage 1, the ClamAV experiment outside the product, was
 completed on the same day, and the project owner decided to continue. Stage 2, attaching the
 engine, was completed and merged on the same day as well. Stage 3, signature updates, is in
-progress; it ends with the first download from the official server and the merge. What both have
+progress; it ends with the merge. What both have
 added is listed below. Everything related to ClamAV exists for development only: nothing of it is
 shipped to users, and it is not protection.
 
@@ -174,8 +174,11 @@ Details and limits are in [scan engine integration](engine-integration.en.md).
   cut, stall, refuse, redirect, or never end, signature files changed by hand, a wrong clock, two Agents
   on one store, and twenty updates in a row. The Agent, its scanner, and its updater end with a desktop
   that was killed.
-- The tests use a server on the same machine and the screens were checked with substituted answers; an
-  update from the official server has not yet been started from the window.
+- The tests use a server on the same machine and the screens were checked with substituted answers.
+- On 31 December 2026 a first update from the official server was started from the window on Windows:
+  consent, download, proof with the scanner, and activation took about half a minute, and a scan of the
+  harmless sample then ran with those signatures. Fetching only a changed part from the official server
+  has not been tried yet.
 
 ## Verified behavior
 
@@ -209,7 +212,7 @@ and removed from the product build script afterward.
 
 ## Work in progress
 
-- Stage 3: a first update from the official server started from the window, and the merge.
+- Stage 3: the merge.
 - Stages 4–8, up to quarantine, have not started; their order and completion
   gates are in the [roadmap](roadmap.en.md).
 - A privileged-service-owned persistent release state that protects the package digest

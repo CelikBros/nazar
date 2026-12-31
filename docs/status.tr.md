@@ -9,8 +9,8 @@ Son güncelleme: 31 Aralık 2026
 Projenin yönü 30 Aralık 2026'da kararlaştırıldı; amaç, aşamalar ve riskler
 [yol haritasındadır](roadmap.tr.md). Ürünün dışında yapılan ClamAV deneyi (1. aşama) aynı gün
 tamamlandı ve proje sahibi devam kararı verdi. Motorun bağlanması (2. aşama) da aynı gün
-tamamlanıp ana dala birleştirildi. İmza güncellemeleri (3. aşama) sürmektedir; resmî sunucudan ilk
-indirme ve birleştirmeyle biter. İkisinin ekledikleri aşağıda listelenmiştir. ClamAV ile ilgili her
+tamamlanıp ana dala birleştirildi. İmza güncellemeleri (3. aşama) sürmektedir;
+birleştirmeyle biter. İkisinin ekledikleri aşağıda listelenmiştir. ClamAV ile ilgili her
 şey yalnız geliştirme içindir: hiçbir parçası kullanıcılara dağıtılmaz ve koruma değildir.
 
 ## Tamamlanan temel
@@ -175,8 +175,10 @@ Ayrıntılar ve sınırlar [tarama motorunun bağlanması](engine-integration.tr
   kesen, susan, reddeden, başka yere yönlendiren veya hiç bitirmeyen sunucular; elle değiştirilen imza
   dosyaları; yanlış saat; aynı depoda iki Agent ve art arda yirmi güncelleme. Agent, tarayıcısı ve
   güncelleyicisi, zorla kapatılan masaüstüyle birlikte sona erer.
-- Testler aynı makinedeki bir sunucuyu kullanır; ekranlar yerine konmuş yanıtlarla denetlendi. Pencereden
-  resmî sunucuya henüz bir güncelleme başlatılmadı.
+- Testler aynı makinedeki bir sunucuyu kullanır; ekranlar yerine konmuş yanıtlarla denetlendi.
+- 31 Aralık 2026'da Windows'ta resmî sunucudan ilk güncelleme pencereden başlatıldı: onay, indirme,
+  tarayıcıyla doğrulama ve geçiş yaklaşık yarım dakika sürdü; zararsız örnek ardından bu imzalarla
+  tarandı. Resmî sunucudan yalnız değişen bölümün indirilmesi henüz denenmedi.
 
 ## Doğrulanan davranış
 
@@ -210,7 +212,7 @@ sonrasında ürün build scriptinden kaldırılmıştır.
 
 ## Devam eden iş
 
-- 3. aşama: pencereden başlatılan ve resmî sunucuya giden ilk güncelleme ile birleştirme.
+- 3. aşama: birleştirme.
 - Karantinaya kadar 4–8. aşamalar başlamadı; sıraları ve tamamlanma
   kapıları [yol haritasındadır](roadmap.tr.md).
 - Uçtan uca taşınan paket digest kimliğini koruyan, ayrıcalıklı servise ait kalıcı yayın

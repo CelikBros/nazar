@@ -75,8 +75,7 @@ stage ends with the project owner's "continue".
 
 **State on 31 December 2026:** stages 0, 1, and 2 are done; stage 2 was merged on 30 December,
 for development only, see [scan engine integration](engine-integration.en.md). Stage 3 is in
-progress: updates work against a server on the same machine; what is missing is the first
-download from the official server and the merge. Stages 4–8 have not started. The direction
+progress: signature updates work, also from the official server; what is missing is the merge. Stages 4–8 have not started. The direction
 decision above is kept as it was written before stage 1.
 
 No dates are promised: any date given before stage 1's measurements would be a guess.

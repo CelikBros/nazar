@@ -76,8 +76,7 @@ aşama proje sahibinin "devam" kararıyla biter.
 **31 Aralık 2026 itibarıyla durum:** 0, 1 ve 2. aşamalar bitti; 2. aşama yalnız geliştirme için
 30 Aralık'ta ana dala birleştirildi, ayrıntılar
 [tarama motorunun bağlanması](engine-integration.tr.md) belgesindedir. 3. aşama sürüyor:
-güncellemeler aynı makinedeki bir sunucuyla çalışıyor; eksik olan, resmî sunucudan ilk indirme ve
-birleştirmedir. 4–8. aşamalar başlamadı. Yukarıdaki yön kararı, 1. aşamadan önce yazıldığı
+imza güncellemeleri resmî sunucudan da çalışıyor; eksik olan birleştirmedir. 4–8. aşamalar başlamadı. Yukarıdaki yön kararı, 1. aşamadan önce yazıldığı
 biçimiyle korunmuştur.
 
 Tarih sözü verilmez: 1. aşamanın ölçümlerinden önce verilecek her tarih tahmin olur.

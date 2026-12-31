@@ -134,6 +134,14 @@ impl Drop for Agent {
     fn drop(&mut self) {
         let _ = self.process.kill();
         let _ = self.process.wait();
+        // Only the Agent's own words say why something failed.
+        if thread::panicking()
+            && let Some(mut output) = self.process.stderr.take()
+        {
+            let mut log = Vec::new();
+            let _ = output.read_to_end(&mut log);
+            eprintln!("--- Agent ---\n{}", String::from_utf8_lossy(&log));
+        }
     }
 }
 
