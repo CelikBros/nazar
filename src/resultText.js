@@ -124,6 +124,8 @@ export function numbersText(report, language, t) {
   const total = report.filesSeen;
   const listComplete = report.fileListComplete ?? true;
   const single = total === 1 && listComplete;
+  // "All" would sound as if the files in the cloud were among them.
+  const cloudLeft = report.scanNotes?.some(({ code }) => code.startsWith("cloud_only_"));
   const limit = limitKeys.find(([code]) => report.scanNotes?.some((note) => note.code === code));
   if (total === 0) return limit ? `${t(limit[1])}.` : null;
   const late = Math.min(
@@ -139,9 +141,10 @@ export function numbersText(report, language, t) {
     const read = total - notExamined;
     if (read > 0) parts.push(count(read === 1 ? "numbersHashOnlyOne" : "numbersHashOnly", read));
   } else if (single) {
-    if (examined === 1) parts.push(t("numbersSingleExamined"));
+    if (examined === 1) parts.push(t(cloudLeft ? "numbersSingleLocal" : "numbersSingleExamined"));
   } else if (examined === total) {
-    parts.push(count(listComplete ? "numbersAll" : "numbersAllListed", total));
+    const all = cloudLeft ? "numbersAllLocal" : "numbersAll";
+    parts.push(count(listComplete ? all : "numbersAllListed", total));
   } else if (examined === 0) {
     parts.push(count("numbersNone", total));
   } else {

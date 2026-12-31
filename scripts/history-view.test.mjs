@@ -181,7 +181,7 @@ test("a limit stands before the numbers and what follows from it after them", ()
   ]);
   const cloud = { overallCoverage: "unverified", scanNotes: notes(["cloud_only_files", 74]) };
   assert.deepEqual(say({ examined: 5 }, cloud), [
-    "5 dosyanın hepsi tam incelendi.",
+    "Bu bilgisayarda duran 5 dosyanın hepsi tam incelendi.",
     "74 dosya yalnız bulutta duruyor; indirilmesin diye bakılmadı.",
   ]);
   for (const language of ["tr", "en"]) {
