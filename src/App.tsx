@@ -1,12 +1,19 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { ExportWindow } from "./ExportWindow";
+import { formatBytes, formatWhen, signatureText } from "./formatting.js";
+import { HistoryPage } from "./HistoryPage";
+import { entryTime, lastEndedScan, newerUnreadable, noLastScanKey, savingNote } from "./historyView.js";
 import {
   detectLanguage,
   LANGUAGE_STORAGE_KEY,
   translate,
+  trialKeys,
   type Language,
+  type TranslateFn,
   type TranslationKey,
 } from "./i18n";
+import { Icon, ToneIcon, type IconName, type Tone } from "./Icon";
 import {
   productAreas,
   roadmapModules,
@@ -17,47 +24,47 @@ import {
   type RoadmapPhaseId,
   type RoadmapPhaseState,
 } from "./productRoadmap";
+import { NoticesWindow } from "./NoticesWindow";
+import type { ReportedScan } from "./reportText.js";
+import { engineRemark, isHarmlessTest, scanTitle, scanTone, type ScanEnd } from "./resultText.js";
+import { scanHeadline, summarizeReport } from "./scanHeadline.js";
 import {
-  RESULT_INITIAL_COUNT,
-  initialVisibleResultCount,
-  nextVisibleResultCount,
-  remainingResultCount,
-} from "./resultPagination.js";
-import { groupCoverageIssues, scanHeadline } from "./scanHeadline.js";
+  CoverageTable,
+  ScanEndNotice,
+  ScanResultView,
+  SignatureSourceList,
+  formatDatabaseTrustMode,
+  renderTechnicalError,
+} from "./ScanResultView";
+import { ShownName } from "./ShownName";
+import type {
+  ScanHistory,
+  ScanHistoryEntry,
+  ScanHistoryState,
+  ScanRecord,
+  ScanSaving,
+} from "./scanHistory";
 import {
-  coverageClasses,
-  coverageIssueKeys,
-  coverageSourceKeys,
-  engineNameKeys,
   engineStateKeys,
-  engineStatusKeys,
   type ContentEngineHealth,
-  type CoverageIssueCode,
-  type ScanReport,
-  type SignatureSource,
+  type DatabaseTrustMode,
+  type ScanCommandResult,
 } from "./scanReport";
 import {
   ConsentWindow,
   SignaturePanel,
   WithdrawWindow,
-  formatDate,
   signatureLineText,
-  signatureText,
   useSignatureUpdates,
 } from "./SignaturePanel";
-import {
-  answerOrder,
-  consentOffer,
-  homeNotice,
-  reportSignatures,
-  type LastScan,
-} from "./signatureView.js";
+import { answerOrder, consentOffer, homeNotice, type LastScan } from "./signatureView.js";
+import { useScanHistory } from "./useScanHistory";
 import nazarMarkUrl from "../assets/brand/nazar-mark.svg";
 import "./App.css";
 
 type ModuleId = "scanner" | "realtime" | "firewall" | "vpn";
 type ModuleState = "in_development" | "planned";
-type PageId = "home" | "scan" | ProductAreaId | "roadmap";
+type PageId = "home" | "scan" | "history" | ProductAreaId | "roadmap";
 type HomeStatus =
   | "checking"
   | "engine_checking"
@@ -69,28 +76,14 @@ type HomeStatus =
   | "engine_unavailable"
   | "no_signatures";
 type ReadinessState = "checking" | "ready" | "warning" | "error";
-type Tone = "ready" | "warning" | "error" | "neutral";
 type ScanUiState = "idle" | "selecting" | "queued" | "running" | "cancellation_requested";
 type DatabaseUiState = "idle" | "running";
-type DatabaseTrustMode = "development_demo" | "preview" | "stable";
-type AgentErrorCode =
-  | "agent_busy"
-  | "unauthorized"
-  | "unsupported_protocol"
-  | "invalid_request"
-  | "invalid_path"
-  | "frame_too_large"
-  | "scan_cancelled"
-  | "scan_failed"
-  | "scan_limit_exceeded"
-  | "scan_timed_out"
-  | "signature_generation_gone";
-
 type DashboardSnapshot = {
   productName: string;
   appVersion: string;
   buildId: string;
   releaseChannel: "development" | "preview" | "stable";
+  trial: boolean;
   buildProfile: "debug" | "release";
   platform: string;
   protectionState: "setup_required";
@@ -117,24 +110,6 @@ type AgentStatus = {
   lastError: string | null;
 };
 
-type ResultListKind = "detections" | "issues";
-
-type ResultPaginationState = {
-  report: ScanReport;
-  visibleDetections: number;
-  visibleIssues: number;
-  focusTarget: ResultListKind | null;
-};
-
-type ScanCommandResult = {
-  state: "completed" | "agent_rejected" | "cancelled_by_user" | "timed_out";
-  selectedPath: string | null;
-  report: ScanReport | null;
-  errorCode: AgentErrorCode | null;
-  databaseTrustMode: DatabaseTrustMode | null;
-  developmentFixture: boolean;
-};
-
 type ScanStartResult = {
   state: "started" | "cancelled_by_user";
   scanId: string | null;
@@ -148,6 +123,23 @@ type ScanStatus = {
   progress: ScanProgress | null;
   result: ScanCommandResult | null;
   error: string | null;
+  historyId?: string | null;
+  /** `null` until the scan has ended. */
+  history?: ScanSaving | null;
+  /** As in the record, in seconds since 1970; `null` until the scan has ended. */
+  endedAt?: number | null;
+};
+
+/** How the scan on the scan page ended, and what became of its record. */
+type LastEnd = {
+  state: ScanHistoryState;
+  selectedPath: string | null;
+  id: string | null;
+  saving: ScanSaving | null;
+  /** The list was read after the end. */
+  listed: boolean;
+  /** Taken from the history after a start; it was not made in this session. */
+  entry: ScanHistoryEntry | null;
 };
 
 type ScanProgress = {
@@ -189,35 +181,17 @@ type DevelopmentFixtureScanStartResult = {
   scanError: string | null;
 };
 
-type IconName =
-  | "activity"
-  | "alert"
-  | "check"
-  | "chevron"
-  | "database"
-  | "exclamation"
-  | "firewall"
-  | "home"
-  | "lock"
-  | "menu"
-  | "neutral"
-  | "planned"
-  | "progress"
-  | "quarantine"
-  | "roadmap"
-  | "scan"
-  | "shield"
-  | "sparkles"
-  | "vpn";
-
-/** An area is planned while none of its modules can be used yet. */
+/**
+ * An area is planned while none of its modules can be used yet. The history stands in the place of
+ * the activity center until that has more to show; the roadmap still names it.
+ */
 const navigationAreas = productAreas.map((area) => ({
   ...area,
   planned: area.moduleIds.every((moduleId) => {
     const state = roadmapModules.find((module) => module.id === moduleId)?.state;
     return state !== undefined && isPlannedState(state);
   }),
-}));
+})).filter((area) => area.id !== "activity");
 
 function isPlannedState(state: RoadmapModuleState): boolean {
   return state === "planned" || state === "next" || state === "scope";
@@ -318,97 +292,6 @@ const homeStatusContent: Record<
   },
 };
 
-function Icon({
-  className = "",
-  name,
-  size = 20,
-}: {
-  className?: string;
-  name: IconName;
-  size?: number;
-}) {
-  const paths: Record<IconName, ReactNode> = {
-    activity: <path d="M4 18V9m6 9V5m6 13v-6m6 6V3" />,
-    alert: <path d="M12 4 2.8 20h18.4L12 4Zm0 6v4.5m0 2.7v.1" />,
-    check: (
-      <>
-        <circle cx="12" cy="12" r="9" />
-        <path d="m8 12.3 2.7 2.7L16 9.6" />
-      </>
-    ),
-    chevron: <path d="m9 18 6-6-6-6" />,
-    database: (
-      <>
-        <ellipse cx="12" cy="5" rx="8" ry="3" />
-        <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6" />
-      </>
-    ),
-    exclamation: (
-      <>
-        <circle cx="12" cy="12" r="9" />
-        <path d="M12 7.5v5m0 3.4v.1" />
-      </>
-    ),
-    firewall: (
-      <>
-        <path d="M4 4h16v16H4zM4 9h16M4 15h16M9 4v5m6 0v6m-6 0v5m11-8h-5M9 12H4" />
-      </>
-    ),
-    home: <path d="m3 11 9-8 9 8M5 10v10h14V10M9 20v-6h6v6" />,
-    lock: (
-      <>
-        <rect x="5" y="10" width="14" height="11" rx="2" />
-        <path d="M8 10V7a4 4 0 0 1 8 0v3" />
-      </>
-    ),
-    menu: <path d="M4 7h16M4 12h16M4 17h16" />,
-    neutral: (
-      <>
-        <circle cx="12" cy="12" r="9" />
-        <path d="M8.5 12h7" />
-      </>
-    ),
-    planned: <circle cx="12" cy="12" r="9" strokeDasharray="3 3.28" />,
-    progress: (
-      <>
-        <circle cx="12" cy="12" r="9" />
-        <path d="M12 7v5l3.2 2" />
-      </>
-    ),
-    quarantine: <path d="M4 7h16M6 7V4h12v3M7 7l1 14h8l1-14M10 11v6m4-6v6" />,
-    roadmap: <path d="M5 6h14M5 12h9M5 18h12" />,
-    scan: (
-      <>
-        <path d="M4 8V4h4m8 0h4v4M4 16v4h4m8 0h4v-4" />
-        <circle cx="11" cy="11" r="4" />
-        <path d="m14 14 4 4" />
-      </>
-    ),
-    shield: <path d="M12 3 4.5 6v5.5c0 4.6 3.2 8 7.5 9.5 4.3-1.5 7.5-4.9 7.5-9.5V6L12 3Zm-3 9h6" />,
-    sparkles: (
-      <>
-        <path d="m12 3 1.25 3.35L16.6 7.6l-3.35 1.25L12 12.2l-1.25-3.35L7.4 7.6l3.35-1.25L12 3Z" />
-        <path d="m18.2 13.2.8 2.05 2.05.8-2.05.8-.8 2.05-.8-2.05-2.05-.8 2.05-.8.8-2.05Z" />
-        <path d="m5.3 13.8.65 1.65 1.65.65-1.65.65-.65 1.65-.65-1.65-1.65-.65 1.65-.65.65-1.65Z" />
-      </>
-    ),
-    vpn: (
-      <>
-        <circle cx="12" cy="12" r="9" />
-        <path d="M3 12h18M12 3c2.3 2.5 3.5 5.5 3.5 9s-1.2 6.5-3.5 9c-2.3-2.5-3.5-5.5-3.5-9S9.7 5.5 12 3Z" />
-      </>
-    ),
-  };
-
-  return (
-    <svg aria-hidden="true" className={`icon ${className}`} fill="none" height={size} viewBox="0 0 24 24" width={size}>
-      <g stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7">
-        {paths[name]}
-      </g>
-    </svg>
-  );
-}
-
 function BrandMark({ large = false }: { large?: boolean }) {
   return (
     <div className={`brand-mark ${large ? "brand-mark--large" : ""}`}>
@@ -446,20 +329,6 @@ function NavigationItem({
       <Icon name={icon} size={16} />
       <span>{label}</span>
     </button>
-  );
-}
-
-const toneIcons: Record<Tone, IconName> = {
-  ready: "check",
-  warning: "exclamation",
-  error: "alert",
-  neutral: "neutral",
-};
-
-/** Colour and shape repeat a condition that the text beside the icon states. */
-function ToneIcon({ name, size = 16, tone }: { name?: IconName; size?: number; tone: Tone }) {
-  return (
-    <Icon className={`tone-icon tone-icon--${tone}`} name={name ?? toneIcons[tone]} size={size} />
   );
 }
 
@@ -548,6 +417,14 @@ function App() {
   const [scanResult, setScanResult] = useState<ScanCommandResult | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [lastScanAt, setLastScanAt] = useState<number | null>(null);
+  const [lastEnd, setLastEnd] = useState<LastEnd | null>(null);
+  /** The error belongs to a scan that never began or whose end is not known. */
+  const [errorWithoutEnd, setErrorWithoutEnd] = useState(false);
+  const [pickerClosed, setPickerClosed] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exported, setExported] = useState(false);
+  const [noticesOpen, setNoticesOpen] = useState(false);
+  const [historyVisit, setHistoryVisit] = useState(0);
   const [databaseState, setDatabaseState] = useState<DatabaseUiState>("idle");
   const [developmentTestRunning, setDevelopmentTestRunning] = useState(false);
   const [databaseActivation, setDatabaseActivation] = useState<DatabaseActivationResult | null>(null);
@@ -566,13 +443,15 @@ function App() {
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const homeTitleRef = useRef<HTMLHeadingElement>(null);
   const scanTitleRef = useRef<HTMLHeadingElement>(null);
+  const historyTitleRef = useRef<HTMLHeadingElement>(null);
   const areaTitleRef = useRef<HTMLHeadingElement>(null);
   const roadmapTitleRef = useRef<HTMLHeadingElement>(null);
   const roadmapPhaseTitleRef = useRef<HTMLHeadingElement>(null);
+  const scansBegunRef = useRef(0);
   const previousPageRef = useRef<PageId>(activePage);
   const previousRoadmapPhaseRef = useRef<RoadmapPhaseId>(roadmapPhase);
   const t = (key: TranslationKey, variables?: Record<string, string | number>) =>
-    translate(language, key, variables);
+    translate(language, (snapshot?.trial && trialKeys[key]) || key, variables);
   const updateActiveScanId = (scanId: string | null) => {
     activeScanIdRef.current = scanId;
     setActiveScanId(scanId);
@@ -654,27 +533,64 @@ function App() {
     }
   };
 
+  const forgetLastScan = () => {
+    scansBegunRef.current += 1;
+    setScanResult(null);
+    setScanError(null);
+    setLastScanAt(null);
+    setLastEnd(null);
+    setExporting(false);
+    setExported(false);
+  };
+
+  /** After a start, home and the status bar go on with the newest scan of the history. */
+  const restoreLastScan = async (history: ScanHistory | null, begun = scansBegunRef.current) => {
+    const entry = history && lastEndedScan(history.entries);
+    if (!entry) return;
+    // Without its report a completed scan is no longer called completed.
+    const record = await invoke<ScanRecord>("get_scan_record", { id: entry.id }).catch(() => null);
+    if (scansBegunRef.current !== begun) return;
+    setScanResult(record?.result ?? null);
+    setLastScanAt(entryTime(entry));
+    setLastEnd({
+      state:
+        entry.state === "completed" && !record?.result?.report ? "unreadable" : entry.state,
+      selectedPath: entry.selectedPath,
+      id: entry.id,
+      saving: "saved",
+      listed: true,
+      entry,
+    });
+  };
+
+  const scans = useScanHistory((deletedId, history) => {
+    // What was deleted does not stay on home either.
+    if (!lastEnd?.id || lastEnd.saving !== "saved") return;
+    const kept = history?.available
+      ? history.entries.some(({ id }) => id === lastEnd.id)
+      : deletedId !== null && deletedId !== lastEnd.id;
+    if (kept) return;
+    forgetLastScan();
+    void restoreLastScan(history);
+  });
+
   const startScan = async (target: "file" | "folder") => {
     setScanState("selecting");
     setScanError(null);
+    setErrorWithoutEnd(false);
+    setPickerClosed(false);
 
     try {
       const command = target === "file" ? "pick_file_and_start_scan" : "pick_folder_and_start_scan";
       const result = await invoke<ScanStartResult>(command);
       if (result.state === "cancelled_by_user" || !result.scanId || !result.selectedPath) {
-        setScanResult({
-          state: "cancelled_by_user",
-          selectedPath: null,
-          report: null,
-          errorCode: null,
-          databaseTrustMode: null,
-          developmentFixture: false,
-        });
+        // Nothing was scanned, so the last scan stays the last one.
+        setPickerClosed(true);
         setScanState("idle");
         return;
       }
 
-      setScanResult(null);
+      forgetLastScan();
       updateActiveScanId(result.scanId);
       setActiveScanPath(result.selectedPath);
       setActiveScanProgress(null);
@@ -682,6 +598,7 @@ function App() {
       setActivePage("scan");
     } catch (error) {
       setScanError(formatInvokeError(error, t("unknownApplicationError")));
+      setErrorWithoutEnd(true);
       setActivePage("scan");
       setScanState("idle");
     }
@@ -724,8 +641,9 @@ function App() {
     setDatabaseState("running");
     setDatabaseError(null);
     setDatabaseActivation(null);
+    setErrorWithoutEnd(false);
+    setPickerClosed(false);
     setScanError(null);
-    setScanResult(null);
     setScanState("selecting");
 
     try {
@@ -738,18 +656,21 @@ function App() {
 
       if (result.scanError) {
         setScanError(result.scanError);
+        setErrorWithoutEnd(true);
       }
       if (!result.scan || !result.scan.scanId || !result.scan.selectedPath) {
         setScanState("idle");
         return;
       }
 
+      forgetLastScan();
       updateActiveScanId(result.scan.scanId);
       setActiveScanPath(result.scan.selectedPath);
       setActiveScanProgress(null);
       setScanState("queued");
     } catch (error) {
       setScanError(formatInvokeError(error, t("unknownApplicationError")));
+      setErrorWithoutEnd(true);
       setActivePage("scan");
       setScanState("idle");
     } finally {
@@ -766,6 +687,12 @@ function App() {
     return () => {
       active = false;
     };
+  }, []);
+
+  useEffect(() => {
+    // A scan can begin while the list is still being read.
+    const begun = scansBegunRef.current;
+    void scans.refresh().then((history) => restoreLastScan(history, begun));
   }, []);
 
   useEffect(() => {
@@ -840,19 +767,51 @@ function App() {
           setScanState("running");
           continuePolling = true;
         } else {
-          if (status.result) setScanResult(status.result);
-          setLastScanAt(Date.now());
+          setScanResult(status.result);
+          setLastScanAt(status.endedAt ?? Math.floor(Date.now() / 1_000));
+          setLastEnd({
+            state: status.state,
+            selectedPath: status.selectedPath,
+            id: status.historyId ?? null,
+            saving: status.history ?? null,
+            listed: false,
+            entry: null,
+          });
           // A finished scan also clears an earlier failed cancel request, so its result is not hidden.
           setScanError(status.error ?? null);
+          setErrorWithoutEnd(false);
           updateActiveScanId(null);
           setActiveScanPath(null);
           setActiveScanProgress(null);
           setScanState("idle");
           void refreshAgentStatus();
+          const begun = scansBegunRef.current;
+          const relist = async () => {
+            const history = await scans.refresh();
+            if (!history || scansBegunRef.current !== begun) return;
+            setLastEnd((current) => current && { ...current, listed: true });
+          };
+          void relist();
+          if (!status.history) {
+            // A slow disk: the record may still be on its way, so the note is corrected once.
+            window.setTimeout(async () => {
+              const later = await invoke<ScanStatus>("get_scan_status", {
+                scanId: activeScanId,
+              }).catch(() => null);
+              const saving = later?.history;
+              if (!saving || scansBegunRef.current !== begun) return;
+              setLastEnd(
+                (current) =>
+                  current && { ...current, id: later.historyId ?? null, saving, listed: false },
+              );
+              void relist();
+            }, 4_000);
+          }
         }
       } catch (error) {
         if (disposed) return;
         setScanError(formatInvokeError(error, t("unknownApplicationError")));
+        setErrorWithoutEnd(true);
         updateActiveScanId(null);
         setActiveScanPath(null);
         setActiveScanProgress(null);
@@ -904,9 +863,11 @@ function App() {
         ? homeTitleRef.current
         : activePage === "scan"
           ? scanTitleRef.current
-          : activePage === "roadmap"
-            ? roadmapTitleRef.current
-            : areaTitleRef.current;
+          : activePage === "history"
+            ? historyTitleRef.current
+            : activePage === "roadmap"
+              ? roadmapTitleRef.current
+              : areaTitleRef.current;
     title?.focus({ preventScroll: true });
   }, [activePage]);
 
@@ -923,6 +884,25 @@ function App() {
     if (activePage !== "roadmap" || roadmapModule) return;
     roadmapPhaseTitleRef.current?.focus({ preventScroll: true });
   }, [activePage, roadmapModule, roadmapPhase]);
+
+  const reportedScan = useMemo<ReportedScan | null>(
+    () =>
+      lastEnd && {
+        state: lastEnd.state,
+        result: scanResult,
+        endedAt: lastScanAt,
+        harmlessTest: isHarmlessTest(
+          scanResult ??
+            lastEnd.entry ?? { developmentFixture: false, databaseTrustMode: null },
+        ),
+        programVersion: lastEnd.entry
+          ? lastEnd.entry.programVersion
+          : (snapshot?.appVersion ?? null),
+        selectedPath: lastEnd.selectedPath,
+        technicalError: scanError,
+      },
+    [lastEnd, scanResult, lastScanAt, scanError, snapshot],
+  );
 
   if (loadError) {
     return (
@@ -1169,7 +1149,10 @@ function App() {
     ? null
     : lastScanFoundMatch
       ? "finding"
-      : scanError || (scanResult && scanResult.state !== "cancelled_by_user" && !scanResult.report)
+      : scanError ||
+          (lastEnd &&
+            !["cancelled_by_user", "unreadable"].includes(lastEnd.state) &&
+            !scanResult?.report)
         ? "no_result"
         : scanResult?.report && scanHeadline(scanResult.report).coverage === "incomplete"
           ? "incomplete"
@@ -1213,15 +1196,30 @@ function App() {
         : manualScanAvailable
           ? "ready"
           : "warning";
-  const lastScanTone = scanTone(scanResult, scanError, scanIsDevelopmentDemo);
-  const lastScanTitle = scanError
-    ? t("scanGaveNoResult")
-    : scanResultTitle(scanResult, language, t, scanIsDevelopmentDemo);
+  const lastScanEnd: ScanEnd | null = lastEnd && {
+    state: lastEnd.state,
+    summary: scanResult?.report ? summarizeReport(scanResult.report) : null,
+    harmlessTest: scanIsDevelopmentDemo,
+  };
+  const lastScanTone: Tone =
+    scanError && errorWithoutEnd ? "warning" : lastScanEnd ? scanTone(lastScanEnd) : "neutral";
+  const lastScanTitle =
+    scanError && errorWithoutEnd
+      ? t("scanGaveNoResult")
+      : lastScanEnd
+        ? scanTitle(lastScanEnd, language, t)
+        : t(noLastScanKey(scans.history, scans.error !== null));
   const lastScanTime =
-    lastScanAt === null
-      ? null
-      : new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit" }).format(lastScanAt);
+    lastScanAt === null ? null : formatWhen(lastScanAt, Math.floor(Date.now() / 1_000), language);
+  // An error of a new attempt does not carry the time of the scan before it.
+  const lastScanTitleTime = scanError && errorWithoutEnd ? null : lastScanTime;
+  const lastScanNote = lastEnd && !errorWithoutEnd && savingNote(lastEnd, scans.history);
   const lastReport = scanError ? null : (scanResult?.report ?? null);
+  // What did not start has no place, and the one of the scan before it does not stand in for it.
+  const failedStart = scanError !== null && errorWithoutEnd;
+  const lastScanPlace = failedStart
+    ? null
+    : (scanResult?.selectedPath ?? lastEnd?.selectedPath ?? lastReport?.target ?? null);
   // In development builds the hash database blocks nothing and its demo record protects nothing.
   const hashTone: Tone =
     isDevelopmentBuild &&
@@ -1265,6 +1263,10 @@ function App() {
       </button>
     </div>
   );
+  const reportWriter = {
+    appVersion: snapshot.appVersion,
+    platform: formatPlatform(snapshot.platform),
+  };
   const runHomeAction = () => {
     if (scanIsActive) {
       setActivePage("scan");
@@ -1314,6 +1316,17 @@ function App() {
             label={t("navScan")}
             onSelect={() => {
               setActivePage("scan");
+              setSidebarOpen(false);
+            }}
+          />
+          <NavigationItem
+            active={activePage === "history"}
+            icon="activity"
+            label={t("navHistory")}
+            onSelect={() => {
+              // Chosen again while a record is open, it leads back to the list.
+              setHistoryVisit((visit) => visit + 1);
+              setActivePage("history");
               setSidebarOpen(false);
             }}
           />
@@ -1617,7 +1630,7 @@ function App() {
               <section aria-labelledby="last-scan-title" className="pane">
                 <h2 className="pane__title" id="last-scan-title">
                   {t("lastScan")}
-                  {lastScanTime && !scanIsActive && <span>{lastScanTime}</span>}
+                  {lastScanTitleTime && !scanIsActive && <span>{lastScanTitleTime}</span>}
                 </h2>
                 <div className="pane__body">
                   {!lastScanFoundMatch && (
@@ -1628,8 +1641,13 @@ function App() {
                   )}
                   <div className="path-row">
                     <span>{t("path")}</span>
-                    <code>{(lastReport && (scanResult?.selectedPath ?? lastReport.target)) ?? "–"}</code>
+                    <code>{lastScanPlace ? <ShownName>{lastScanPlace}</ShownName> : "–"}</code>
                   </div>
+                  {!failedStart && newerUnreadable(scans.history, lastEnd?.id ?? null) && (
+                    <p className="inline-warning" data-testid="newer-record-unreadable">
+                      {t("newerRecordUnreadable")}
+                    </p>
+                  )}
                   <CoverageTable
                     counts={lastReport?.coverageCounts ?? null}
                     findingCount={lastReport?.findings.length ?? null}
@@ -1638,6 +1656,9 @@ function App() {
                     language={language}
                     t={t}
                   />
+                  {lastReport && engineRemark(lastReport, t) && (
+                    <p className="inline-warning">{engineRemark(lastReport, t)}</p>
+                  )}
                   {!lastReport && !scanIsActive && manualScanAvailable && (
                     <p className="muted">{t("noScanDescription")}</p>
                   )}
@@ -1663,6 +1684,11 @@ function App() {
                     </div>
 
                     {scanButtons}
+                    {pickerClosed && (
+                      <p className="inline-note" role="status">
+                        {t("scanPickerCancelledDescription")}
+                      </p>
+                    )}
 
                     {databaseStatus && !databaseReady && !isDevelopmentBuild && (
                       <button
@@ -1823,6 +1849,7 @@ function App() {
                           </div>
                         )}
                         {isDevelopmentBuild &&
+                          !snapshot.trial &&
                           (contentEngineState === "not_configured" ||
                             contentEngineState === "unavailable") && (
                             <div className="diagnostic-grid__wide">
@@ -1844,7 +1871,7 @@ function App() {
                 <section className="pane scan-results" aria-labelledby="scan-result-title">
                   <p className="pane__title">
                     {t(scanIsActive ? "currentScan" : "lastScan")}
-                    {lastScanTime && !scanIsActive && <span>{lastScanTime}</span>}
+                    {lastScanTitleTime && !scanIsActive && <span>{lastScanTitleTime}</span>}
                   </p>
                   <div className="scan-results__header">
                     <ToneIcon size={22} tone={scanIsActive ? "neutral" : lastScanTone} />
@@ -1870,7 +1897,7 @@ function App() {
                         {activeScanProgress?.currentPath && (
                           <span className="scan-live-metrics">{t("scanLastReportedFile")}</span>
                         )}
-                        <code>{activeScanProgress?.currentPath ?? activeScanPath}</code>
+                        <code><ShownName>{activeScanProgress?.currentPath ?? activeScanPath}</ShownName></code>
                         {activeScanProgress && (
                           <span className="scan-live-metrics">
                             {t("filesSeen")}: {activeScanProgress.filesSeen.toLocaleString(language)} · {t("filesScanned")}: {activeScanProgress.filesScanned.toLocaleString(language)} · {t("bytesScanned")}: {formatBytes(activeScanProgress.bytesScanned, language)}
@@ -1901,7 +1928,14 @@ function App() {
                         <p>{t("scanMayLeave")}</p>
                       </div>
                     )}
-                    {!scanIsActive && !scanError && !scanResult && (
+                    {!scanIsActive && !scanError && lastEnd && !scanResult && (
+                      <ScanEndNotice
+                        errorCode={null}
+                        state={lastEnd.state}
+                        t={t}
+                      />
+                    )}
+                    {!scanIsActive && !scanError && !lastEnd && !scanResult && (
                       <div className="scan-waiting">
                         {manualScanAvailable && <p>{t("noScanDescription")}</p>}
                         {(manualScanAvailable || engineWillExamine) && (
@@ -1922,15 +1956,50 @@ function App() {
                     {!scanError &&
                       scanResult &&
                       <ScanResultView
+                        fromHistory={Boolean(lastEnd?.entry)}
                         language={language}
                         result={scanResult}
                         scannedAt={lastScanAt}
                         t={t}
                       />}
                   </div>
+                  {lastScanNote && !scanIsActive && (
+                    <div className="pane__footer scan-results__footer">
+                      {lastEnd.state !== "unreadable" && (
+                        <button
+                          className="secondary-action"
+                          onClick={() => {
+                            setExported(false);
+                            setExporting(true);
+                          }}
+                          type="button"
+                        >
+                          {t("exportOpen")}
+                        </button>
+                      )}
+                      <p
+                        aria-live="polite"
+                        className={lastScanNote.tone === "warning" ? "inline-warning" : "muted"}
+                        data-testid="scan-saving-note"
+                      >
+                        {exported && `${t("exportSaved")} `}
+                        {t(lastScanNote.key)}
+                      </p>
+                    </div>
+                  )}
                 </section>
               </div>
             </div>
+          ) : activePage === "history" ? (
+            <HistoryPage
+              key={historyVisit}
+              language={language}
+              now={Math.floor(Date.now() / 1_000)}
+              scans={scans}
+              t={t}
+              titleRef={historyTitleRef}
+              writer={reportWriter}
+            />
           ) : activePage === "roadmap" ? (
             <div className="page page--roadmap">
               <header className="pane page-summary">
@@ -2126,15 +2195,45 @@ function App() {
             ? t(scanStatusKey)
             : lastScanTime
               ? `${t("lastScan")}: ${lastScanTime}`
-              : t("noScanYet")}
+              : lastScanTitle}
         </span>
         <span aria-label={t("buildMetadata")} className="build-metadata">
           v{snapshot.appVersion} · {t("buildLabel")} {snapshot.buildId} ·{" "}
           {formatReleaseChannel(snapshot.releaseChannel, t)} ·{" "}
-          {formatBuildProfile(snapshot.buildProfile, t)} · {formatPlatform(snapshot.platform)}
+          {/* The compiler setting "release" would read as if the trial were one. */}
+          {!snapshot.trial && `${formatBuildProfile(snapshot.buildProfile, t)} · `}
+          {formatPlatform(snapshot.platform)}
         </span>
+        {/* Only the trial build carries foreign programs and the notices for them. */}
+        {snapshot.trial && (
+          <span>
+            <button
+              className="text-action"
+              data-testid="open-notices"
+              onClick={() => setNoticesOpen(true)}
+              type="button"
+            >
+              {t("noticesOpen")}
+            </button>
+          </span>
+        )}
       </footer>
 
+      {noticesOpen && <NoticesWindow onClose={() => setNoticesOpen(false)} t={t} />}
+
+      {exporting && reportedScan && (
+        <ExportWindow
+          language={language}
+          onClose={() => setExporting(false)}
+          onSaved={() => {
+            setExporting(false);
+            setExported(true);
+          }}
+          scan={reportedScan}
+          t={t}
+          writer={reportWriter}
+        />
+      )}
       {signatureWindow === "consent" && (
         <ConsentWindow
           onAgreed={updateSignatures}
@@ -2153,8 +2252,6 @@ function App() {
     </div>
   );
 }
-
-type TranslateFn = (key: TranslationKey, variables?: Record<string, string | number>) => string;
 
 function renderDatabaseActivation(
   result: DatabaseActivationResult,
@@ -2203,637 +2300,6 @@ function renderDatabaseActivation(
   );
 }
 
-/** Findings and gaps stand side by side in the title: neither hides the other. */
-function headlineText(report: ScanReport, language: Language, t: TranslateFn): string {
-  const { kind, coverage, matchedFiles, atLeast } = scanHeadline(report);
-  if (kind === "no_files") return t("headlineNoFiles");
-  if (kind === "no_known_gap") return t("headlineNoKnownGap");
-  if (kind === "unverified") return t("headlineUnverified");
-  if (kind === "incomplete") return t("headlineIncomplete");
-  const finding = t(
-    atLeast
-      ? "headlineFindingAtLeast"
-      : matchedFiles === 1
-        ? "headlineFindingOne"
-        : "headlineFindingMany",
-    { count: matchedFiles.toLocaleString(language) },
-  );
-  if (coverage === "no_known_gap") return finding;
-  return `${finding}; ${t(
-    coverage === "incomplete" ? "headlineAlsoIncomplete" : "headlineAlsoUnverified",
-  )}`;
-}
-
-function scanResultTitle(
-  result: ScanCommandResult | null,
-  language: Language,
-  t: TranslateFn,
-  developmentDemoActive: boolean,
-): string {
-  if (!result) return t("noScanYet");
-  if (result.state === "cancelled_by_user") return t("scanCancelled");
-  if (result.state === "timed_out") return t("scanTimedOut");
-  if (result.state === "agent_rejected" || !result.report) return t("scanRejected");
-  const findingCount = result.report.findings.length;
-  if (developmentDemoActive && findingCount > 0) {
-    return t(
-      findingCount === 1
-        ? "developmentScanCompletedDetectionOne"
-        : "developmentScanCompletedDetectionMany",
-      { count: findingCount },
-    );
-  }
-  if (developmentDemoActive && scanHeadline(result.report).coverage !== "incomplete") {
-    return t("developmentScanCompletedNoMatch");
-  }
-  return headlineText(result.report, language, t);
-}
-
-function scanTone(
-  result: ScanCommandResult | null,
-  scanError: string | null,
-  developmentDemo: boolean,
-): Tone {
-  if (scanError) return "warning";
-  if (!result || result.state === "cancelled_by_user") return "neutral";
-  if (!result.report) return "warning";
-  const { kind, coverage } = scanHeadline(result.report);
-  if (developmentDemo) {
-    return result.report.findings.length > 0 && coverage !== "incomplete" ? "neutral" : "warning";
-  }
-  if (kind === "finding") return "error";
-  if (kind === "no_files") return "neutral";
-  return coverage === "no_known_gap" ? "ready" : "warning";
-}
-
-/** The five classes with their counts; a dash stands where there is no result yet. */
-function CoverageTable({
-  counts,
-  findingCount,
-  findingTone = "error",
-  hints = false,
-  labelledBy,
-  language,
-  t,
-}: {
-  counts: ScanReport["coverageCounts"] | null;
-  findingCount?: number | null;
-  findingTone?: Tone;
-  hints?: boolean;
-  labelledBy: string;
-  language: Language;
-  t: TranslateFn;
-}) {
-  return (
-    <table aria-labelledby={labelledBy} className="coverage-table">
-      <tbody>
-        {coverageClasses.map(({ id, labelKey, hintKey }) => {
-          const count = counts?.[id] ?? 0;
-          const tone: Tone =
-            count === 0 || id === "structureVerified"
-              ? "neutral"
-              : id === "examined"
-                ? "ready"
-                : "warning";
-          return (
-            <tr
-              className={count === 0 ? "coverage-table__none" : undefined}
-              data-coverage={id}
-              key={id}
-            >
-              <th scope="row">
-                <ToneIcon name={count > 0 && tone === "neutral" ? "check" : undefined} tone={tone} />
-                {t(labelKey)}
-              </th>
-              {hints && <td>{t(hintKey)}</td>}
-              <td className="count">{counts ? count.toLocaleString(language) : "–"}</td>
-            </tr>
-          );
-        })}
-        {findingCount !== undefined && (
-          <tr className={findingCount ? undefined : "coverage-table__none"}>
-            <th scope="row">
-              <ToneIcon tone={findingCount ? findingTone : "neutral"} />
-              {t("detections")}
-            </th>
-            <td className="count">{findingCount?.toLocaleString(language) ?? "–"}</td>
-          </tr>
-        )}
-      </tbody>
-    </table>
-  );
-}
-
-function ScanResultView({
-  result,
-  language,
-  scannedAt,
-  t,
-}: {
-  result: ScanCommandResult;
-  /** Milliseconds since 1970. */
-  scannedAt: number | null;
-  language: Language;
-  t: TranslateFn;
-}): ReactNode {
-  if (result.state === "cancelled_by_user") {
-    return (
-      <p className="inline-note" role="status">
-        {result.selectedPath ? t("scanCancelledDescription") : t("scanPickerCancelledDescription")}
-      </p>
-    );
-  }
-
-  if (result.state === "timed_out") {
-    return (
-      <div>
-        <p className="inline-error" role="alert">{t("scanTimedOutDescription")}</p>
-        {result.errorCode && renderTechnicalError(result.errorCode, t)}
-      </div>
-    );
-  }
-
-  if (result.state === "agent_rejected") {
-    return (
-      <div>
-        <p className="inline-error">
-          {result.errorCode === "signature_generation_gone"
-            ? agentErrorLabel(result.errorCode, t)
-            : `${t("scanRejectedDescription")}${
-                result.errorCode ? ` ${agentErrorLabel(result.errorCode, t)}.` : ""
-              }`}
-        </p>
-        {result.errorCode && renderTechnicalError(result.errorCode, t)}
-      </div>
-    );
-  }
-
-  if (!result.report) {
-    return (
-      <p className="inline-error" role="alert">
-        {t("scanRejectedDescription")}
-      </p>
-    );
-  }
-
-  return (
-    <CompletedScanReport
-      databaseTrustMode={result.databaseTrustMode}
-      developmentFixture={result.developmentFixture}
-      language={language}
-      report={result.report}
-      scannedAt={scannedAt}
-      selectedPath={result.selectedPath}
-      t={t}
-    />
-  );
-}
-
-function CompletedScanReport({
-  databaseTrustMode,
-  developmentFixture,
-  language,
-  report,
-  scannedAt,
-  selectedPath,
-  t,
-}: {
-  databaseTrustMode: DatabaseTrustMode | null;
-  developmentFixture: boolean;
-  language: Language;
-  report: ScanReport;
-  scannedAt: number | null;
-  selectedPath: string | null;
-  t: TranslateFn;
-}) {
-  const gaps = useMemo(() => groupCoverageIssues(report.coverageIssues), [report]);
-  const [pagination, setPagination] = useState<ResultPaginationState>(() =>
-    createResultPagination(report),
-  );
-  const detectionStatusRef = useRef<HTMLParagraphElement>(null);
-  const issueStatusRef = useRef<HTMLParagraphElement>(null);
-  const detectionActionRef = useRef<HTMLButtonElement>(null);
-  const issueActionRef = useRef<HTMLButtonElement>(null);
-  const activePagination =
-    pagination.report === report ? pagination : createResultPagination(report);
-
-  useEffect(() => {
-    if (pagination.report !== report) {
-      setPagination(createResultPagination(report));
-    }
-  }, [pagination.report, report]);
-
-  useEffect(() => {
-    if (pagination.report !== report || pagination.focusTarget === null) return;
-    const statusTarget =
-      pagination.focusTarget === "detections"
-        ? detectionStatusRef.current
-        : issueStatusRef.current;
-    const actionTarget =
-      pagination.focusTarget === "detections"
-        ? detectionActionRef.current
-        : issueActionRef.current;
-    const remaining =
-      pagination.focusTarget === "detections"
-        ? remainingResultCount(pagination.visibleDetections, report.findings.length)
-        : remainingResultCount(pagination.visibleIssues, gaps.length);
-    if (remaining === 0) {
-      statusTarget?.focus({ preventScroll: true });
-      statusTarget?.scrollIntoView({ block: "nearest" });
-    } else {
-      actionTarget?.scrollIntoView({ block: "nearest" });
-    }
-    setPagination((current) =>
-      current.report === report ? { ...current, focusTarget: null } : current,
-    );
-  }, [gaps, pagination.focusTarget, pagination.report, report]);
-
-  const revealMore = (kind: ResultListKind) => {
-    setPagination((current) => {
-      const active = current.report === report ? current : createResultPagination(report);
-      const total = kind === "detections" ? report.findings.length : gaps.length;
-      const visible =
-        kind === "detections" ? active.visibleDetections : active.visibleIssues;
-      const next = nextVisibleResultCount(visible, total);
-      return {
-        ...active,
-        visibleDetections: kind === "detections" ? next : active.visibleDetections,
-        visibleIssues: kind === "issues" ? next : active.visibleIssues,
-        focusTarget: next > visible ? kind : null,
-      };
-    });
-  };
-
-  const hasDatabaseIdentity =
-    (databaseTrustMode === "development_demo" ||
-      databaseTrustMode === "preview" ||
-      databaseTrustMode === "stable") &&
-    typeof report.databaseVersion === "string" &&
-    report.databaseVersion.length > 0 &&
-    Number.isSafeInteger(report.databaseReleaseSequence) &&
-    (report.databaseReleaseSequence ?? -1) >= 0 &&
-    /^[0-9a-f]{64}$/.test(report.databasePackageSha256 ?? "") &&
-    Number.isSafeInteger(report.signatureCount) &&
-    report.signatureCount > 0;
-  const developmentDemoScan =
-    developmentFixture && databaseTrustMode === "development_demo" && hasDatabaseIdentity;
-  const headline = scanHeadline(report);
-  const matchedNames = [...new Set(report.findings.map((finding) => finding.path))].map(fileName);
-  const contentEngineReport = report.engines.find((engine) => engine.id === "clamav");
-  const signaturesBuiltAt = contentEngineReport?.signaturesBuiltAt ?? null;
-  const signaturesUsed = reportSignatures(
-    signaturesBuiltAt,
-    scannedAt === null ? null : Math.floor(scannedAt / 1_000),
-  );
-  return (
-    <div className="scan-result">
-      {developmentDemoScan ? (
-        <p
-          className="inline-warning"
-          data-testid="development-result-boundary"
-          role="status"
-        >
-          {t("developmentResultBoundary")}
-        </p>
-      ) : (
-        <div className="result-verdict" data-headline={headline.kind} data-testid="scan-verdict">
-          {headline.kind === "finding" && (
-            <p className="notice">
-              <ToneIcon tone="error" />
-              <span>
-                <strong>
-                  {matchedNames.slice(0, 3).join(", ")}
-                  {matchedNames.length > 3 && " …"}
-                </strong>
-                {t("verdictFinding")}
-              </span>
-            </p>
-          )}
-          {headline.kind === "no_files" ? (
-            <p className="notice">
-              <ToneIcon tone="neutral" />
-              <span>{t("verdictNoFiles")}</span>
-            </p>
-          ) : headline.coverage !== "no_known_gap" ? (
-            <p className="notice">
-              <ToneIcon tone="warning" />
-              <span>
-                {t(headline.coverage === "incomplete" ? "verdictIncomplete" : "verdictUnverified")}
-              </span>
-            </p>
-          ) : (
-            headline.kind === "no_known_gap" && (
-              <p className="notice">
-                <ToneIcon tone="ready" />
-                <span>{t("noKnownMatchDescription")}</span>
-              </p>
-            )
-          )}
-        </div>
-      )}
-      <div className="path-row">
-        <span>{t("path")}</span>
-        <code>{selectedPath ?? report.target}</code>
-      </div>
-      {signaturesUsed && signaturesBuiltAt !== null && (
-        <div className="path-row" data-testid="scan-signature-date">
-          <span>{t("sigReportDate")}</span>
-          {formatDate(signaturesBuiltAt, language)}
-        </div>
-      )}
-      {signaturesUsed?.warning && (
-        <p className="inline-warning">{signatureText(signaturesUsed.warning, language, t)}</p>
-      )}
-      {report.reportTruncated && <p className="inline-warning" role="status">{t("reportTruncated")}</p>}
-
-      <section aria-labelledby="scan-coverage-title" className="report-part">
-        <h3 id="scan-coverage-title">{t("coverageHeading")}</h3>
-        <p className="report-part__summary" data-testid="scan-coverage-summary">
-          {t("coverageSummary", {
-            examined: report.coverageCounts.examined.toLocaleString(language),
-            total: report.filesSeen.toLocaleString(language),
-          })}
-        </p>
-        <CoverageTable
-          counts={report.coverageCounts}
-          hints
-          labelledBy="scan-coverage-title"
-          language={language}
-          t={t}
-        />
-        {contentEngineReport && contentEngineReport.status !== "ran" && (
-          <p className="inline-warning">
-            {contentEngineReport.status === "not_configured"
-              ? t("coverageEngineNotConfigured")
-              : t("coverageEngineProblem", {
-                  engine: t("engineClamav"),
-                  status: t(engineStatusKeys[contentEngineReport.status] ?? "unknownValue"),
-                })}
-          </p>
-        )}
-        {gaps.length > 0 && (
-          <div className="result-list">
-            <strong id="scan-result-issues-heading">{t("issues")}</strong>
-            <div
-              aria-labelledby="scan-result-issues-heading"
-              className="result-list__entries"
-              id="scan-result-issues-list"
-              role="list"
-            >
-              {gaps.slice(0, activePagination.visibleIssues).map((gap, index) => (
-                <article className="gap" data-result-index={index} key={gap.path} role="listitem">
-                  <ToneIcon tone="warning" />
-                  <strong>{fileName(gap.path)}</strong>
-                  <div>
-                    {gap.reasons.map(({ code, sources }) => (
-                      <p key={code}>
-                        {scanIssueLabel(code, t)}{" "}
-                        <small>
-                          {t("noticedBy", {
-                            sources: sources
-                              .map((source) => t(coverageSourceKeys[source] ?? "unknownValue"))
-                              .join(", "),
-                          })}
-                        </small>
-                      </p>
-                    ))}
-                    <code>{gap.path}</code>
-                  </div>
-                </article>
-              ))}
-            </div>
-            <ResultPager
-              actionRef={issueActionRef}
-              kind="issues"
-              listId="scan-result-issues-list"
-              onShowMore={() => revealMore("issues")}
-              statusRef={issueStatusRef}
-              t={t}
-              totalCount={gaps.length}
-              visibleCount={activePagination.visibleIssues}
-            />
-          </div>
-        )}
-        {report.coverageCounts.coverageUnverified > 0 && (
-          <p className="report-part__note">{t("coverageUnlistedNote")}</p>
-        )}
-      </section>
-
-      <section aria-labelledby="scan-result-detections-heading" className="report-part">
-        <h3 id="scan-result-detections-heading">{t("findingsHeading")}</h3>
-        {report.findings.length > 0 ? (
-          <div className="result-list result-list--danger">
-            <div
-              aria-labelledby="scan-result-detections-heading"
-              className="result-list__entries"
-              id="scan-result-detections-list"
-              role="list"
-            >
-              {report.findings
-                .slice(0, activePagination.visibleDetections)
-                .map((finding, index) => (
-                  <article
-                    className="finding"
-                    data-result-index={index}
-                    key={`${finding.path}-${finding.engineId}-${finding.ruleName}`}
-                    role="listitem"
-                  >
-                    <ToneIcon tone={developmentDemoScan ? "neutral" : "error"} />
-                    <div>
-                      <strong>{fileName(finding.path)}</strong>
-                      <code>{finding.path}</code>
-                      <dl className="fact-list">
-                        <div>
-                          <dt>{t("findingRule")}</dt>
-                          <dd><span>{finding.ruleName}</span></dd>
-                        </div>
-                        <div>
-                          <dt>{t("findingEngine")}</dt>
-                          <dd>{t(engineNameKeys[finding.engineId])}</dd>
-                        </div>
-                        <div>
-                          <dt>SHA-256</dt>
-                          <dd><code>{finding.sha256}</code></dd>
-                        </div>
-                      </dl>
-                    </div>
-                  </article>
-                ))}
-            </div>
-            <ResultPager
-              actionRef={detectionActionRef}
-              kind="detections"
-              listId="scan-result-detections-list"
-              onShowMore={() => revealMore("detections")}
-              statusRef={detectionStatusRef}
-              t={t}
-              totalCount={report.findings.length}
-              visibleCount={activePagination.visibleDetections}
-            />
-          </div>
-        ) : (
-          <p className="report-part__note">
-            {t(
-              developmentDemoScan
-                ? "developmentDemoNoMatchDescription"
-                : "noKnownMatchDescription",
-            )}
-          </p>
-        )}
-      </section>
-
-      <section aria-labelledby="scan-action-title" className="report-part">
-        <h3 id="scan-action-title">{t("actionHeading")}</h3>
-        <div className="notice">
-          <ToneIcon tone="neutral" />
-          <p data-testid="scan-action-statement">{t("actionReportOnly")}</p>
-        </div>
-      </section>
-
-      <details
-        className="diagnostic-details scan-result-provenance"
-        data-testid="scan-result-provenance"
-        data-trust-mode={databaseTrustMode ?? undefined}
-      >
-        <summary>{t("examinedByHeading")}</summary>
-        <dl className="diagnostic-grid">
-          {report.engines.map((engine) => (
-            <div className="diagnostic-grid__wide" data-engine={engine.id} key={engine.id}>
-              <dt>{t(engineNameKeys[engine.id])}</dt>
-              <dd>
-                {t(engineStatusKeys[engine.status] ?? "unknownValue")}
-                {engine.programVersion &&
-                  ` · ${t("engineVersion", { version: engine.programVersion })}`}
-                {engine.id === "nazar-hash" &&
-                  report.signatureCount === 0 &&
-                  ` · ${t("hashEngineNoRecords")}`}
-                <SignatureSourceList sources={engine.signatureSources} t={t} />
-              </dd>
-            </div>
-          ))}
-          <div>
-            <dt>{t("filesScanned")}</dt>
-            <dd>{report.filesScanned.toLocaleString(language)}</dd>
-          </div>
-          <div>
-            <dt>{t("bytesScanned")}</dt>
-            <dd>{formatBytes(report.bytesScanned, language)}</dd>
-          </div>
-          {hasDatabaseIdentity && databaseTrustMode && (
-            <>
-              <div>
-                <dt>{t("databaseTrust")}</dt>
-                <dd data-testid="scan-result-trust-mode">
-                  {formatDatabaseTrustMode(databaseTrustMode, t)}
-                </dd>
-              </div>
-              <div>
-                <dt>{t("databaseVersion")}</dt>
-                <dd data-testid="scan-result-database-version">{report.databaseVersion}</dd>
-              </div>
-              <div>
-                <dt>{t("releaseSequence")}</dt>
-                <dd data-testid="scan-result-release-sequence">
-                  {report.databaseReleaseSequence?.toLocaleString(language)}
-                </dd>
-              </div>
-              <div>
-                <dt>{t("activeSignatures")}</dt>
-                <dd data-testid="scan-result-signature-count">
-                  {report.signatureCount.toLocaleString(language)}
-                </dd>
-              </div>
-              <div className="diagnostic-grid__wide">
-                <dt>{t("databasePackageDigest")}</dt>
-                <dd>
-                  <code data-testid="scan-result-package-sha256">
-                    {report.databasePackageSha256}
-                  </code>
-                </dd>
-              </div>
-            </>
-          )}
-        </dl>
-      </details>
-    </div>
-  );
-}
-
-function createResultPagination(report: ScanReport): ResultPaginationState {
-  return {
-    report,
-    visibleDetections: initialVisibleResultCount(report.findings.length),
-    visibleIssues: initialVisibleResultCount(groupCoverageIssues(report.coverageIssues).length),
-    focusTarget: null,
-  };
-}
-
-function ResultPager({
-  actionRef,
-  kind,
-  listId,
-  onShowMore,
-  statusRef,
-  t,
-  totalCount,
-  visibleCount,
-}: {
-  actionRef: RefObject<HTMLButtonElement | null>;
-  kind: ResultListKind;
-  listId: string;
-  onShowMore: () => void;
-  statusRef: RefObject<HTMLParagraphElement | null>;
-  t: TranslateFn;
-  totalCount: number;
-  visibleCount: number;
-}) {
-  if (totalCount <= RESULT_INITIAL_COUNT) return null;
-
-  const remaining = remainingResultCount(visibleCount, totalCount);
-  const nextVisibleCount = nextVisibleResultCount(visibleCount, totalCount);
-  const nextPageCount = nextVisibleCount - visibleCount;
-  const sectionLabel = t(kind === "detections" ? "detections" : "issues");
-  const buttonLabel = t("showMoreResults", {
-    count: nextPageCount,
-    remaining,
-  });
-
-  return (
-    <div className="result-pagination">
-      <p
-        aria-atomic="true"
-        aria-live="polite"
-        className="result-pagination__status"
-        data-testid={`scan-${kind}-pagination-status`}
-        ref={statusRef}
-        role="status"
-        tabIndex={remaining === 0 ? -1 : undefined}
-      >
-        {remaining === 0
-          ? t("resultListComplete", { count: totalCount })
-          : t("resultListProgress", {
-              visible: visibleCount,
-              total: totalCount,
-              remaining,
-            })}
-      </p>
-      {remaining > 0 && (
-        <button
-          aria-controls={listId}
-          aria-label={`${sectionLabel}: ${buttonLabel}`}
-          className="secondary-action result-pagination__action"
-          data-testid={`scan-${kind}-show-more`}
-          onClick={onShowMore}
-          ref={actionRef}
-          type="button"
-        >
-          {buttonLabel}
-        </button>
-      )}
-    </div>
-  );
-}
-
 function ElapsedTime({ startedAt, t }: { startedAt: number; t: TranslateFn }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -2851,24 +2317,6 @@ function ElapsedTime({ startedAt, t }: { startedAt: number; t: TranslateFn }) {
   );
 }
 
-function SignatureSourceList({ sources, t }: { sources: SignatureSource[]; t: TranslateFn }) {
-  if (sources.length === 0) return null;
-  return (
-    <ul className="signature-sources">
-      {sources.map(({ name, identity }) => (
-        <li key={name}>
-          <span>{name}</span>{" "}
-          {identity.startsWith("version:") ? (
-            t("signatureVersion", { version: identity.slice("version:".length) })
-          ) : (
-            <code>{identity}</code>
-          )}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 function renderEngineError(message: string | null, t: TranslateFn): ReactNode {
   return message ? (
     <>
@@ -2876,41 +2324,6 @@ function renderEngineError(message: string | null, t: TranslateFn): ReactNode {
       {renderTechnicalError(message, t)}
     </>
   ) : null;
-}
-
-function fileName(path: string): string {
-  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
-}
-
-const agentErrorTranslationKeys: Record<AgentErrorCode, TranslationKey> = {
-  agent_busy: "errorAgentBusy",
-  unauthorized: "errorUnauthorized",
-  unsupported_protocol: "errorUnsupportedProtocol",
-  invalid_request: "errorInvalidRequest",
-  invalid_path: "errorInvalidPath",
-  frame_too_large: "errorFrameTooLarge",
-  scan_cancelled: "errorScanCancelled",
-  scan_failed: "errorScanFailed",
-  scan_limit_exceeded: "errorScanLimitExceeded",
-  scan_timed_out: "errorScanTimedOut",
-  signature_generation_gone: "errorSignatureGenerationGone",
-};
-
-function scanIssueLabel(code: CoverageIssueCode, t: TranslateFn): string {
-  return t(coverageIssueKeys[code] ?? "issueUnknown");
-}
-
-function agentErrorLabel(code: AgentErrorCode, t: TranslateFn): string {
-  return t(agentErrorTranslationKeys[code] ?? "errorUnknown");
-}
-
-function renderTechnicalError(message: string, t: TranslateFn): ReactNode {
-  return (
-    <details className="technical-error">
-      <summary>{t("technicalDetails")}</summary>
-      <code>{message}</code>
-    </details>
-  );
 }
 
 function formatPlatform(platform: string): string {
@@ -2935,29 +2348,6 @@ function formatBuildProfile(
   t: TranslateFn,
 ): string {
   return t(profile === "release" ? "profileRelease" : "profileDebug");
-}
-
-function formatDatabaseTrustMode(
-  mode: DatabaseStatus["trustMode"],
-  t: TranslateFn,
-): string {
-  if (mode === "stable") return t("trustStable");
-  if (mode === "preview") return t("trustPreview");
-  return t("trustDevelopmentDemo");
-}
-
-function formatBytes(bytes: number, language: Language): string {
-  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
-  const safeBytes = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
-  const unitIndex = Math.min(
-    safeBytes === 0 ? 0 : Math.floor(Math.log(safeBytes) / Math.log(1024)),
-    units.length - 1,
-  );
-  const value = safeBytes / 1024 ** unitIndex;
-  const formatted = new Intl.NumberFormat(language, {
-    maximumFractionDigits: unitIndex === 0 ? 0 : 1,
-  }).format(value);
-  return `${formatted} ${units[unitIndex]}`;
 }
 
 function scanProgressEquals(left: ScanProgress | null, right: ScanProgress | null): boolean {

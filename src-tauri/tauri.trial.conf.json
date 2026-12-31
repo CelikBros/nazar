@@ -1,0 +1,37 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Nazar Deneme",
+  "mainBinaryName": "nazar-deneme",
+  "identifier": "com.celikbros.nazar.trial",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Nazar - Deneme sürümü / Trial version",
+        "width": 1180,
+        "height": 760,
+        "minWidth": 980,
+        "minHeight": 680,
+        "center": true
+      }
+    ]
+  },
+  "bundle": {
+    "targets": ["nsis"],
+    "publisher": "CELIKBROS",
+    "copyright": "Deneme sürümü / Trial version - CELIKBROS",
+    "windows": {
+      "webviewInstallMode": { "type": "skip" },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "languages": ["English", "Turkish"],
+        "customLanguageFiles": {
+          "English": "trial/English.nsh",
+          "Turkish": "trial/Turkish.nsh"
+        },
+        "installerHooks": "trial/hooks.nsh"
+      }
+    }
+  }
+}

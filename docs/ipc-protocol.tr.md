@@ -76,11 +76,13 @@ sayaçlarının yanında şunları taşır:
   `ran` olur; o dosyalar incelenmemiş sayılır.
 - `coverageCounts`: sınıf başına dosya sayısı. Toplam `filesSeen` değerine eşittir. En iyiden
   en kötüye doğru; bir dosya hakkındaki en kötü gözlem geçerlidir:
-  - `examined`: bir eksik fark edilmedi.
+  - `examined`: içerik motoru dosyayı işledi ve bir eksik fark edilmedi.
   - `structureVerified`: yapısı motordan bir şey gizlemeyen ZIP arşivi. Bu, içerik değil yapı
     hakkında bir ifadedir.
   - `coverageUnverified`: Nazar'ın tanıdığı ama denetleyemediği bir kapsayıcı, içinde arşiv
-    bulunan bir dosya veya tamamlanamayan bir denetim.
+    bulunan bir dosya veya tamamlanamayan bir denetim. `clamav` `not_configured` ise veya daha
+    başlamadan `unavailable` olduysa yalnız hash'ler karşılaştırılmıştır; hiçbir dosya bundan
+    iyi bir sınıfta olmaz.
   - `partiallyExamined`: bir bölümün dışarıda kaldığı biliniyor; örneğin şifreli veya ZIP64
     girdiler, hasarlı arşiv, RAR arşivi, ek NTFS veri akışları veya aşılan motor sınırı.
   - `notExamined`: okunamadı, tarama sırasında değişti, adı güvenle açılamıyor veya motor

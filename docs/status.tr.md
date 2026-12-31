@@ -157,7 +157,7 @@ Ayrıntılar ve sınırlar [tarama motorunun bağlanması](engine-integration.tr
   hesapladığı genel düzey ve her zaman boş olan eylem listesi.
 - Kesin hash motorunu, kapsam denetleyicisini ve isteğe bağlı içerik motorunu birlikte yöneten
   Agent; tarama sırasında değişen dosyaları da yakalar. Motor yapılandırılmamışsa genel kapsam en
-  iyi durumda `unverified` olur.
+  iyi durumda `unverified` olur ve hiçbir dosya `examined` sayılmaz.
 - Masaüstünün sonuç ekranı kapsamı, bulguyu ve eylemi ayrı ayrı gösterir; tam incelenemeyen dosyaları
   adıyla bildirir.
 
@@ -179,6 +179,23 @@ Ayrıntılar ve sınırlar [tarama motorunun bağlanması](engine-integration.tr
 - 31 Aralık 2026'da Windows'ta resmî sunucudan ilk güncelleme pencereden başlatıldı: onay, indirme,
   tarayıcıyla doğrulama ve geçiş yaklaşık yarım dakika sürdü; zararsız örnek ardından bu imzalarla
   tarandı. Resmî sunucudan yalnız değişen bölümün indirilmesi henüz denenmedi.
+
+### 4. aşamanın ekledikleri (yalnız geliştirme ve deneme kurulumu)
+
+- Kapsamı sayılarla söyleyen sonuç ekranı. Bakılamayan dosyaları nedeni ve yapılabilecek şeyle birlikte
+  yazar. Eşleşen bir dosya için onu açmayı veya çalıştırmayı gerektiren öneri verilmez.
+- Tarama geçmişi: her tarama için başlangıcını, sonunu, seçilen yolu ve raporu tutan bir dosya. Yarıda
+  kesilen ve okunamayan kayıtlar öyle gösterilir. Kayıtlar bu bilgisayarda, kullanıcının yerel uygulama
+  verilerinde durur; şifrelenmez, bu yüzden aynı kullanıcının başka programları onları okuyabilir.
+- Geçmiş baştan açıktır; tek tek veya bütünüyle silinebilir ve kapatılabilir. En çok 500 tarama tutulur. 90
+  günden eski kayıtlar Nazar açılınca veya bir taramadan sonra silinir. Saatin yanlış olabileceği
+  düşünülerek silme bir gün arayla iki bakış ister; Nazar uzun süre açılmazsa bir kayıt daha uzun kalabilir.
+- Metin dosyası olarak rapor. Dosya adları ve yollar kullanıcı eklemedikçe yazılmaz; önizleme, kaydedilecek
+  metnin kendisidir. Nazar raporu hiçbir yere göndermez.
+- Windows için yayımlanmayan, imzasız [deneme kurulumu](engine-integration.tr.md#windows-deneme-kurulumu).
+- **Bilinen eksikler:** Yalnız bulutta duran dosyalar tanınmaz; böyle bir klasörü taramak dosyaları
+  indirebilir. Süre veya dosya sınırına ulaşan tarama, o ana kadarki sonucu göstermeden biter. İkisi 4a
+  aşamasında düzeltilecektir. Pencereyi çizen Microsoft WebView2, Nazar istemeden kendi bağlantılarını açar.
 
 ## Doğrulanan davranış
 

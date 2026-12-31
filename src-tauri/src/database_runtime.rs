@@ -1,16 +1,18 @@
 use nazar_threat_db::{
     DatabaseReleaseSummary, PackageVerifier, StoreError, ThreatDatabaseStore, VerifiedDatabase,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     env,
+    ffi::OsString,
     fs::{self, File},
     io::Read,
     path::{Component, Path, PathBuf},
     sync::Mutex,
 };
 use tauri::{AppHandle, Manager, async_runtime};
-use tauri_plugin_dialog::DialogExt;
+
+use crate::file_dialog;
 
 const MAX_SELECTED_PACKAGE_BYTES: u64 = 256 * 1024 * 1024;
 const DATABASE_PUBLIC_KEY_HEX: &str = env!("NAZAR_DATABASE_PUBLIC_KEY_HEX");
@@ -50,7 +52,7 @@ pub enum DatabaseStateDto {
     Error,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum DatabaseTrustModeDto {
     DevelopmentDemo,
@@ -266,8 +268,7 @@ impl From<StoreError> for StoreErrorText {
 
 pub async fn pick_database_package(app: AppHandle) -> Result<Option<PathBuf>, String> {
     let (tx, mut rx) = async_runtime::channel(1);
-    app.dialog()
-        .file()
+    file_dialog(&app)
         .set_title("Select Nazar threat database / Nazar tehdit veritabanı seçin")
         .add_filter("Nazar Threat Database", &["etdb", "json"])
         .pick_file(move |selection| {
@@ -309,12 +310,50 @@ pub fn database_store_root(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// Holds the settings of signature updates and, in `store`, what the Agent keeps. Asked for in
-/// builds with signature updates only, because it makes the directories.
+/// builds with signature updates only, because it makes the directories. The signatures are
+/// hundreds of megabytes, so they lie in the same part of the profile as the scan history.
 pub fn signature_update_root(app: &AppHandle) -> Result<PathBuf, String> {
-    let signature_root = application_data_root(app)?.join("signatures");
+    let signature_root = local_data_root(app)?.join("signatures");
     ensure_safe_directory(&signature_root, "signature root")?;
     let channel_root = signature_root.join(database_store_namespace());
     ensure_safe_directory(&channel_root, "signature channel")?;
+    Ok(channel_root)
+}
+
+/// Whether an earlier build left signatures in the roaming part of the profile. They are neither
+/// used nor deleted.
+pub fn earlier_signature_root_exists(app: &AppHandle) -> bool {
+    if !matches!(smoke_data_root(), Ok(None)) {
+        return false;
+    }
+    match (app.path().app_data_dir(), app.path().app_local_data_dir()) {
+        (Ok(earlier), Ok(present)) => earlier != present && earlier.join("signatures").is_dir(),
+        _ => false,
+    }
+}
+
+/// Where the content engine of a trial build makes the private directory of each run.
+#[cfg(feature = "trial")]
+pub fn scan_temp_root(app: &AppHandle) -> Result<PathBuf, String> {
+    let temp_root = local_data_root(app)?.join("scan-temp");
+    ensure_safe_directory(&temp_root, "scan temp root")?;
+    Ok(temp_root)
+}
+
+/// Holds the records of past scans and their setting. They name files of this user, so where a
+/// directory has its own rights nobody else may enter. On Windows it lies in the part of the
+/// user's profile that a company network does not copy to a server.
+pub fn scan_history_root(app: &AppHandle) -> Result<PathBuf, String> {
+    let history_root = local_data_root(app)?.join("scan-history");
+    ensure_safe_directory(&history_root, "scan history root")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&history_root, fs::Permissions::from_mode(0o700))
+            .map_err(|error| format!("scan history root could not be made private: {error}"))?;
+    }
+    let channel_root = history_root.join(database_store_namespace());
+    ensure_safe_directory(&channel_root, "scan history channel")?;
     Ok(channel_root)
 }
 
@@ -336,15 +375,21 @@ pub fn development_fixture_cache_root(app: &AppHandle) -> Result<PathBuf, String
 }
 
 fn application_data_root(app: &AppHandle) -> Result<PathBuf, String> {
+    data_root(app.path().app_data_dir())
+}
+
+fn local_data_root(app: &AppHandle) -> Result<PathBuf, String> {
+    data_root(app.path().app_local_data_dir())
+}
+
+fn data_root(platform_directory: tauri::Result<PathBuf>) -> Result<PathBuf, String> {
     if let Some(smoke_root) = smoke_data_root()? {
         let data_root = smoke_root.join("data");
         ensure_safe_directory(&data_root, "isolated smoke data directory")?;
         return Ok(data_root);
     }
 
-    let app_data_root = app
-        .path()
-        .app_data_dir()
+    let app_data_root = platform_directory
         .map_err(|error| format!("application data directory is unavailable: {error}"))?;
     fs::create_dir_all(&app_data_root)
         .map_err(|error| format!("application data directory could not be prepared: {error}"))?;
@@ -353,7 +398,15 @@ fn application_data_root(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 fn smoke_data_root() -> Result<Option<PathBuf>, String> {
-    let Some(value) = env::var_os(SMOKE_DATA_ROOT_ENV) else {
+    smoke_data_root_from(env::var_os(SMOKE_DATA_ROOT_ENV))
+}
+
+fn smoke_data_root_from(setting: Option<OsString>) -> Result<Option<PathBuf>, String> {
+    // A trial build belongs to a person, not to a test: no setting moves its data.
+    if cfg!(feature = "trial") {
+        return Ok(None);
+    }
+    let Some(value) = setting else {
         return Ok(None);
     };
     if DATABASE_TRUST_CHANNEL != "development" {
@@ -524,7 +577,7 @@ fn read_selected_package(path: &Path) -> Result<Vec<u8>, StoreErrorText> {
 }
 
 #[cfg(windows)]
-fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
+pub fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
 
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
@@ -533,7 +586,7 @@ fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
 }
 
 #[cfg(not(windows))]
-fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
+pub fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
@@ -542,8 +595,8 @@ mod tests {
     use super::{
         DATABASE_PUBLIC_KEY_HEX, DATABASE_TRUST_CHANNEL, DEVELOPMENT_FIXTURE_PACKAGE_SHA256,
         DatabaseActivationState, cancelled_database_activation, decode_public_key,
-        package_verifier, smoke_root_path_is_allowed, verify_current_trust_policy,
-        verify_verified_trust_policy,
+        package_verifier, smoke_data_root_from, smoke_root_path_is_allowed,
+        verify_current_trust_policy, verify_verified_trust_policy,
     };
 
     const DEVELOPMENT_PACKAGE: &[u8] =
@@ -592,6 +645,18 @@ mod tests {
         assert!(!smoke_root_path_is_allowed(std::path::Path::new(
             "relative-smoke-root"
         )));
+    }
+
+    #[test]
+    fn a_trial_build_ignores_the_smoke_data_root() {
+        assert_eq!(smoke_data_root_from(None), Ok(None));
+        // Refused where the setting counts, not even looked at in a trial build.
+        let relative = smoke_data_root_from(Some("relative-smoke-root".into()));
+        if cfg!(feature = "trial") {
+            assert_eq!(relative, Ok(None));
+        } else {
+            assert!(relative.is_err());
+        }
     }
 
     #[test]

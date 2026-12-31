@@ -58,7 +58,7 @@ the working order and remove none of those gates.
 
 ## Stages to release 0.2
 
-Release 0.2 is a closed preview and arrives in stage 6; stages 7 and 8 follow it. Each
+Release 0.2 is a closed preview and arrives in stage 5, for Windows 11 x64 only; stages 6–8 follow it. Each
 stage ends with the project owner's "continue".
 
 | # | Stage | What is done | Done when |
@@ -68,14 +68,23 @@ stage ends with the project owner's "continue".
 | 2 | Attaching the engine | The Agent runs the engine with low privilege as a separate process. The report separates coverage, finding, and action. If the engine stops, the result is "incomplete" | None of password-protected archive, timeout, or engine crash shows as a complete scan |
 | 3 | Signature updates | Signatures are fetched on the device from the official source. The last successful check and signature version are visible; offline scans use the last verified signatures | A corrupt or half-downloaded update does not break the working installation |
 | 4 | Result screen and history | The screen states coverage plainly, such as "11 of 12 files examined". History stays on the device; file paths and user names can be removed from an exported report | Four of five trial users recognize an incomplete scan without help |
-| 5 | Ubuntu | The same flow is verified end to end on Ubuntu | The same sample folder gives the same result on both systems |
-| 6 | Release 0.2 | Installer, code signing, third-party license notices; false alarms counted on 1,000 harmless files | The harmless test alert comes from Nazar's own chain; no incomplete scan shows as complete; a default scan opens no outbound connection other than signature updates; the false-alarm count and the time and memory measurements are reported |
+| 4a | Choosing what to scan | The main button is a quick scan: the places where threats most often lie and start. Scanning a chosen place also covers a drive and a USB stick. How long a whole disk takes is measured | The quick scan shows where it looked and where it did not, and the measurement of a whole disk is reported |
+| 5 | Release 0.2 (Windows) | Installer, code signing, third-party license notices; false alarms counted on 1,000 harmless files | The harmless test alert comes from Nazar's own chain; no incomplete scan shows as complete; a default scan opens no outbound connection other than signature updates; the false-alarm count and the time and memory measurements are reported |
+| 6 | Ubuntu | The same flow is verified end to end on Ubuntu | The same sample folder gives the same result on both systems |
 | 7 | Folder change tracking | A baseline of a chosen folder is recorded; later checks show added, changed, and deleted files | The baseline never changes without the user's approval |
 | 8 | Quarantine and restore | Done only with the user's approval | All of 100 harmless files return without loss and no existing file is overwritten |
 
 **State on 31 December 2026:** stages 0–3 are done; stages 2 and 3 are for development only, see
 [scan engine integration](engine-integration.en.md). Signature updates have worked once from the
-official server. Stages 4–8 have not started. The direction decision above is kept as it was written before stage 1.
+official server. Stage 4 is built and only waits
+for the trial with five people; stage 4a is designed. Stages 5–8 have not started. The direction decision above is kept as it was written before stage 1.
+
+**Order changed on 31 December 2026:** Windows comes first. Release 0.2 and Ubuntu changed places, so
+that people outside the project can try the program earlier; Ubuntu is not given up.
+
+**Stage 4a added on 31 December 2026:** it is done before the trial with five people in stage 4. Scanning the whole
+computer is decided only after the measurement. Scanning from the file manager, drag and drop, and scheduled
+scans come later; real-time protection comes after release 0.2.
 
 No dates are promised: any date given before stage 1's measurements would be a guess.
 

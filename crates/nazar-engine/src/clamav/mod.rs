@@ -556,10 +556,11 @@ const RUN_MARK: &[u8] = b"Nazar engine run / Nazar motor calismasi\n";
 impl RunDir {
     fn create(parent: &Path) -> Result<Self, IncompleteReason> {
         let unavailable = |_| IncompleteReason::EngineUnavailable(UnavailableCause::TempDirectory);
-        // Another Agent that starts just now may take the still empty directory for a leftover.
-        let run = (0..3)
+        // Another Agent that starts just now may take the still empty directory for a leftover. What
+        // the system says about a directory that is being removed differs, so any error counts.
+        let run = (0..5)
             .find_map(|_| match Self::create_marked(parent) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound && parent.is_dir() => None,
+                Err(_) if parent.is_dir() => None,
                 result => Some(result),
             })
             .unwrap_or_else(|| Err(io::ErrorKind::NotFound.into()))
@@ -574,11 +575,14 @@ impl RunDir {
             .prefix(RUN_PREFIX)
             .tempdir_in(parent)?;
         process::keep_for_this_user(directory.path())?;
+        let lock_path = directory.path().join(RUN_LOCK);
         let mut lock = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(directory.path().join(RUN_LOCK))?;
+            .open(&lock_path)?;
         lock.try_lock()?;
+        // Whoever took it for a leftover did so under this lock; from here on nobody can.
+        fs::symlink_metadata(&lock_path)?;
         lock.write_all(RUN_MARK)?;
         Ok(Self { lock, directory })
     }
@@ -644,6 +648,7 @@ fn remove_leftovers(parent: &Path) -> bool {
         if is_abandoned_run(&entry.path()) {
             removed &= remove_run_directory(&entry.path());
         } else if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            remove_unmarked_run(&entry.path());
             // Only an empty one goes.
             let _ = fs::remove_dir(entry.path());
         }
@@ -651,22 +656,38 @@ fn remove_leftovers(parent: &Path) -> bool {
     removed
 }
 
-/// A real directory with our lock file in it, and no living Agent holds that lock.
-fn is_abandoned_run(directory: &Path) -> bool {
+/// The lock file of a real directory, locked: no living Agent holds it.
+fn lock_of_dead_run(directory: &Path) -> Option<File> {
     // On Windows a junction counts as a link here, too.
     let is_real = |path: &Path, wanted: fn(&fs::FileType) -> bool| {
         fs::symlink_metadata(path).is_ok_and(|metadata| wanted(&metadata.file_type()))
     };
     let lock = directory.join(RUN_LOCK);
     if !is_real(directory, fs::FileType::is_dir) || !is_real(&lock, fs::FileType::is_file) {
-        return false;
+        return None;
     }
-    let Ok(mut file) = OpenOptions::new().read(true).write(true).open(&lock) else {
+    let file = OpenOptions::new().read(true).write(true).open(&lock).ok()?;
+    file.try_lock().is_ok().then_some(file)
+}
+
+/// The Agent was killed before it could write its mark, so there is nothing but an empty lock file.
+/// It goes while we hold its lock: an Agent that is just creating it notices that and starts again.
+fn remove_unmarked_run(directory: &Path) {
+    if let Some(file) = lock_of_dead_run(directory)
+        && file.metadata().is_ok_and(|metadata| metadata.len() == 0)
+        && fs::read_dir(directory).is_ok_and(|entries| entries.count() == 1)
+    {
+        let _ = fs::remove_file(directory.join(RUN_LOCK));
+    }
+}
+
+/// A real directory with our marked lock file in it, and no living Agent holds that lock.
+fn is_abandoned_run(directory: &Path) -> bool {
+    let Some(mut file) = lock_of_dead_run(directory) else {
         return false;
     };
     let mut content = Vec::with_capacity(RUN_MARK.len());
-    file.try_lock().is_ok()
-        && file.rewind().is_ok()
+    file.rewind().is_ok()
         && (&mut file)
             .take(RUN_MARK.len() as u64 + 1)
             .read_to_end(&mut content)
@@ -903,9 +924,21 @@ mod tests {
         fs::write(other_mark.join(RUN_LOCK), b"something else").unwrap();
         let other_empty = parent.join("run-mine");
         fs::create_dir(&other_empty).unwrap();
-        // The Agent was killed before it had written the mark.
+        let empty_mark = parent.join(format!("{RUN_PREFIX}stuvwx"));
+        fs::create_dir(&empty_mark).unwrap();
+        fs::write(empty_mark.join(RUN_LOCK), b"").unwrap();
+        fs::write(empty_mark.join("user.txt"), b"user").unwrap();
+        // The Agent was killed before it had made the lock file, or before it had written the mark.
         let unborn = parent.join(format!("{RUN_PREFIX}mnopqr"));
         fs::create_dir(&unborn).unwrap();
+        let newborn = parent.join(format!("{RUN_PREFIX}yzabcd"));
+        fs::create_dir(&newborn).unwrap();
+        fs::write(newborn.join(RUN_LOCK), b"").unwrap();
+        // An Agent is just about to write it.
+        let being_born = parent.join(format!("{RUN_PREFIX}efghij"));
+        fs::create_dir(&being_born).unwrap();
+        let held = File::create(being_born.join(RUN_LOCK)).unwrap();
+        held.try_lock().unwrap();
         let other_name = parent.join("mine");
         fs::create_dir(&other_name).unwrap();
         fs::write(other_name.join(RUN_LOCK), RUN_MARK).unwrap();
@@ -917,6 +950,9 @@ mod tests {
         assert!(remove_leftovers(&parent));
         assert!(!abandoned.exists());
         assert!(!unborn.exists());
+        assert!(!newborn.exists());
+        assert!(empty_mark.join(RUN_LOCK).exists());
+        assert!(being_born.join(RUN_LOCK).exists());
         for kept in [
             living.root(),
             &unmarked,
@@ -931,6 +967,34 @@ mod tests {
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 2);
         assert!(living.remove());
         assert!(remove_leftovers(&root.path().join("missing")));
+    }
+
+    /// While one Agent starts runs, another that has just started looks for leftovers.
+    #[test]
+    fn a_start_beside_a_new_run_never_costs_the_run() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let parent = tempfile::tempdir().unwrap();
+        let done = AtomicBool::new(false);
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    remove_leftovers(parent.path());
+                    thread::sleep(Duration::from_millis(1));
+                }
+            });
+            let lost: Vec<_> = (0..200)
+                .filter_map(|_| match RunDir::create(parent.path()) {
+                    Ok(run) if !run.root().join(RUN_LOCK).exists() => Some("taken".to_owned()),
+                    Ok(run) => (!run.remove()).then(|| "not removed".to_owned()),
+                    Err(reason) => Some(format!(
+                        "{reason:?}, then {:?}",
+                        RunDir::create_marked(parent.path()).err()
+                    )),
+                })
+                .collect();
+            done.store(true, Ordering::Relaxed);
+            assert!(lost.is_empty(), "{lost:?}");
+        });
     }
 
     /// Another program holds a file; the directory must still be known as ours afterwards.

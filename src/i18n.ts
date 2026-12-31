@@ -24,6 +24,23 @@ const tr = {
   localProcessingNote: "İnceleme bu cihazda yapılır",
   developmentPreview: "Geliştirme önizlemesi",
   noActiveProtection: "Etkin koruma yok",
+  trialVersion: "Deneme sürümü",
+  trialNoRealtime: "Gerçek zamanlı koruma yok",
+  trialEngineUnavailableDescription:
+    "Kurulumla gelen ClamAV dosyaları, imzalar veya geçici klasör doğrulanamadı. Motoru yeniden denetleyin; sorun sürerse Nazar'ı yeniden kurun.",
+  trialEngineUnavailableReason:
+    "Dosya ve klasör taraması kapalı: kurulumla gelen ClamAV dosyaları, imzalar veya geçici klasör doğrulanamadı. Motoru yeniden denetleyin; sorun sürerse Nazar'ı yeniden kurun.",
+  trialUpdaterMissing:
+    "İmzalar güncellenemiyor: ClamAV'ın güncelleme programı eksik ya da değiştirilmiş. Nazar'ı yeniden kurun.",
+  trialUpdaterNotTrusted:
+    "Güncelleme başlatılmadı: ClamAV'ın güncelleme programı eksik ya da değiştirilmiş. Nazar'ı yeniden kurun.",
+  noticesOpen: "Lisanslar",
+  noticesTitle: "Lisanslar ve üçüncü taraf bildirimleri",
+  noticesIntro:
+    "Nazar açık kaynaktır (MPL 2.0). ClamAV ondan ayrı bir programdır (GPL sürüm 2). Aşağıda birlikte gelen her parçanın lisansı ve kaynağının yeri yazar; lisans metinleri özgün dilindedir.",
+  noticesLoading: "Bildirimler okunuyor",
+  noticesMissing: "Bildirim dosyası kurulumda bulunamadı. Nazar'ı yeniden kurun.",
+  noticesClose: "Kapat",
   buildMetadata: "Sürüm ve build bilgisi",
   buildLabel: "Build",
   channelDevelopment: "Geliştirme",
@@ -133,17 +150,16 @@ const tr = {
   lastScan: "Son tarama",
   currentScan: "Şu anki tarama",
   waitingForResult: "Sonuç bekleniyor",
-  noScanYet: "Henüz tarama yapılmadı",
+  noScanYet: "Kayıtlı bir tarama yok",
   noScanDescription: "Başlamak için bir dosya veya klasör seçin.",
-  scanCancelled: "Tarama iptal edildi",
-  scanCancelledDescription: "Seçilen hedefin taraması tamamlanmadı.",
+  scanCancelled: "Siz durdurdunuz; sonuç yok",
+  scanCancelledDescription: "Tarama bitmeden durduruldu; seçilen yer hakkında bir şey söylenemez.",
   scanPickerCancelledDescription: "Dosya veya klasör seçimi kapatıldı; hiçbir hedef taranmadı.",
-  scanTimedOut: "Tarama süre sınırına ulaştı",
+  scanTimedOut: "Süre doldu; sonuç yok",
   scanTimedOutDescription:
     "Tarama, yapılandırılmış toplam süre sınırına ulaştığı için durduruldu. Sonuç raporu üretilmedi ve hiçbir güvenlik sonucu çıkarılmamalıdır.",
-  scanRejected: "Tarama başlatılamadı",
-  scanRejectedDescription:
-    "Seçilen hedef güvenlik veya kaynak sınırı nedeniyle taranamadı.",
+  scanRejected: "Tarama yapılamadı; sonuç yok",
+  scanRejectedDescription: "Seçilen yer taranamadı; hakkında bir şey söylenemez.",
   headlineFindingOne: "Bulgu var: 1 dosya bir tehdit kaydıyla eşleşti",
   headlineFindingMany: "Bulgu var: {count} dosya tehdit kayıtlarıyla eşleşti",
   headlineFindingAtLeast: "Bulgu var: {count} veya daha fazla dosya tehdit kayıtlarıyla eşleşti",
@@ -246,7 +262,7 @@ const tr = {
   roadmapIntro:
     "Çalışan temeli, geliştirilen parçaları ve planlanan koruma katmanlarını aynı güvenlik sırasıyla gösterir.",
   roadmapTruthNote:
-    "Bir modülün burada görünmesi etkin koruma sağladığı anlamına gelmez. Bugün yalnız sizin başlattığınız tarama çalışır: imzalı hash veritabanıyla tam eşleştirme ve, yalnız geliştirme derlemelerinde, ayrı süreçte çalışan ClamAV motoru.",
+    "Bir modülün burada görünmesi etkin koruma sağladığı anlamına gelmez. Bugün yalnız sizin başlattığınız tarama çalışır: imzalı hash veritabanıyla tam eşleştirme ve, yalnız geliştirme ve deneme derlemelerinde, ayrı süreçte çalışan ClamAV motoru.",
   roadmapCompletionGate: "Tamamlanma kapısı",
   roadmapDependencies: "Bağımlılıklar",
   roadmapRelatedModules: "İlgili ürün modülleri",
@@ -280,7 +296,7 @@ const tr = {
   roadmapM3Gate: "Değiştirilmiş, eski veya yanlış anahtarlı paket etkinleştirilemez.",
   roadmapM4Title: "Masaüstü entegrasyonu",
   roadmapM4Summary:
-    "Native hedef seçimi, gerçek durum, iptal ve veritabanı bilgisi. Geliştirme derlemelerinde ClamAV tabanlı içerik motoru bağlandı (2. aşama); sonuç kapsamı, bulguyu ve eylemi ayrı gösterir.",
+    "Native hedef seçimi, gerçek durum, iptal ve veritabanı bilgisi. Geliştirme ve deneme derlemelerinde ClamAV tabanlı içerik motoru bağlandı (2. aşama); sonuç kapsamı, bulguyu ve eylemi ayrı gösterir.",
   roadmapM4Gate: "Arayüz başarılı ve başarısız bütün Agent durumlarını doğru gösterir.",
   roadmapM5Title: "Algılama derinliği",
   roadmapM5Summary:
@@ -307,7 +323,7 @@ const tr = {
   roadmapCoreAgentName: "Çekirdek ve Agent",
   roadmapCoreAgentDescription: "Platformdan bağımsız çekirdek ve ayrı yerel Agent süreci",
   roadmapOnDemandDescription:
-    "Yalnız siz başlatırsınız: tam SHA-256 eşleştirmesi; geliştirme derlemelerinde ayrıca ClamAV motoru",
+    "Yalnız siz başlatırsınız: tam SHA-256 eşleştirmesi; geliştirme ve deneme derlemelerinde ayrıca ClamAV motoru",
   roadmapThreatDatabaseName: "Tehdit veritabanı",
   roadmapThreatDatabaseDescription: "İmzalı paket doğrulama, staging, etkinleştirme ve geri alma",
   roadmapDesktopName: "Masaüstü entegrasyonu",
@@ -600,6 +616,137 @@ const tr = {
     "Eldeki imzalar silinmez ve taramalar onlarla sürer. Zamanla eskirler ve yeni çıkan tehditler tanınmayabilir.",
   withdrawConfirm: "İzni geri al",
   withdrawKeep: "Vazgeç",
+  gapsHeading: "Tam bakılamayan dosyalar ve ne yapabilirsiniz",
+  adviceLabel: "Ne yapabilirsiniz",
+  adviceScanSubfolder: "Girilmeyen alt klasörü ayrıca seçip tarayın.",
+  adviceAccess: "Bu öğeyi açma izniniz olduğundan emin olun, sonra yeniden tarayın.",
+  adviceChanged: "Dosyayı değiştiren programı kapatın, sonra yeniden tarayın.",
+  adviceInUse:
+    "Dosyayı kullanan programı kapatın ya da dosyanın izinlerini kontrol edin, sonra yeniden tarayın.",
+  adviceIfArchive: "Dosya bir arşivse açın ve çıkan klasörü, içindekileri çalıştırmadan tarayın.",
+  adviceExtract: "Arşivi açın ve çıkan klasörü, içindekileri çalıştırmadan tarayın.",
+  advicePassword: "Arşivi parolasıyla açın ve çıkan klasörü, içindekileri çalıştırmadan tarayın.",
+  adviceLink: "Bağlantının gösterdiği yeri ayrıca seçip tarayın.",
+  adviceAgain: "Yeniden tarayın; bu geçici bir durum olabilir.",
+  adviceFetchAgain: "Arşivi kaynağından yeniden alın, sonra yeniden tarayın.",
+  adviceTrustedSource:
+    "Bu bir kurulum programıysa yalnız yapımcısının kendi sitesinden aldıysanız çalıştırın.",
+  adviceDoNotOpen: "Kimden geldiğinden emin değilseniz arşivi açmayın.",
+  adviceRename:
+    "Dosyayı ya da klasörü daha kısa ve yalın bir adla yeniden adlandırın, sonra yeniden tarayın.",
+  numbersAll: "{count} dosyanın hepsi tam incelendi",
+  numbersSome: "{total} dosyadan {count} tanesi tam incelendi",
+  numbersOneOf: "{total} dosyadan yalnız {count} tanesi tam incelendi",
+  numbersNone: "{count} dosyanın hiçbiri tam incelenmedi",
+  numbersHashOnly: "{count} dosya yalnız bilinen hash kayıtlarıyla karşılaştırıldı",
+  numbersHashOnlyOne: "{count} dosya yalnız bilinen hash kayıtlarıyla karşılaştırıldı",
+  numbersStructure: "{count} arşivin yalnız yapısı denetlendi",
+  numbersStructureOne: "{count} arşivin yalnız yapısı denetlendi",
+  numbersUnverified: "{count} dosyanın içeriği doğrulanamadı",
+  numbersUnverifiedOne: "{count} dosyanın içeriği doğrulanamadı",
+  numbersGaps: "{count} dosyaya tam bakılamadı",
+  numbersGapsOne: "{count} dosyaya tam bakılamadı",
+  numbersGapsAtLeast: "en az {count} dosyaya tam bakılamadı",
+  numbersOutside: "bazı öğelere hiç girilemedi",
+  numbersStillIncomplete: "ancak inceleme yine de eksik",
+  numbersSingleExamined: "dosya tam incelendi",
+  numbersSingleStructure: "arşivin yalnız yapısı denetlendi",
+  numbersSingleUnverified: "dosyanın içeriği doğrulanamadı",
+  numbersSingleGap: "dosyaya tam bakılamadı",
+  verdictGapNotClean: "Bulgu olmaması, bakılamayan bölümün temiz olduğunu göstermez.",
+  oldResultNote: "Bu sonuç geçmişten: {time}. Dosyalar o zamandan beri değişmiş olabilir.",
+  scanFailed: "Tarama hata verdi; sonuç yok",
+  scanInterrupted: "Yarıda kaldı: Nazar tarama sırasında kapandı",
+  scanInterruptedDescription:
+    "Nazar bu tarama bitmeden kapandı; seçilen yer hakkında bir şey söylenemez. Yeniden tarayabilirsiniz.",
+  scanStillRunning: "Tarama sürüyor; henüz sonuç yok",
+  scanStillRunningDescription: "Bu tarama henüz bitmedi. Sonucu bitince geçmişte görünür.",
+  recordUnreadable: "Kayıt okunamadı; sonucu bilinmiyor",
+  recordUnreadableDescription:
+    "Bu kayıt bozulmuş ya da Nazar'ın bu sürümünün tanımadığı bir biçimde. Taramanın sonucu bilinmiyor.",
+  lastScanUnknown: "Geçmiş okunamadı; son tarama bilinmiyor",
+  newerRecordUnreadable: "Geçmişte bundan daha yeni bir kayıt var ama okunamıyor; sonucu bilinmiyor.",
+  harmlessTestMark: "Zararsız test",
+  resultSaved: "Bu sonuç Geçmiş sayfasında kayıtlı.",
+  resultRecordGone: "Bu sonucun kaydı artık geçmişte yok; sonuç Nazar kapanınca kaybolur.",
+  resultNotKept: "Geçmişe kayıt kapalı; bu sonuç Nazar kapanınca kaybolur.",
+  resultNotSaved: "Bu sonuç geçmişe kaydedilemedi; Nazar kapanınca kaybolur.",
+  resultSavingUnknown: "Bu sonucun geçmişe kaydedilip kaydedilmediği bilinmiyor.",
+  navHistory: "Geçmiş",
+  historyTitle: "Tarama geçmişi",
+  historyCount: "{count} tarama",
+  historyCountOne: "{count} tarama",
+  historyLoading: "Geçmiş okunuyor",
+  historyIntro:
+    "Her kayıtta taranan yer, sonuç ve sonuçta adı geçen dosyalar bulunur. Kayıtlar yalnız bu bilgisayarda durur; {days} gün sonra ya da {scans} taramayı aşınca en eskiler kendiliğinden silinir.",
+  historyHowTo: "Sonucun tamamını görmek için bir satırı seçin.",
+  historyColumnResult: "Sonuç",
+  historyColumnExamined: "Tam incelenen",
+  historyColumnWhen: "Ne zaman",
+  historyEmpty: "Geçmişte henüz kayıt yok. Bir tarama bitince sonucu burada görünür.",
+  historyEmptyOff: "Geçmişte kayıt yok ve kayıt kapalı; yeni taramalar burada görünmez.",
+  historyUnavailable:
+    "Geçmişin saklandığı klasör kullanılamıyor: kayıtlar gösterilemiyor ve yeni taramalar kaydedilemiyor. Taramalar yine çalışır. Diski ve klasör izinlerini kontrol edip yeniden deneyin.",
+  historyLoadFailed:
+    "Geçmiş okunamadı; kayıt olup olmadığı bilinmiyor. Yeniden deneyin; sürerse Nazar'ı kapatıp açın.",
+  historyTryAgain: "Yeniden dene",
+  historySaving: "Taramaları geçmişe kaydet",
+  historySavingOff:
+    "Kapalı: yeni taramalar kaydedilmez. Eski kayıtlar, siz silene ya da süreleri dolana kadar durur.",
+  historyDeleteAll: "Geçmişi sil…",
+  historyDeleteOne: "Kaydı sil…",
+  historyBack: "Listeye dön",
+  historyResultTitle: "Geçmişteki sonuç",
+  historyOpening: "Kayıt açılıyor",
+  historyDeleted: "Kayıt silindi.",
+  historyDeletedAll: "{count} kayıt silindi; geçmiş boş.",
+  historyDeletedSome:
+    "{count} kayıt silindi, {remaining} kayıt kaldı: süren bir taramanın kaydı ya da silinemeyen kayıtlar.",
+  historyErrorGone: "Bu kayıt artık geçmişte yok.",
+  historyErrorInUse: "Kayıt silinmedi: bu tarama hâlâ sürüyor. Bitince silebilirsiniz.",
+  historyErrorNotDeleted:
+    "Kayıt silinemedi ve duruyor. Klasör izinlerini kontrol edip yeniden deneyin.",
+  historyErrorDelete: "Kaydın silinip silinmediği bilinmiyor. Listeyi kontrol edin.",
+  historyErrorDeleteAll: "Geçmişin silinip silinmediği bilinmiyor. Listeyi kontrol edin.",
+  historyErrorSettingOff:
+    "Yeni taramalar şimdi kaydedilmiyor; ancak ayar diske yazılamadı ve Nazar yeniden açılınca eski ayar geçerli olur. Diskteki boş yeri kontrol edin.",
+  historyErrorSettingOn:
+    "Ayar diske yazılamadı ve kayıt açılmadı; yeni taramalar kaydedilmiyor. Diskteki boş yeri kontrol edin.",
+  historyErrorSaving: "Ayarın değişip değişmediği bilinmiyor. Yeniden deneyin.",
+  historyErrorOpen: "Kayıt açılamadı. Listeye dönüp yeniden deneyin.",
+  deleteOneTitle: "Bu kayıt silinsin mi?",
+  deleteOneText: "Bu taramanın sonucu geçmişten silinir ve geri getirilemez.",
+  deleteFilesStay: "Taradığınız dosyalara ve dışa aktardığınız raporlara dokunulmaz.",
+  deleteOneConfirm: "Kaydı sil",
+  deleteAllTitle: "Geçmişin tamamı silinsin mi?",
+  deleteAllText: "Bütün taramaların sonuçları silinir ve geri getirilemez. Kayıt sayısı: {count}.",
+  deleteAllRunning: "Süren bir taramanın kaydı silinmez.",
+  deleteAllConfirm: "Geçmişi sil",
+  deleteKeep: "Vazgeç",
+  exportOpen: "Raporu dışa aktar…",
+  exportTitle: "Raporu dışa aktar",
+  exportIntro:
+    "Rapor, seçtiğiniz yere düz yazı dosyası olarak kaydedilir. Hiçbir yere gönderilmez.",
+  exportRemoveNames: "Dosya yollarını ve adlarını çıkar",
+  exportNamesStay:
+    "Rapor taranan yeri, dosya adlarını ve SHA-256 özetlerini içerir. Paylaşmadan önce okuyun.",
+  exportPreview: "Dosyaya yazılacak olan tam olarak budur:",
+  exportConfirm: "Kaydedilecek yeri seç…",
+  exportCancel: "Vazgeç",
+  exportSaved: "Rapor kaydedildi.",
+  exportErrorText: "Rapor kaydedilmedi: yazı çok uzun ya da yazılamayan bir karakter içeriyor.",
+  exportErrorNotSaved:
+    "Rapor kaydedilemedi. Diskteki boş yeri ve klasör izinlerini kontrol edin ya da başka bir yer seçin.",
+  exportErrorUnknown: "Raporun kaydedilip kaydedilmediği bilinmiyor. Yeniden deneyin.",
+  reportTitle: "Nazar tarama raporu",
+  reportFileName: "nazar-rapor",
+  reportScanTime: "Tarama zamanı",
+  reportScannedBy: "Taramayı yapan",
+  reportWrittenBy: "Raporu yazan",
+  reportNamesRemoved:
+    "Taranan yer, dosya adları, yolları ve özetleri (SHA-256) bu rapordan çıkarıldı. Aynı dosya hep aynı numarayı taşır.",
+  reportErrorRemoved: "Hatanın teknik metni yol içerebileceği için çıkarıldı.",
+  reportFile: "Dosya {number}",
   unknownApplicationError: "Bilinmeyen uygulama hatası",
   unknownValue: "bilinmiyor",
   themeLabel: "Görünüm",
@@ -634,6 +781,23 @@ const en: Record<keyof typeof tr, string> = {
   localProcessingNote: "Examination runs on this device",
   developmentPreview: "Development preview",
   noActiveProtection: "No active protection",
+  trialVersion: "Trial version",
+  trialNoRealtime: "No real-time protection",
+  trialEngineUnavailableDescription:
+    "The ClamAV files of the installation, the signatures or the temporary folder could not be verified. Check the engine again; if the problem stays, install Nazar again.",
+  trialEngineUnavailableReason:
+    "File and folder scans are off: the ClamAV files of the installation, the signatures or the temporary folder could not be verified. Check the engine again; if the problem stays, install Nazar again.",
+  trialUpdaterMissing:
+    "The signatures cannot be updated: ClamAV's update program is missing or was altered. Install Nazar again.",
+  trialUpdaterNotTrusted:
+    "The update was not started: ClamAV's update program is missing or was altered. Install Nazar again.",
+  noticesOpen: "Licences",
+  noticesTitle: "Licences and third-party notices",
+  noticesIntro:
+    "Nazar is open source (MPL 2.0). ClamAV is a separate program (GPL version 2). Below is the licence of every part that came with the installation, and where its source is.",
+  noticesLoading: "Reading the notices",
+  noticesMissing: "The notices were not found in the installation. Install Nazar again.",
+  noticesClose: "Close",
   buildMetadata: "Version and build information",
   buildLabel: "Build",
   channelDevelopment: "Development",
@@ -743,17 +907,17 @@ const en: Record<keyof typeof tr, string> = {
   lastScan: "Last scan",
   currentScan: "Current scan",
   waitingForResult: "Waiting for the result",
-  noScanYet: "No scan has been run",
+  noScanYet: "No scan on record",
   noScanDescription: "Select a file or folder to begin.",
-  scanCancelled: "Scan cancelled",
-  scanCancelledDescription: "The selected target was not fully scanned.",
+  scanCancelled: "You stopped it; no result",
+  scanCancelledDescription: "The scan was stopped before it ended; nothing can be said about the selected place.",
   scanPickerCancelledDescription: "The file or folder picker was closed; no target was scanned.",
-  scanTimedOut: "Scan duration limit reached",
+  scanTimedOut: "Time ran out; no result",
   scanTimedOutDescription:
     "The scan stopped after reaching its configured total-duration limit. No result report was produced and no security conclusion should be drawn.",
-  scanRejected: "Scan could not start",
+  scanRejected: "The scan could not be done; no result",
   scanRejectedDescription:
-    "The selected target could not be scanned because of a security or resource limit.",
+    "The selected place could not be scanned; nothing can be said about it.",
   headlineFindingOne: "Finding: 1 file matched a threat record",
   headlineFindingMany: "Findings: {count} files matched threat records",
   headlineFindingAtLeast: "Findings: {count} or more files matched threat records",
@@ -860,7 +1024,7 @@ const en: Record<keyof typeof tr, string> = {
   roadmapIntro:
     "Shows the working foundation, the parts in development, and the planned protection layers in the same security-gated order.",
   roadmapTruthNote:
-    "Visibility here does not mean a module provides active protection. Only scans you start yourself work today: exact matching with a signed hash database and, in development builds only, the ClamAV engine running as a separate process.",
+    "Visibility here does not mean a module provides active protection. Only scans you start yourself work today: exact matching with a signed hash database and, in development and trial builds only, the ClamAV engine running as a separate process.",
   roadmapCompletionGate: "Completion gate",
   roadmapDependencies: "Dependencies",
   roadmapRelatedModules: "Related product modules",
@@ -894,7 +1058,7 @@ const en: Record<keyof typeof tr, string> = {
   roadmapM3Gate: "Modified, stale, or incorrectly signed packages cannot be activated.",
   roadmapM4Title: "Desktop integration",
   roadmapM4Summary:
-    "Native target selection, real status, cancellation, and database information. A ClamAV-based content engine is attached in development builds (stage 2); the result shows coverage, finding, and action separately.",
+    "Native target selection, real status, cancellation, and database information. A ClamAV-based content engine is attached in development and trial builds (stage 2); the result shows coverage, finding, and action separately.",
   roadmapM4Gate: "The interface reports every successful and failed Agent state accurately.",
   roadmapM5Title: "Detection depth",
   roadmapM5Summary:
@@ -921,7 +1085,7 @@ const en: Record<keyof typeof tr, string> = {
   roadmapCoreAgentName: "Core and Agent",
   roadmapCoreAgentDescription: "Platform-independent core and separate local Agent process",
   roadmapOnDemandDescription:
-    "Runs only when you start it: exact SHA-256 matching and, in development builds, the ClamAV engine",
+    "Runs only when you start it: exact SHA-256 matching and, in development and trial builds, the ClamAV engine",
   roadmapThreatDatabaseName: "Threat database",
   roadmapThreatDatabaseDescription: "Signed-package verification, staging, activation, and rollback",
   roadmapDesktopName: "Desktop integration",
@@ -1227,6 +1391,145 @@ const en: Record<keyof typeof tr, string> = {
     "The present signatures are not deleted and scans go on with them. They grow old, and new threats may not be recognised.",
   withdrawConfirm: "Withdraw permission",
   withdrawKeep: "Keep it",
+  gapsHeading: "Files not fully examined, and what you can do",
+  adviceLabel: "What you can do",
+  adviceScanSubfolder: "Select the subfolder that was not entered and scan it by itself.",
+  adviceAccess: "Make sure you are allowed to open this item, then scan again.",
+  adviceChanged: "Close the program that changes the file, then scan again.",
+  adviceInUse:
+    "Close the program that uses the file or check the permissions of the file, then scan again.",
+  adviceIfArchive:
+    "If the file is an archive, extract it and scan the resulting folder before you open anything in it.",
+  adviceExtract:
+    "Extract the archive and scan the resulting folder before you open anything in it.",
+  advicePassword:
+    "Extract the archive with its password and scan the resulting folder before you open anything in it.",
+  adviceLink: "Select the place the link leads to and scan it by itself.",
+  adviceAgain: "Scan again; this may have been temporary.",
+  adviceFetchAgain: "Get the archive from its source again, then scan again.",
+  adviceTrustedSource:
+    "If this is an installer, run it only if you got it from the maker's own site.",
+  adviceDoNotOpen: "Do not open the archive unless you are sure who it came from.",
+  adviceRename: "Give the file or folder a shorter, plainer name, then scan again.",
+  numbersAll: "all {count} files were fully examined",
+  numbersSome: "{count} of {total} files were fully examined",
+  numbersOneOf: "only {count} of {total} files was fully examined",
+  numbersNone: "none of the {count} files was fully examined",
+  numbersHashOnly: "{count} files were only compared with known hash records",
+  numbersHashOnlyOne: "{count} file was only compared with known hash records",
+  numbersStructure: "only the structure of {count} archives was checked",
+  numbersStructureOne: "only the structure of {count} archive was checked",
+  numbersUnverified: "the content of {count} files could not be verified",
+  numbersUnverifiedOne: "the content of {count} file could not be verified",
+  numbersGaps: "{count} files could not be fully examined",
+  numbersGapsOne: "{count} file could not be fully examined",
+  numbersGapsAtLeast: "at least {count} could not be fully examined",
+  numbersOutside: "some items could not be entered at all",
+  numbersStillIncomplete: "but the examination is still incomplete",
+  numbersSingleExamined: "the file was fully examined",
+  numbersSingleStructure: "only the structure of the archive was checked",
+  numbersSingleUnverified: "the content of the file could not be verified",
+  numbersSingleGap: "the file could not be fully examined",
+  verdictGapNotClean: "Having no findings does not show that the part not examined is clean.",
+  oldResultNote: "This result is from the history: {time}. The files may have changed since then.",
+  scanFailed: "The scan failed; no result",
+  scanInterrupted: "Interrupted: Nazar closed during the scan",
+  scanInterruptedDescription:
+    "Nazar closed before this scan ended; nothing can be said about the selected place. You can scan again.",
+  scanStillRunning: "Scan in progress; no result yet",
+  scanStillRunningDescription:
+    "This scan has not ended yet. Its result appears in the history when it ends.",
+  recordUnreadable: "The record cannot be read; its result is not known",
+  recordUnreadableDescription:
+    "This record is damaged or in a form this version of Nazar does not know. The result of the scan is not known.",
+  lastScanUnknown: "The history could not be read; the last scan is not known",
+  newerRecordUnreadable:
+    "The history has a newer record than this one, but it cannot be read; its result is not known.",
+  harmlessTestMark: "Harmless test",
+  resultSaved: "This result is kept on the History page.",
+  resultRecordGone:
+    "The record of this result is no longer in the history; the result is lost when Nazar closes.",
+  resultNotKept: "Saving to the history is off; this result is lost when Nazar closes.",
+  resultNotSaved: "This result could not be saved to the history; it is lost when Nazar closes.",
+  resultSavingUnknown: "It is not known whether this result was saved to the history.",
+  navHistory: "History",
+  historyTitle: "Scan history",
+  historyCount: "{count} scans",
+  historyCountOne: "{count} scan",
+  historyLoading: "Reading the history",
+  historyIntro:
+    "Each record holds the scanned place, the result and the files named in it. The records stay on this computer only; they are deleted by themselves after {days} days, or the oldest ones beyond {scans} scans.",
+  historyHowTo: "Select a row to see the whole result.",
+  historyColumnResult: "Result",
+  historyColumnExamined: "Fully examined",
+  historyColumnWhen: "When",
+  historyEmpty: "There is no record yet. When a scan ends, its result appears here.",
+  historyEmptyOff: "There is no record and saving is off; new scans do not appear here.",
+  historyUnavailable:
+    "The folder of the history cannot be used: records cannot be shown and new scans cannot be saved. Scans still work. Check the disk and the folder permissions, then try again.",
+  historyLoadFailed:
+    "The history could not be read; it is not known whether there are records. Try again; if this goes on, restart Nazar.",
+  historyTryAgain: "Try again",
+  historySaving: "Save scans to the history",
+  historySavingOff:
+    "Off: new scans are not saved. Old records stay until you delete them or their time ends.",
+  historyDeleteAll: "Delete history…",
+  historyDeleteOne: "Delete record…",
+  historyBack: "Back to the list",
+  historyResultTitle: "Result from the history",
+  historyOpening: "Opening the record",
+  historyDeleted: "The record was deleted.",
+  historyDeletedAll: "Records deleted: {count}. The history is empty.",
+  historyDeletedSome:
+    "Records deleted: {count}. Records left: {remaining}, of a running scan or ones that could not be deleted.",
+  historyErrorGone: "This record is no longer in the history.",
+  historyErrorInUse:
+    "The record was not deleted: this scan is still running. You can delete it when it ends.",
+  historyErrorNotDeleted:
+    "The record could not be deleted and is still there. Check the folder permissions and try again.",
+  historyErrorDelete: "It is not known whether the record was deleted. Check the list.",
+  historyErrorDeleteAll: "It is not known whether the history was deleted. Check the list.",
+  historyErrorSettingOff:
+    "New scans are not saved now, but the setting could not be written to the disk; after Nazar is restarted the old setting applies again. Check the free space on the disk.",
+  historyErrorSettingOn:
+    "The setting could not be written to the disk and saving was not switched on; new scans are not saved. Check the free space on the disk.",
+  historyErrorSaving: "It is not known whether the setting changed. Try again.",
+  historyErrorOpen: "The record could not be opened. Go back to the list and try again.",
+  deleteOneTitle: "Delete this record?",
+  deleteOneText: "The result of this scan is deleted from the history and cannot be brought back.",
+  deleteFilesStay: "The files you scanned and the reports you exported are not touched.",
+  deleteOneConfirm: "Delete record",
+  deleteAllTitle: "Delete the whole history?",
+  deleteAllText:
+    "The results of all scans are deleted and cannot be brought back. Number of records: {count}.",
+  deleteAllRunning: "The record of a running scan is not deleted.",
+  deleteAllConfirm: "Delete history",
+  deleteKeep: "Keep",
+  exportOpen: "Export report…",
+  exportTitle: "Export the report",
+  exportIntro:
+    "The report is saved as a plain text file in the place you choose. It is not sent anywhere.",
+  exportRemoveNames: "Remove file paths and names",
+  exportNamesStay:
+    "The report contains the scanned place, file names and SHA-256 hashes. Read it before you share it.",
+  exportPreview: "This is exactly what is written to the file:",
+  exportConfirm: "Choose where to save…",
+  exportCancel: "Cancel",
+  exportSaved: "The report was saved.",
+  exportErrorText:
+    "The report was not saved: the text is too long or holds a character that cannot be written.",
+  exportErrorNotSaved:
+    "The report could not be saved. Check the free space and the folder permissions, or choose another place.",
+  exportErrorUnknown: "It is not known whether the report was saved. Try again.",
+  reportTitle: "Nazar scan report",
+  reportFileName: "nazar-report",
+  reportScanTime: "Time of the scan",
+  reportScannedBy: "Scanned by",
+  reportWrittenBy: "Written by",
+  reportNamesRemoved:
+    "The scanned place and the names, paths and hashes (SHA-256) of files were removed from this report. The same file always has the same number.",
+  reportErrorRemoved: "The technical text of the error was removed because it can contain paths.",
+  reportFile: "File {number}",
   unknownApplicationError: "Unknown application error",
   unknownValue: "unknown",
   themeLabel: "Appearance",
@@ -1240,6 +1543,24 @@ const en: Record<keyof typeof tr, string> = {
 const translations = { tr, en };
 
 export type TranslationKey = keyof typeof tr;
+export type TranslateFn = (
+  key: TranslationKey,
+  variables?: Record<string, string | number>,
+) => string;
+/**
+ * What the trial build says instead: it is no development preview, and the person who has it can
+ * neither set folders nor run scripts.
+ */
+export const trialKeys: Partial<Record<TranslationKey, TranslationKey>> = {
+  channelDevelopment: "trialVersion",
+  developmentPreview: "trialVersion",
+  engineUnavailableReason: "trialEngineUnavailableReason",
+  noActiveProtection: "trialNoRealtime",
+  sigFailureUpdaterNotTrusted: "trialUpdaterNotTrusted",
+  sigUpdatesUpdaterMissing: "trialUpdaterMissing",
+  statusEngineUnavailableDescription: "trialEngineUnavailableDescription",
+};
+
 export const LANGUAGE_STORAGE_KEY = "nazar.language";
 const LEGACY_LANGUAGE_STORAGE_KEY = "ergenekon.language";
 

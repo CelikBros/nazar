@@ -155,7 +155,7 @@ Details and limits are in [scan engine integration](engine-integration.en.md).
   overall level computed only by the Agent, and an action list that is always empty.
 - Agent orchestration of the exact-hash engine, the coverage inspector, and the optional content
   engine, including detection of files that change during the scan. Without a configured engine
-  the overall coverage is `unverified` at best.
+  the overall coverage is `unverified` at best, and no file counts as `examined`.
 - The desktop's result screen shows coverage, finding, and action separately and names files that
   were not fully examined.
 
@@ -178,6 +178,23 @@ Details and limits are in [scan engine integration](engine-integration.en.md).
   consent, download, proof with the scanner, and activation took about half a minute, and a scan of the
   harmless sample then ran with those signatures. Fetching only a changed part from the official server
   has not been tried yet.
+
+### Added by stage 4 (development and trial installer only)
+
+- A result screen that states coverage in numbers. It names the files that could not be examined, why, and
+  what can be done. For a file that matched there is no advice that would open or run it.
+- A scan history: one file per scan with its beginning, its end, the chosen path, and the report. Interrupted
+  and unreadable records are shown as such. The records stay on this computer, in the user's local application
+  data; they are not encrypted, so other programs of the same user can read them.
+- The history is on from the beginning; it can be deleted one by one or as a whole, and switched off. At most
+  500 scans are kept. Records older than 90 days are deleted when Nazar starts or after a scan. Because a clock
+  can be wrong, deletion takes two looks a day apart; when Nazar is not opened for long, a record can stay longer.
+- A report as a text file. File names and paths are left out unless the user adds them; the preview is the very
+  text that is saved. Nazar sends the report nowhere.
+- An unpublished, unsigned [trial installer](engine-integration.en.md#trial-installer-for-windows) for Windows.
+- **Known gaps:** files that lie only in the cloud are not recognised; scanning such a folder can download them.
+  A scan that reaches the time or file limit ends without showing the result so far. Both are to be corrected in
+  stage 4a. Microsoft WebView2, which draws the window, opens connections of its own that Nazar does not ask for.
 
 ## Verified behavior
 

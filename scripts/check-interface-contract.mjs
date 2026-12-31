@@ -5,7 +5,9 @@ import { dirname, join } from "node:path";
 const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path) => readFileSync(join(repositoryRoot, path), "utf8");
 const roadmap = read("src/productRoadmap.ts");
-const app = read("src/App.tsx");
+// The result view is shared by the scan page and the history page; both files are the interface.
+const app = read("src/App.tsx") + "\n" + read("src/ScanResultView.tsx");
+const resultText = read("src/resultText.js");
 const css = read("src/App.css");
 const i18n = read("src/i18n.ts");
 const packageManifest = JSON.parse(read("package.json"));
@@ -30,7 +32,7 @@ const ciWorkflow = read(".github/workflows/ci.yml");
 const completedScanReport =
   app.match(/function CompletedScanReport\([\s\S]*?\n}\n\nfunction createResultPagination/)?.[0] ?? "";
 const resultPager =
-  app.match(/function ResultPager\([\s\S]*?\n}\n\nfunction ElapsedTime/)?.[0] ?? "";
+  app.match(/function ResultPager\([\s\S]*?\n}\n\nexport function SignatureSourceList/)?.[0] ?? "";
 
 const expectedUserCapabilities = [
   "activity",
@@ -232,7 +234,8 @@ assertContract(
     ipcClientLibrary.includes("scan_path_with_progress_for") &&
     ipcClientLibrary.includes("GetOverlappedResultEx") &&
     ipcClientLibrary.includes("CancelIoEx") &&
-    app.includes('result.state === "timed_out"') &&
+    resultText.includes('timed_out: { title: "scanTimedOut", text: "scanTimedOutDescription" }') &&
+    app.includes("endText(state, errorCode, t)") &&
     i18n.includes("scanTimedOutDescription") &&
     protocolLibrary.includes("database_package_sha256: Option<String>") &&
     tauriBuildScript.includes("NAZAR_DATABASE_PUBLIC_KEY_HEX") &&

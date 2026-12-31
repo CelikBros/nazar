@@ -4,8 +4,8 @@
 
 This document describes how an external scan engine is attached to the Nazar Agent. The
 first engine is ClamAV 1.5.5. The work belongs to stages 2 and 3 of the
-[roadmap](roadmap.en.md) and is in progress: it exists for development only, is not shipped to users, and is not
-protection. The message format is defined in the [IPC document](ipc-protocol.en.md) and
+[roadmap](roadmap.en.md) and is in progress: it exists for development and in a [trial installer](#trial-installer-for-windows)
+for a few named people, is not released, and is not protection. The message format is defined in the [IPC document](ipc-protocol.en.md) and
 the threats in the [threat model](threat-model.en.md); neither is repeated here.
 
 ## Purpose and first principle
@@ -129,9 +129,9 @@ Every file starts in the best class, and each observation can only lower it.
 
 | `coverageCounts` field | Meaning |
 |---|---|
-| `examined` | The file was processed and no gap was noticed |
+| `examined` | The content engine processed the file and no gap was noticed |
 | `structureVerified` | ZIP archive: the structure was checked and hides nothing from the engine. The content was not verified |
-| `coverageUnverified` | It is not known whether everything was examined |
+| `coverageUnverified` | It is not known whether everything was examined, or no content engine was ready |
 | `partiallyExamined` | A part is known to have been left out |
 | `notExamined` | The file could not be read, changed, or has no engine result |
 
@@ -143,8 +143,10 @@ The Agent alone computes `overallCoverage`; a client must not show it as better 
 | `unverified` | No gap is known, but at least one file is `coverageUnverified` or no content engine is configured |
 | `incomplete` | At least one file is partially or not examined, the selection of files or the report was cut short, or a configured engine did not complete its work |
 
-Without a content engine, `examined` means only that the exact-hash engine read the file; the
-overall level is then `unverified` at best.
+When no content engine is configured, or the configured one cannot be used, only hashes are
+compared. That is no examination of the content: no file is then better than `coverageUnverified`,
+not even an archive with a sound structure. The overall level is `unverified` at best without a
+configured engine, and `incomplete` when the configured one cannot be used.
 
 ## Trust in the engine files
 
@@ -173,7 +175,7 @@ overall level is then `unverified` at best.
 
 Named limits: the engine runs under the user's own account on every platform, and the
 operating system does not cut it off from the network. Whether a scan opens a connection has
-not been measured; this is planned for stage 6.
+not been measured; this is planned for stage 5.
 
 There is a pinned manifest only for Windows x64. On Linux and macOS a configured ClamAV engine
 is therefore reported as `unavailable`; today it can be used only on Windows.
@@ -344,10 +346,33 @@ directories. Without any of them, or with the store alone, it is `not_configured
 `unavailable`. An engine directory without the updater's files still scans; updates are then
 `updater_missing`.
 
-These settings are meant for development only. The Agent does not check the release channel when it
-reads them. The desktop does: a development build gives the Agent a store of its own in the application
-data folder, `signatures/<channel>/store`; any other build empties all four settings, makes no folder,
+These settings are meant for development only; a trial build gives all four itself. The Agent does not check the release channel when it
+reads them. The desktop does: a development build gives the Agent a store of its own in the local application
+data folder, `signatures/<channel>/store` (on Windows builds until 31 December 2026 kept it in the roaming
+part; a folder left there is neither used nor deleted); any other build empties all four settings, makes no folder,
 and answers every update command with `not_available`.
+
+## Trial installer for Windows
+
+`npm run desktop:trial` makes an unsigned installer for a few people who know the project. It is no release
+and is not published. The cargo feature `trial` keeps the development database channel and changes
+where things come from:
+
+- The desktop gives the Agent the engine folder `clamav` of the installation, and the store and the
+  temporary folder in the user's local application data. `NAZAR_CLAMAV_DB_DIR` is emptied and
+  `NAZAR_SMOKE_DATA_ROOT` is not read, so no `NAZAR_*` setting of the computer counts. The pinned hashes
+  stay the check: a missing or changed engine file makes the engine `unavailable`.
+- The build has its own identifier (`com.celikbros.nazar.trial`), program name, and folders. It never
+  touches the data of another Nazar build.
+- The installer carries the desktop, the Agent, the files of the official ClamAV package that the pinned
+  lists name (without UnRAR and the daemon), and the licence texts, but no signatures. The build compares
+  the hashes before and after copying.
+- `THIRD-PARTY-NOTICES.txt` is written by the build from what cargo and the bundler say was linked. A
+  part without a licence text stops the build unless the script names it.
+- It installs for the current user without administrator rights. Before files are replaced or removed, a
+  running Nazar is closed through its window. Uninstalling keeps history, settings, and signatures
+  unless the box for deleting them is ticked. A folder link inside that data is removed as a link; what it
+  points at stays.
 
 ## Known limits and postponed work
 
@@ -370,7 +395,7 @@ and answers every update command with `not_available`.
   `reportTruncated`, and the scan is `incomplete`.
 - **Leftovers.** Only run directories (`nazar-run-…`) that carry the Agent's own lock file are removed at
   the start, and only if that lock is free, or empty ones, left by an Agent killed while it made one. Directories left by builds before this rule stay.
-- **Unix, to be done before stage 5.** On macOS an engine outlives an Agent that is killed, because
+- **Unix, to be done before stage 6.** On macOS an engine outlives an Agent that is killed, because
   nothing there ends it. A file name that contains `": "` can make a result line ambiguous there; an
   ambiguous line counts as unknown and makes the run incomplete, but whether every such name is
   covered has not been examined.
@@ -378,8 +403,7 @@ and answers every update command with `not_available`.
   could forge a result line. A finding is reported for the archive as a whole.
 - **Paths** that are longer than 1,000 bytes, contain a line break, or (on Windows) are not
   valid Unicode are not handed to the engine; those files are `notExamined`.
-- **Not done yet:** history (stage 4), the same flow on Ubuntu (stage 5), bundling and licence notices
-  (stage 6).
+- **Not done yet:** the same flow on Ubuntu (stage 6) and a signed release (stage 5).
 
 ## Tests
 

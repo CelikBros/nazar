@@ -4,7 +4,8 @@
 
 Bu belge, harici bir tarama motorunun Nazar Agent'a nasıl bağlandığını anlatır. İlk motor
 ClamAV 1.5.5'tir. Bu iş [yol haritasının](roadmap.tr.md) 2. ve 3. aşamalarına aittir ve sürmektedir:
-yalnız geliştirme içindir, kullanıcılara dağıtılmaz ve koruma değildir. İleti biçimi
+geliştirmede ve adı belli birkaç kişiye verilen [deneme kurulumunda](#windows-deneme-kurulumu) vardır,
+yayımlanmamıştır ve koruma değildir. İleti biçimi
 [IPC belgesinde](ipc-protocol.tr.md), tehditler [tehdit modelinde](threat-model.tr.md)
 tanımlanır; burada yinelenmezler.
 
@@ -130,9 +131,9 @@ Her dosya en iyi sınıfta başlar; her gözlem onu ancak düşürebilir.
 
 | `coverageCounts` alanı | Anlamı |
 |---|---|
-| `examined` | Dosya işlendi ve bir eksik fark edilmedi |
+| `examined` | İçerik motoru dosyayı işledi ve bir eksik fark edilmedi |
 | `structureVerified` | ZIP arşivi: yapısı denetlendi ve motordan bir şey gizlemiyor. İçeriği doğrulanmadı |
-| `coverageUnverified` | Tamamının incelenip incelenmediği bilinmiyor |
+| `coverageUnverified` | Tamamının incelenip incelenmediği bilinmiyor veya hazır bir içerik motoru yoktu |
 | `partiallyExamined` | Bir bölümün dışarıda kaldığı biliniyor |
 | `notExamined` | Dosya okunamadı, değişti veya motor sonucu yok |
 
@@ -144,8 +145,10 @@ Her dosya en iyi sınıfta başlar; her gözlem onu ancak düşürebilir.
 | `unverified` | Bilinen bir eksik yok; ancak en az bir dosya `coverageUnverified` veya içerik motoru yapılandırılmamış |
 | `incomplete` | En az bir dosya kısmen incelendi ya da incelenmedi, dosya seçimi veya rapor yarıda kesildi ya da yapılandırılmış bir motor işini tamamlamadı |
 
-İçerik motoru yoksa `examined` yalnız kesin hash motorunun dosyayı okuduğu anlamına gelir; genel
-düzey o zaman en iyi durumda `unverified` olur.
+İçerik motoru yapılandırılmamışsa veya yapılandırılmış motor kullanılamıyorsa yalnız hash'ler
+karşılaştırılır. Bu, içeriğin incelenmesi değildir: o zaman hiçbir dosya, yapısı sağlam bir arşiv
+bile, `coverageUnverified` düzeyinden iyi olamaz. Genel düzey, motor yapılandırılmamışsa en iyi
+durumda `unverified`, yapılandırılmış motor kullanılamıyorsa `incomplete` olur.
 
 ## Motor dosyalarına güven
 
@@ -172,7 +175,7 @@ düzey o zaman en iyi durumda `unverified` olur.
 | Bellek | En fazla 3 GiB | Sınır yok |
 
 Adı konmuş sınırlar: motor her platformda kullanıcının kendi hesabıyla çalışır ve işletim
-sistemi onun ağ erişimini kesmez. Taramanın bir bağlantı açıp açmadığı ölçülmedi; bu 6. aşamada
+sistemi onun ağ erişimini kesmez. Taramanın bir bağlantı açıp açmadığı ölçülmedi; bu 5. aşamada
 planlanmıştır.
 
 Sabitlenmiş dosya listesi yalnız Windows x64 için vardır. Bu yüzden Linux ve macOS'ta
@@ -343,10 +346,33 @@ Motor; program dosyalarını, geçici dizini ve iki imza dizininden birini gerek
 yalnız depo verilmişse `not_configured`, yalnız bir kısmı varsa `unavailable` olur. Güncelleyici dosyaları
 bulunmayan bir motor dizini yine tarar; güncelleme o zaman `updater_missing` olur.
 
-Bu ayarlar yalnız geliştirme içindir. Agent bunları okurken sürüm kanalını denetlemez. Masaüstü denetler:
-geliştirme derlemesi Agent'a uygulama veri klasöründe ona ait bir depo verir
-(`signatures/<kanal>/store`); öteki derlemeler dört ayarı da boşaltır, klasör oluşturmaz ve her güncelleme
+Bu ayarlar yalnız geliştirme içindir; deneme derlemesi dördünü de kendisi verir. Agent bunları okurken sürüm kanalını denetlemez. Masaüstü denetler:
+geliştirme derlemesi Agent'a yerel uygulama veri klasöründe ona ait bir depo verir
+(`signatures/<kanal>/store`; 31 Aralık 2026'ya kadarki Windows derlemeleri bunu gezici bölümde tutuyordu,
+orada kalan klasör ne kullanılır ne silinir); öteki derlemeler dört ayarı da boşaltır, klasör oluşturmaz ve her güncelleme
 komutuna `not_available` yanıtını verir.
+
+## Windows deneme kurulumu
+
+`npm run desktop:trial`, projeyi tanıyan birkaç kişi için imzasız bir kurulum dosyası yapar. Bu bir sürüm
+değildir ve yayımlanmaz. Cargo özelliği `trial`, geliştirme veritabanı kanalını korur; değişen, şeylerin
+nereden geldiğidir:
+
+- Masaüstü Agent'a motor klasörü olarak kurulumdaki `clamav` klasörünü, depo ve geçici klasör olarak
+  kullanıcının yerel uygulama verilerini verir. `NAZAR_CLAMAV_DB_DIR` boşaltılır, `NAZAR_SMOKE_DATA_ROOT`
+  okunmaz; bilgisayardaki hiçbir `NAZAR_*` ayarı geçerli olmaz. Denetim yine sabitlenmiş özetlerdir: eksik
+  veya değişmiş bir motor dosyası motoru `unavailable` yapar.
+- Derlemenin kendi kimliği (`com.celikbros.nazar.trial`), program adı ve klasörleri vardır. Başka bir Nazar
+  derlemesinin verilerine dokunmaz.
+- Kurulum dosyasında masaüstü, Agent, resmî ClamAV paketinin sabitlenmiş listelerde adı geçen dosyaları
+  (UnRAR ve sürekli çalışan hizmet olmadan) ve lisans metinleri vardır; imza yoktur. Derleme, özetleri
+  kopyalamadan önce ve sonra karşılaştırır.
+- `THIRD-PARTY-NOTICES.txt` dosyasını derleme, cargo'nun ve paketleyicinin bağlandığını söylediği
+  parçalardan yazar. Lisans metni olmayan bir parça, betikte adı yazmıyorsa derlemeyi durdurur.
+- Yalnız o kullanıcı için, yönetici yetkisi olmadan kurulur. Dosyalar değiştirilmeden veya silinmeden önce
+  açık bir Nazar kendi penceresinden kapatılır. Kaldırma; geçmişi, ayarları ve imzaları, silme kutusu
+  işaretlenmedikçe bırakır. Bu verilerin içindeki bir klasör bağlantısı yalnız bağlantı olarak silinir;
+  gösterdiği yerdeki dosyalar kalır.
 
 ## Bilinen sınırlar ve ertelenen işler
 
@@ -369,7 +395,7 @@ komutuna `not_available` yanıtını verir.
   `reportTruncated` değerini açar ve tarama `incomplete` olur.
 - **Artıklar.** Başlangıçta yalnız Agent'ın kendi kilit dosyasını taşıyan ve kilidi boşta olan çalışma
   dizinleri (`nazar-run-…`) ile Agent'ın, oluştururken zorla kapatılınca bıraktığı boş olanlar silinir. Bu kuraldan önceki derlemelerin bıraktığı dizinler kalır.
-- **Unix, 5. aşamadan önce yapılacak.** macOS'ta zorla kapatılan Agent'ın motoru çalışmayı sürdürür,
+- **Unix, 6. aşamadan önce yapılacak.** macOS'ta zorla kapatılan Agent'ın motoru çalışmayı sürdürür,
   çünkü orada onu sonlandıracak bir şey yoktur. Unix'te `": "` içeren bir dosya adı sonuç satırını
   belirsiz yapabilir; belirsiz satır tanınmayan satır sayılır ve çalışmayı eksik yapar, ancak böyle
   her adın kapsandığı incelenmedi.
@@ -377,8 +403,7 @@ komutuna `not_available` yanıtını verir.
   ad sahte sonuç satırı üretebilir. Bulgu, arşivin bütünü için bildirilir.
 - **Yollar** 1.000 bayttan uzunsa, satır sonu içeriyorsa veya (Windows'ta) geçerli Unicode değilse
   motora verilmez; o dosyalar `notExamined` olur.
-- **Henüz yapılmayanlar:** geçmiş (4. aşama), aynı akışın Ubuntu'da çalışması (5. aşama), paketleme ve
-  lisans bildirimleri (6. aşama).
+- **Henüz yapılmayanlar:** aynı akışın Ubuntu'da çalışması (6. aşama) ve imzalı sürüm (5. aşama).
 
 ## Testler
 

@@ -19,6 +19,9 @@ bench = false
 
 [features]
 desktop-smoke = []
+# The trial installer for Windows, made by `npm run desktop:trial`; never together with desktop-smoke.
+# `npm run desktop:trial` ile yapılan Windows deneme kurulumu; desktop-smoke ile birlikte kullanılmaz.
+trial = []
 
 [build-dependencies]
 ed25519-dalek.workspace = true
@@ -34,7 +37,5 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-shell = "2"
 serde.workspace = true
-sha2.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true
+sha2.workspace = true

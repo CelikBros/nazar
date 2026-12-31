@@ -58,7 +58,7 @@ arasındaki aşamalar ise çalışma sırasını gösterir ve hiçbir güvenlik 
 
 ## Sürüm 0.2'ye giden aşamalar
 
-Sürüm 0.2 kapalı bir önizlemedir ve 6. aşamada çıkar; 7. ve 8. aşamalar onu izler. Her
+Sürüm 0.2 kapalı bir önizlemedir ve 5. aşamada, yalnız Windows 11 x64 için çıkar; 6–8. aşamalar onu izler. Her
 aşama proje sahibinin "devam" kararıyla biter.
 
 | # | Aşama | Ne yapılır | Ne zaman biter |
@@ -68,16 +68,25 @@ aşama proje sahibinin "devam" kararıyla biter.
 | 2 | Motorun bağlanması | Agent, motoru düşük yetkiyle ayrı bir süreç olarak çalıştırır. Rapor kapsamı, bulguyu ve eylemi ayırır. Motor durursa sonuç "eksik" olur | Parola korumalı arşiv, zaman aşımı ve motor çökmesinin hiçbiri tamamlanmış tarama olarak görünmediğinde |
 | 3 | İmza güncellemeleri | İmzalar cihazda resmî kaynaktan indirilir. Son başarılı denetim ve imza sürümü görünür; çevrimdışı taramalar son doğrulanmış imzaları kullanır | Bozuk veya yarım inmiş bir güncelleme çalışan kurulumu bozmadığında |
 | 4 | Sonuç ekranı ve geçmiş | Ekran kapsamı "12 dosyanın 11'i incelendi" gibi açıkça söyler. Geçmiş cihazda kalır; dışa aktarılan rapordan dosya yolları ve kullanıcı adları çıkarılabilir | Beş deneme kullanıcısından dördü eksik taramayı yardım almadan fark ettiğinde |
-| 5 | Ubuntu | Aynı akış Ubuntu'da baştan sona doğrulanır | Aynı örnek klasör iki sistemde de aynı sonucu verdiğinde |
-| 6 | Sürüm 0.2 | Kurulum programı, kod imzalama, üçüncü taraf lisans bildirimleri; 1.000 zararsız dosyada yanlış alarm sayımı | Zararsız test uyarısı Nazar'ın kendi zincirinden geldiğinde; hiçbir eksik inceleme tam görünmediğinde; varsayılan taramada imza güncellemesi dışında dışarıya bağlantı kurulmadığında; yanlış alarm sayısı ile süre ve bellek ölçümleri raporlandığında |
+| 4a | Taranacak yeri seçme | Ana düğme hızlı taramadır: tehditlerin en sık durduğu ve başladığı yerler. Seçerek tarama sürücüyü ve USB belleği de kapsar. Bütün bir diskin ne kadar sürdüğü ölçülür | Hızlı tarama nerelere bakıp nerelere bakmadığını gösterdiğinde ve bütün disk ölçümü raporlandığında |
+| 5 | Sürüm 0.2 (Windows) | Kurulum programı, kod imzalama, üçüncü taraf lisans bildirimleri; 1.000 zararsız dosyada yanlış alarm sayımı | Zararsız test uyarısı Nazar'ın kendi zincirinden geldiğinde; hiçbir eksik inceleme tam görünmediğinde; varsayılan taramada imza güncellemesi dışında dışarıya bağlantı kurulmadığında; yanlış alarm sayısı ile süre ve bellek ölçümleri raporlandığında |
+| 6 | Ubuntu | Aynı akış Ubuntu'da baştan sona doğrulanır | Aynı örnek klasör iki sistemde de aynı sonucu verdiğinde |
 | 7 | Klasör değişikliği takibi | Seçilen klasörün başlangıç kaydı alınır; sonraki denetimler eklenen, değişen ve silinen dosyaları gösterir | Başlangıç kaydı kullanıcının onayı olmadan hiç değişmediğinde |
 | 8 | Karantina ve geri yükleme | Yalnızca kullanıcının onayıyla yapılır | 100 zararsız dosyanın tamamı kayıpsız geri döndüğünde ve var olan hiçbir dosyanın üzerine yazılmadığında |
 
 **31 Aralık 2026 itibarıyla durum:** 0–3. aşamalar bitti; 2 ve 3. aşamalar yalnız geliştirme içindir,
 ayrıntılar [tarama motorunun bağlanması](engine-integration.tr.md) belgesindedir. İmza
-güncellemesi resmî sunucudan bir kez başarıyla yapıldı. 4–8. aşamalar başlamadı.
+güncellemesi resmî sunucudan bir kez başarıyla yapıldı. 4. aşama yapıldı,
+yalnız beş kişilik deneme kaldı; 4a. aşama tasarlandı. 5–8. aşamalar başlamadı.
 Yukarıdaki yön kararı, 1. aşamadan önce yazıldığı
 biçimiyle korunmuştur.
+
+**31 Aralık 2026'da sıra değişti:** Windows önceliklidir. Program proje dışındaki kişilere daha erken
+denetilebilsin diye 0.2 sürümü ile Ubuntu yer değiştirdi; Ubuntu'dan vazgeçilmedi.
+
+**31 Aralık 2026'da 4a aşaması eklendi:** 4. aşamadaki beş kişilik denemeden önce yapılır. Bütün bilgisayarı
+tarama ancak ölçümden sonra kararlaştırılır. Dosya yöneticisinden tarama, sürükleyip bırakma ve zamanlanmış
+tarama sonra; gerçek zamanlı koruma 0.2 sürümünden sonra gelir.
 
 Tarih sözü verilmez: 1. aşamanın ölçümlerinden önce verilecek her tarih tahmin olur.
 
