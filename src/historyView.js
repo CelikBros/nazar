@@ -50,8 +50,10 @@ export function examinedText(entry, language) {
   if (entry.state !== "completed" || !entry.summary || onlyHashesCompared(entry.summary)) {
     return "–";
   }
-  const { examined, filesSeen } = entry.summary;
-  return `${examined.toLocaleString(language)} / ${filesSeen.toLocaleString(language)}`;
+  const { examined, filesSeen, fileListComplete } = entry.summary;
+  // There are more files than were listed.
+  const more = fileListComplete === false ? "+" : "";
+  return `${examined.toLocaleString(language)} / ${filesSeen.toLocaleString(language)}${more}`;
 }
 
 /**

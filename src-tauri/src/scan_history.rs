@@ -25,7 +25,9 @@ use crate::{
     agent_runtime::ScanCommandResult,
     database_runtime::{DatabaseTrustModeDto, scan_history_root},
 };
-use nazar_protocol::{EngineId, EngineStatus, OverallCoverage, ScanReportResponse};
+use nazar_protocol::{
+    EngineId, EngineStatus, OverallCoverage, ScanNoteResponse, ScanReportResponse,
+};
 pub(crate) use store::clock;
 use store::{Claim, Content, Folder, Record, RecordId, RecordState, Removal, Seen};
 
@@ -404,7 +406,7 @@ pub struct ScanHistoryEntry {
 }
 
 /// Numbers of the Agent's report, none of them judged anew.
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanSummaryDto {
     pub files_seen: u64,
@@ -420,6 +422,10 @@ pub struct ScanSummaryDto {
     /// Tells why nothing is `examined` when only hashes were compared. Absent when the report names
     /// no content engine.
     pub content_engine_status: Option<EngineStatus>,
+    /// The limits that ended the scan, and the files that lie only in the cloud.
+    pub scan_notes: Vec<ScanNoteResponse>,
+    /// Whether `files_seen` are all files of the place.
+    pub file_list_complete: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -452,6 +458,8 @@ impl ScanSummaryDto {
                 .iter()
                 .find(|engine| engine.id == EngineId::Clamav)
                 .map(|engine| engine.status),
+            scan_notes: report.scan_notes.clone(),
+            file_list_complete: report.file_list_complete,
         }
     }
 }

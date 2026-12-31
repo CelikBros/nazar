@@ -1,3 +1,4 @@
+mod batches;
 mod content_engine;
 mod examination;
 #[cfg(test)]
@@ -6,8 +7,9 @@ mod signatures;
 #[cfg(test)]
 mod update_tests;
 
-use content_engine::{ContentEngine, check_control};
-use examination::Examination;
+use batches::{BatchPlan, Phases};
+use content_engine::ContentEngine;
+use examination::{Examination, Progress};
 use interprocess::local_socket::{
     GenericNamespaced, Listener, ListenerOptions, Stream, prelude::*,
 };
@@ -27,7 +29,7 @@ use std::collections::HashMap;
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc, Mutex, PoisonError,
+    Arc, Mutex,
     mpsc::{self, RecvTimeoutError},
 };
 use std::{
@@ -47,7 +49,7 @@ const INVALID_REQUEST_ID: &str = "invalid";
 const MAX_ENDPOINT_BYTES: usize = 120;
 const MAX_ACTIVE_SCANS: usize = 2;
 const PROGRESS_EVENT_INTERVAL: Duration = Duration::from_millis(100);
-/// While the files are examined the last progress is repeated, because the content engine is
+/// While nothing changes the last progress is repeated, because the content engine is
 /// silent while it loads its signatures and the desktop gives up after 10 seconds without news.
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -83,6 +85,7 @@ pub struct AgentSession {
     database_identity: DatabaseIdentity,
     scanner: Scanner<Arc<ExactHashDatabase>>,
     max_reported_entries: usize,
+    batch_plan: BatchPlan,
     content_engine: ContentEngine,
     active_scans: Arc<Mutex<HashMap<String, CancellationToken>>>,
 }
@@ -151,6 +154,7 @@ impl AgentSession {
             database_identity,
             scanner,
             max_reported_entries,
+            batch_plan: BatchPlan::default(),
             content_engine: ContentEngine::not_configured(),
             active_scans: Arc::new(Mutex::new(HashMap::new())),
         })
@@ -256,11 +260,7 @@ impl AgentSession {
         if scan.max_duration_ms == 0 || scan.max_duration_ms > MAX_SCAN_DURATION_MS {
             return error_response(request_id, ErrorCode::InvalidRequest);
         }
-        let Some(deadline) =
-            Instant::now().checked_add(Duration::from_millis(scan.max_duration_ms))
-        else {
-            return error_response(request_id, ErrorCode::InvalidRequest);
-        };
+        let phases = Phases::new(Instant::now(), Duration::from_millis(scan.max_duration_ms));
 
         let cancellation = match self.register_scan(&scan.scan_id) {
             Ok(cancellation) => cancellation,
@@ -274,72 +274,37 @@ impl AgentSession {
             }
         };
 
-        let scan_id = scan.scan_id.clone();
-        progress(ScanProgressResponse {
-            scan_id: scan_id.clone(),
+        let state = Progress::new(ScanProgressResponse {
+            scan_id: scan.scan_id.clone(),
             target: display_path(Path::new(&scan.path)),
             current_path: None,
             files_seen: 0,
             files_scanned: 0,
             bytes_scanned: 0,
         });
-        let mut last_progress_event = Some(Instant::now());
-        let mut final_progress = None;
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let walked = self.scanner.scan_path_with_progress_for(
-            Path::new(&scan.path),
-            &cancellation,
-            remaining,
-            |update| {
-                let update = ScanProgressResponse {
-                    scan_id: scan_id.clone(),
-                    target: display_path(&update.target),
-                    current_path: update.current_path.as_deref().map(display_path),
-                    files_seen: update.files_seen,
-                    files_scanned: update.files_scanned,
-                    bytes_scanned: update.bytes_scanned,
-                };
-                final_progress = Some(update.clone());
-                if last_progress_event
-                    .is_some_and(|last: Instant| last.elapsed() < PROGRESS_EVENT_INTERVAL)
-                {
-                    return;
+        progress(state.now());
+        let examination = Examination {
+            request_id: &request_id,
+            target: Path::new(&scan.path),
+            scanner: &self.scanner,
+            database: &self.database_identity,
+            content_engine: &self.content_engine,
+            hold: &hold,
+            cancellation: &cancellation,
+            phases,
+            plan: self.batch_plan,
+            max_reported_entries: self.max_reported_entries,
+            progress: &state,
+        };
+        let result = run_with_progress(|| examination.run(), &state, progress)
+            .and_then(|result| result)
+            .and_then(|response| {
+                if cancellation.is_cancelled() {
+                    Err(ErrorCode::ScanCancelled)
+                } else {
+                    Ok(response)
                 }
-                last_progress_event = Some(Instant::now());
-                progress(update);
-            },
-        );
-        if let Some(update) = &final_progress {
-            progress(update.clone());
-        }
-        let result = walked
-            .map_err(|error| scan_error_code(&error))
-            .and_then(|walked| {
-                let current_path = Mutex::new(None);
-                let examination = Examination {
-                    request_id: &request_id,
-                    database: &self.database_identity,
-                    content_engine: &self.content_engine,
-                    hold: &hold,
-                    cancellation: &cancellation,
-                    deadline,
-                    max_reported_entries: self.max_reported_entries,
-                    on_file: &|path| {
-                        *current_path.lock().unwrap_or_else(PoisonError::into_inner) =
-                            Some(display_path(path));
-                    },
-                };
-                let heartbeat = || {
-                    if let Some(mut update) = final_progress.clone() {
-                        let path = current_path.lock().unwrap_or_else(PoisonError::into_inner);
-                        update.current_path = path.clone().or(update.current_path);
-                        drop(path);
-                        progress(update);
-                    }
-                };
-                run_with_heartbeat(|| examination.run(walked), heartbeat)?
-            })
-            .and_then(|response| check_control(&cancellation, deadline).map(|()| response));
+            });
         self.unregister_scan(&scan.scan_id);
 
         result.unwrap_or_else(|code| error_response(request_id, code))
@@ -391,10 +356,12 @@ impl AgentSession {
     }
 }
 
-/// Runs `work` on its own thread and calls `heartbeat` regularly on this one until it ends.
-fn run_with_heartbeat<T: Send>(
+/// Runs `work` on its own thread. Until it ends this one passes on every change of its progress, or
+/// repeats the last one.
+fn run_with_progress<T: Send>(
     work: impl FnOnce() -> T + Send,
-    mut heartbeat: impl FnMut(),
+    state: &Progress,
+    send: &mut impl FnMut(ScanProgressResponse),
 ) -> Result<T, ErrorCode> {
     thread::scope(|scope| {
         let (running, ended) = mpsc::channel::<()>();
@@ -406,8 +373,23 @@ fn run_with_heartbeat<T: Send>(
                 work()
             })
             .map_err(|_| ErrorCode::ScanFailed)?;
-        while let Err(RecvTimeoutError::Timeout) = ended.recv_timeout(HEARTBEAT_INTERVAL) {
-            heartbeat();
+        let mut last = None;
+        let mut sent_at = Instant::now();
+        loop {
+            let is_running = matches!(
+                ended.recv_timeout(PROGRESS_EVENT_INTERVAL),
+                Err(RecvTimeoutError::Timeout)
+            );
+            let now = state.now();
+            let is_new = last.as_ref() != Some(&now);
+            if is_new || (is_running && sent_at.elapsed() >= HEARTBEAT_INTERVAL) {
+                last = Some(now.clone());
+                sent_at = Instant::now();
+                send(now);
+            }
+            if !is_running {
+                break;
+            }
         }
         worker.join().map_err(|_| ErrorCode::ScanFailed)
     })
@@ -755,15 +737,14 @@ fn scan_error_code(error: &ScanError) -> ErrorCode {
     match error {
         ScanError::Cancelled => ErrorCode::ScanCancelled,
         ScanError::TimedOut => ErrorCode::ScanTimedOut,
-        ScanError::FileLimitExceeded { .. } | ScanError::FileTooLarge { .. } => {
-            ErrorCode::ScanLimitExceeded
-        }
+        ScanError::FileTooLarge { .. } => ErrorCode::ScanLimitExceeded,
         ScanError::RootLinkOrReparsePoint
         | ScanError::UnsupportedRootPath
         | ScanError::UnsupportedRootType => ErrorCode::InvalidPath,
-        ScanError::FileChanged | ScanError::InvalidLimits | ScanError::Io { .. } => {
-            ErrorCode::ScanFailed
-        }
+        ScanError::CloudOnly
+        | ScanError::FileChanged
+        | ScanError::InvalidLimits
+        | ScanError::Io { .. } => ErrorCode::ScanFailed,
     }
 }
 

@@ -213,7 +213,7 @@ assertContract(
     agentLibrary.includes("expected_package_sha256") &&
     agentLibrary.includes("struct DatabaseIdentity") &&
     agentLibrary.includes("database_identity: &DatabaseIdentity") &&
-    protocolLibrary.includes("PROTOCOL_VERSION: u16 = 7") &&
+    protocolLibrary.includes("PROTOCOL_VERSION: u16 = 8") &&
     protocolLibrary.includes("ScanTimedOut") &&
     agentRuntime.includes("ScanCommandState::TimedOut") &&
     agentRuntime.includes("AGENT_GENERATION_COUNTER") &&
@@ -357,6 +357,23 @@ assertContract(
     JSON.stringify(coverageCodes.slice().sort()) === JSON.stringify(mappedCodes.slice().sort()),
   "A coverage code of the Agent protocol has no text in the interface.",
   "Agent protokolündeki bir kapsam kodunun arayüzde metni yok.",
+);
+const noteCodes = Array.from(
+  (protocolLibrary.match(/pub enum ScanNoteCode \{([\s\S]*?)\n\}/)?.[1] ?? "").matchAll(
+    /^ {4}([A-Z][A-Za-z0-9]*),$/gm,
+  ),
+  (match) => snakeCase(match[1]),
+);
+assertContract(
+  noteCodes.length > 0 &&
+    noteCodes.every(
+      (code) =>
+        reportTexts.includes(`| "${code}"`) &&
+        (resultText.includes(`["${code}", "`) || resultText.includes(`  ${code}: {`)),
+    ) &&
+    app.includes("noteTexts(report, language, t)"),
+  "A scan-wide note of the Agent protocol has no text in the interface.",
+  "Agent protokolündeki taramanın bütününe ait bir bildirimin arayüzde metni yok.",
 );
 assertContract(
   app.includes('t("actionReportOnly")') &&

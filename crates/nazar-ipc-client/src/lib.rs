@@ -24,7 +24,11 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 pub const RESPONSE_IDLE_TIMEOUT_MS: u64 = 10_000;
 const RESPONSE_IDLE_TIMEOUT: Duration = Duration::from_millis(RESPONSE_IDLE_TIMEOUT_MS);
 const CONTROL_OPERATION_TIMEOUT: Duration = Duration::from_secs(3);
-const SCAN_TRANSPORT_GRACE_MS: u64 = 5_000;
+/// How long after the limit of a scan its report still counts. The Agent ends the work earlier and
+/// writes the report in time; this is for a disk or a network that keeps it waiting.
+/// Tarama sınırından sonra raporun ne kadar süre daha geçerli sayılacağı, milisaniye cinsinden.
+pub const SCAN_REPORT_GRACE_MS: u64 = 25_000;
+const SCAN_TRANSPORT_GRACE_MS: u64 = SCAN_REPORT_GRACE_MS + 5_000;
 /// Default full-scan transport deadline, in milliseconds.
 /// Varsayılan tam tarama taşıma süre sınırı, milisaniye cinsinden.
 pub const SCAN_OPERATION_TIMEOUT_MS: u64 = MAX_SCAN_DURATION_MS + SCAN_TRANSPORT_GRACE_MS;
@@ -1140,7 +1144,7 @@ mod tests {
 
         assert_eq!(
             ClientTimeouts::default().operation_timeout(&request),
-            Duration::from_millis(6_234)
+            Duration::from_millis(31_234)
         );
     }
 

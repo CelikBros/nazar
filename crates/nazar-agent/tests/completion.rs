@@ -15,7 +15,8 @@ use common::{Agent, MARKED, RealEngine, SIGNATURES};
 use engine_process::EngineProcess;
 use nazar_protocol::{
     AgentResponse, ContentEngineState, CoverageCounts, CoverageIssueCode, CoverageSource, EngineId,
-    EngineStatus, ErrorCode, MAX_SCAN_DURATION_MS, OverallCoverage, ScanReportResponse,
+    EngineStatus, ErrorCode, MAX_SCAN_DURATION_MS, OverallCoverage, ScanNoteCode, ScanNoteResponse,
+    ScanReportResponse,
 };
 use std::fs::{self, File};
 use std::io::Write;
@@ -88,6 +89,11 @@ fn engine_status(report: &ScanReportResponse) -> EngineStatus {
 }
 
 #[track_caller]
+fn notes(report: &ScanReportResponse) -> Vec<(ScanNoteCode, u64)> {
+    let of = |note: &ScanNoteResponse| (note.code, note.count);
+    report.scan_notes.iter().map(of).collect()
+}
+
 fn completed(response: AgentResponse) -> ScanReportResponse {
     match response {
         AgentResponse::ScanCompleted(report) => report,
@@ -272,7 +278,7 @@ fn known_limit_an_unknown_container_counts_as_examined() {
 }
 
 #[test]
-fn a_time_limit_during_the_engine_run_gives_no_report_and_leaves_nothing() {
+fn a_time_limit_during_the_engine_run_gives_a_report_without_examined_files() {
     let Some(real) = RealEngine::new() else {
         return;
     };
@@ -290,12 +296,47 @@ fn a_time_limit_during_the_engine_run_gives_no_report_and_leaves_nothing() {
         });
         let engine = EngineProcess::wait_for_scan(&agent, &real);
         let (response, took) = scan.join().unwrap();
-        assert_eq!(error(response), ErrorCode::ScanTimedOut);
-        assert!(took >= limit && took < limit + Duration::from_secs(4));
+        assert!(took < limit + Duration::from_secs(4));
         assert!(!engine.is_running());
+        let report = completed(response);
+        assert_eq!(engine_status(&report), EngineStatus::TimedOut);
+        assert_eq!((report.files_seen, report.files_scanned), (1, 1));
+        assert_eq!(report.coverage_counts.not_examined, 1);
+        assert_eq!(notes(&report), [(ScanNoteCode::TimeLimit, 1)]);
+        assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
     });
     assert_eq!(EngineProcess::count(&agent), 0);
     assert!(real.no_temporary_files_left());
+}
+
+/// With the only mark of the three that an ordinary program may set. The file is held so that
+/// every opening would fail and show as a gap.
+#[test]
+fn a_file_marked_as_lying_elsewhere_is_left_alone() {
+    let Some(real) = RealEngine::new() else {
+        return;
+    };
+    real.file("here.txt", b"ordinary text");
+    let away = real.file("away.txt", MARKED);
+    run(Command::new("attrib").arg("+O").arg(&away));
+    let _held = File::options()
+        .read(true)
+        .share_mode(0)
+        .open(&away)
+        .unwrap();
+    let agent = agent_with_test_signatures(&real);
+
+    let (folder, _) = agent.scan(&real.files());
+    assert_eq!(folder.coverage_counts.examined, 1);
+    // Without any file to examine the engine still proves what it is.
+    let (alone, _) = agent.scan(Path::new(&away));
+    for (report, seen) in [(folder, 1), (alone, 0)] {
+        assert_eq!((report.files_seen, report.files_scanned), (seen, seen));
+        assert_eq!(notes(&report), [(ScanNoteCode::CloudOnlyFiles, 1)]);
+        assert!(report.findings.is_empty() && report.coverage_issues.is_empty());
+        assert_eq!(engine_status(&report), EngineStatus::Ran);
+        assert_eq!(report.overall_coverage, OverallCoverage::Unverified);
+    }
 }
 
 /// Cancelled when the engine has already answered for one file.
@@ -328,7 +369,7 @@ fn a_cancelled_engine_run_gives_no_report_and_leaves_nothing() {
 }
 
 #[test]
-fn an_engine_killed_between_results_keeps_them_and_is_incomplete() {
+fn an_engine_killed_between_results_keeps_its_findings_and_proves_nothing() {
     let Some(real) = RealEngine::new() else {
         return;
     };
@@ -364,9 +405,7 @@ fn an_engine_killed_between_results_keeps_them_and_is_incomplete() {
     assert_eq!(
         report.coverage_counts,
         CoverageCounts {
-            examined: 1,
-            partially_examined: 1,
-            not_examined: 2,
+            not_examined: 4,
             ..CoverageCounts::default()
         }
     );

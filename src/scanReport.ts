@@ -60,6 +60,17 @@ export type CoverageCounts = {
 
 export type CoverageIssue = { path: string; source: CoverageSource; code: CoverageIssueCode };
 
+/** What is true of the whole scan and of no single path. */
+export type ScanNoteCode =
+  | "cloud_only_files"
+  | "cloud_only_folders"
+  | "time_limit"
+  | "file_limit"
+  | "engine_stopped"
+  | "signatures_changed";
+
+export type ScanNote = { code: ScanNoteCode; count: number };
+
 export type ScanReport = {
   target: string;
   databaseVersion: string | null;
@@ -81,6 +92,9 @@ export type ScanReport = {
   overallCoverage: OverallCoverage;
   findings: Array<{ path: string; sha256: string; engineId: EngineId; ruleName: string }>;
   coverageIssues: CoverageIssue[];
+  scanNotes: ScanNote[];
+  /** `false`: a limit ended the list, and there are more files than `filesSeen`. */
+  fileListComplete: boolean;
   actions: never[];
   actionPolicy: "report_only";
   reportTruncated: boolean;

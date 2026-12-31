@@ -8,7 +8,7 @@ import {
   nextVisibleResultCount,
   remainingResultCount,
 } from "./resultPagination.js";
-import { endText, engineRemark, gapAdvice, numbersText } from "./resultText.js";
+import { endText, engineRemark, gapAdvice, noteTexts, numbersText } from "./resultText.js";
 import {
   groupCoverageIssues,
   onlyHashesCompared,
@@ -261,6 +261,7 @@ function CompletedScanReport({
   const signaturesBuiltAt = contentEngineReport?.signaturesBuiltAt ?? null;
   const signaturesUsed = reportSignatures(signaturesBuiltAt, scannedAt);
   const numbers = numbersText(report, language, t);
+  const notes = noteTexts(report, language, t);
   const remark = engineRemark(report, t);
   return (
     <div className="scan-result">
@@ -296,6 +297,11 @@ function CompletedScanReport({
               <ToneIcon tone="neutral" />
               <span>{t("verdictNoFiles")}</span>
             </p>
+          ) : headline.kind === "only_cloud" ? (
+            <p className="notice">
+              <ToneIcon tone="warning" />
+              <span>{t("verdictOnlyCloud")}</span>
+            </p>
           ) : headline.coverage !== "no_known_gap" ? (
             <p className="notice">
               <ToneIcon tone="warning" />
@@ -303,7 +309,10 @@ function CompletedScanReport({
                 {numbers && <strong data-testid="scan-numbers">{numbers}</strong>}
                 {t(
                   headline.coverage === "unverified"
-                    ? "verdictUnverified"
+                    ? // Every file on this computer was dealt with; only those in the cloud are left.
+                      notes.length > 0 && report.coverageCounts.coverageUnverified === 0
+                      ? "verdictCloudLeft"
+                      : "verdictUnverified"
                     : headline.kind === "finding"
                       ? "verdictIncomplete"
                       : "verdictGapNotClean",
@@ -320,6 +329,13 @@ function CompletedScanReport({
             </p>
           )}
         </div>
+      )}
+      {notes.length > 0 && (
+        <ul className="scan-notes" data-testid="scan-notes">
+          {notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
       )}
       <div className="path-row">
         <span>{t("path")}</span>
@@ -343,7 +359,7 @@ function CompletedScanReport({
             examined: onlyHashesCompared(summarizeReport(report))
               ? "–"
               : report.coverageCounts.examined.toLocaleString(language),
-            total: report.filesSeen.toLocaleString(language),
+            total: `${report.filesSeen.toLocaleString(language)}${report.fileListComplete === false ? "+" : ""}`,
           })}
         </p>
         {gaps.length > 0 && (

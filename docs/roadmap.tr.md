@@ -184,7 +184,7 @@ zorlanır; sınırın aşılması açık bir hata durumuyla sonuçlanır.
 
 Mevcut durum: M2 kapısı v0.1.0 geliştirme hattında karşılanmıştır. Kesin-hash tespiti,
 eşleşmeme davranışı, iptal, Agent tarafında monotonik 15 dakikalık tarama bütçesi,
-sınırlı IPC yanıt beklemeleri, açık zaman aşımı gösterimi ve PID-artı-nesil bağlı Agent toparlaması
+sınırlı IPC yanıt beklemeleri, süre sınırında eksik olduğunu söyleyen rapor ve PID-artı-nesil bağlı Agent toparlaması
 test edilmiştir. Yetenek hâlâ sınırlı, isteğe bağlı tarama önizlemesidir; M2'nin
 tamamlanması production veritabanı, algılama derinliği, gerçek zamanlı koruma, karantina,
 firewall veya VPN kapılarını tamamlamaz.

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Write};
 use thiserror::Error;
 
-pub const PROTOCOL_VERSION: u16 = 7;
+pub const PROTOCOL_VERSION: u16 = 8;
 /// First argument of an Agent that ends as soon as its standard input does. The desktop alone
 /// holds the other end, so this happens when the desktop ends in any way.
 pub const END_WITH_INPUT_ARGUMENT: &str = "--end-with-input";
@@ -367,6 +367,14 @@ pub struct ScanReportResponse {
     pub overall_coverage: OverallCoverage,
     pub findings: Vec<FindingResponse>,
     pub coverage_issues: Vec<CoverageIssueResponse>,
+    /// What is true of the whole scan and of no single path; every code at most once. A client that
+    /// does not know a code must not show the scan as better than `incomplete`.
+    #[serde(default)]
+    pub scan_notes: Vec<ScanNoteResponse>,
+    /// Whether every local file of the target is in `files_seen`. A list that a limit ended early
+    /// says nothing about how many more there are.
+    #[serde(default = "complete")]
+    pub file_list_complete: bool,
     /// Always empty while `action_policy` is `report_only`.
     pub actions: Vec<ActionResponse>,
     pub action_policy: ActionPolicy,
@@ -434,6 +442,37 @@ pub struct CoverageIssueResponse {
     pub path: String,
     pub source: CoverageSource,
     pub code: CoverageIssueCode,
+}
+
+fn complete() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanNoteResponse {
+    pub code: ScanNoteCode,
+    pub count: u64,
+}
+
+/// The cloud codes make a scan `unverified` at best, every other one makes it `incomplete`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanNoteCode {
+    /// Files whose content lies only at a cloud provider. They were left alone, so that nothing is
+    /// downloaded, and are not in `files_seen`.
+    CloudOnlyFiles,
+    /// The same for folders; nobody knows how many files they hold.
+    CloudOnlyFolders,
+    /// The time ran out. Counts the files in `files_seen` that were not examined because of it.
+    TimeLimit,
+    /// The list of files reached its limit. Counts the files that were listed by then.
+    FileLimit,
+    /// The content engine failed and was given up. Counts the files it did not get any more.
+    EngineStopped,
+    /// The signatures were not the same during the whole scan. Counts the files whose examination
+    /// is not accepted because of it.
+    SignaturesChanged,
 }
 
 /// Who noticed the gap: Nazar itself or an engine.
@@ -608,10 +647,11 @@ mod tests {
         ContentEngineState, CoverageCounts, CoverageIssueCode, CoverageIssueResponse,
         CoverageSource, EngineId, EngineReport, EngineStatus, ErrorCode, ErrorResponse,
         FindingResponse, HealthResponse, MAX_FRAME_BYTES, MAX_SCAN_DURATION_MS, OverallCoverage,
-        PROTOCOL_VERSION, ProtocolError, RequestEnvelope, ResponseEnvelope, ScanPathRequest,
-        ScanProgressResponse, ScanReportResponse, SignatureActivity, SignatureDatabaseName,
-        SignatureDatabaseResponse, SignatureFailureCode, SignatureFailureResponse, SignatureHealth,
-        SignatureSourceResponse, SignatureUpdates, decode_request, read_frame, write_frame,
+        PROTOCOL_VERSION, ProtocolError, RequestEnvelope, ResponseEnvelope, ScanNoteCode,
+        ScanNoteResponse, ScanPathRequest, ScanProgressResponse, ScanReportResponse,
+        SignatureActivity, SignatureDatabaseName, SignatureDatabaseResponse, SignatureFailureCode,
+        SignatureFailureResponse, SignatureHealth, SignatureSourceResponse, SignatureUpdates,
+        decode_request, read_frame, write_frame,
     };
     use std::io::{BufReader, Cursor};
 
@@ -699,7 +739,7 @@ mod tests {
     }
 
     #[test]
-    fn progress_and_completed_responses_preserve_the_v7_scan_contract() {
+    fn progress_and_completed_responses_preserve_the_v8_scan_contract() {
         let response = ResponseEnvelope {
             protocol_version: PROTOCOL_VERSION,
             request_id: "scan-1".to_owned(),
@@ -735,6 +775,7 @@ mod tests {
             r#""source":"nazar","code":"zip64_entry""#,
             r#""coverageCounts":{"examined":1,"structureVerified":0,"#,
             r#""overallCoverage":"incomplete""#,
+            r#""scanNotes":[{"code":"time_limit","count":3}],"fileListComplete":false"#,
             r#""actions":[],"actionPolicy":"report_only""#,
         ] {
             assert!(json.contains(expected), "{expected} is missing in {json}");
@@ -742,6 +783,19 @@ mod tests {
         let decoded: ResponseEnvelope =
             serde_json::from_slice(&bytes).expect("completed response should decode");
         assert_eq!(decoded, completed);
+
+        // Reports that were stored before these fields existed.
+        let older = json.replace(
+            r#""scanNotes":[{"code":"time_limit","count":3}],"fileListComplete":false,"#,
+            "",
+        );
+        assert_ne!(older, json);
+        let decoded: ResponseEnvelope = serde_json::from_str(&older).expect("should decode");
+        assert!(matches!(
+            decoded.response,
+            AgentResponse::ScanCompleted(report)
+                if report.scan_notes.is_empty() && report.file_list_complete
+        ));
     }
 
     #[test]
@@ -803,7 +857,7 @@ mod tests {
         let decode = |request: &str| {
             decode_request(
                 format!(
-                    r#"{{"protocolVersion":7,"requestId":"a","sessionToken":"b","request":{request}}}"#
+                    r#"{{"protocolVersion":8,"requestId":"a","sessionToken":"b","request":{request}}}"#
                 )
                 .as_bytes(),
             )
@@ -889,6 +943,11 @@ mod tests {
                     source: CoverageSource::Nazar,
                     code: CoverageIssueCode::Zip64Entry,
                 }],
+                scan_notes: vec![ScanNoteResponse {
+                    code: ScanNoteCode::TimeLimit,
+                    count: 3,
+                }],
+                file_list_complete: false,
                 actions: Vec::new(),
                 action_policy: ActionPolicy::ReportOnly,
                 report_truncated: false,

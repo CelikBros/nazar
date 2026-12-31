@@ -8,6 +8,7 @@ mod dashboard;
 mod database_runtime;
 mod development_fixture;
 mod notices;
+mod remote_places;
 mod report_export;
 mod scan_history;
 mod signature_updates;
@@ -192,6 +193,7 @@ fn get_database_status(
 #[tauri::command]
 async fn pick_file_and_start_scan(
     app: tauri::AppHandle,
+    language: Option<String>,
     database_runtime: tauri::State<'_, DatabaseRuntime>,
     agent_runtime: tauri::State<'_, AgentRuntime>,
 ) -> Result<ScanStartResult, String> {
@@ -201,6 +203,9 @@ async fn pick_file_and_start_scan(
     let Some(selected_path) = pick_scan_file(app.clone()).await? else {
         return Ok(cancelled_scan_start());
     };
+    if !remote_places::may_scan(&app, &selected_path, language.as_deref()).await {
+        return Ok(cancelled_scan_start());
+    }
 
     let database_binding = agent_runtime.begin_database_update()?;
     let verified_agent =
@@ -216,6 +221,7 @@ async fn pick_file_and_start_scan(
 #[tauri::command]
 async fn pick_folder_and_start_scan(
     app: tauri::AppHandle,
+    language: Option<String>,
     database_runtime: tauri::State<'_, DatabaseRuntime>,
     agent_runtime: tauri::State<'_, AgentRuntime>,
 ) -> Result<ScanStartResult, String> {
@@ -225,6 +231,9 @@ async fn pick_folder_and_start_scan(
     let Some(selected_path) = pick_scan_folder(app.clone()).await? else {
         return Ok(cancelled_scan_start());
     };
+    if !remote_places::may_scan(&app, &selected_path, language.as_deref()).await {
+        return Ok(cancelled_scan_start());
+    }
 
     let database_binding = agent_runtime.begin_database_update()?;
     let verified_agent =

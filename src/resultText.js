@@ -52,6 +52,7 @@ export function isHarmlessTest({ developmentFixture, databaseTrustMode }) {
 function headlineText(summary, language, t) {
   const { kind, coverage, matchedFiles, atLeast } = summaryHeadline(summary);
   if (kind === "no_files") return t("headlineNoFiles");
+  if (kind === "only_cloud") return t("headlineOnlyCloud");
   if (kind === "no_known_gap") return t("headlineNoKnownGap");
   if (kind === "unverified") return t("headlineUnverified");
   if (kind === "incomplete") return t("headlineIncomplete");
@@ -107,6 +108,12 @@ const outsideTheCount = new Set([
   "unsupported_file_type",
 ]);
 
+/** The limit that ended the scan stands before the numbers, because it explains them. */
+const limitKeys = [
+  ["time_limit", "numbersTimeLimit"],
+  ["file_limit", "numbersFileLimit"],
+];
+
 /**
  * One sentence with the numbers: how many files were fully examined and how many were not. Only
  * the Agent's best class counts as fully examined. `null` when there was no file.
@@ -115,9 +122,15 @@ export function numbersText(report, language, t) {
   const { examined, structureVerified, coverageUnverified, partiallyExamined, notExamined } =
     report.coverageCounts;
   const total = report.filesSeen;
-  if (total === 0) return null;
-  const single = total === 1;
-  const gaps = partiallyExamined + notExamined;
+  const listComplete = report.fileListComplete ?? true;
+  const single = total === 1 && listComplete;
+  const limit = limitKeys.find(([code]) => report.scanNotes?.some((note) => note.code === code));
+  if (total === 0) return limit ? `${t(limit[1])}.` : null;
+  const late = Math.min(
+    notExamined,
+    report.scanNotes?.find(({ code }) => code === "time_limit")?.count ?? 0,
+  );
+  const gaps = partiallyExamined + notExamined - (single ? 0 : late);
   const count = (key, number) => t(key, { count: number.toLocaleString(language) });
   const hashOnly = onlyHashesCompared(summarizeReport(report));
   const parts = [];
@@ -128,7 +141,7 @@ export function numbersText(report, language, t) {
   } else if (single) {
     if (examined === 1) parts.push(t("numbersSingleExamined"));
   } else if (examined === total) {
-    parts.push(count("numbersAll", total));
+    parts.push(count(listComplete ? "numbersAll" : "numbersAllListed", total));
   } else if (examined === 0) {
     parts.push(count("numbersNone", total));
   } else {
@@ -149,22 +162,52 @@ export function numbersText(report, language, t) {
   add(hashOnly ? 0 : coverageUnverified, "numbersSingleUnverified", "numbersUnverifiedOne", "numbersUnverified");
   if (report.reportTruncated && gaps > 0) parts.push(count("numbersGapsAtLeast", gaps));
   else add(gaps, "numbersSingleGap", "numbersGapsOne", "numbersGaps");
+  if (!single && late > 0) parts.push(count(late === 1 ? "numbersLateOne" : "numbersLate", late));
 
   if (report.coverageIssues.some(({ code }) => outsideTheCount.has(code))) {
     parts.push(t("numbersOutside"));
-  } else if (gaps === 0 && summaryIsIncomplete(report)) {
+  } else if (gaps === 0 && (single || late === 0) && summaryIsIncomplete(report)) {
     // All files may be examined and something else be missing, such as the end of a folder list.
     parts.push(t("numbersStillIncomplete"));
   }
   const sentence = `${parts.join(", ")}.`;
+  if (limit) return `${t(limit[1])}: ${sentence}`;
   return sentence.charAt(0).toLocaleUpperCase(language) + sentence.slice(1);
 }
 
 function summaryIsIncomplete(report) {
-  return (
-    report.reportTruncated ||
-    !["no_known_gap", "unverified"].includes(report.overallCoverage)
-  );
+  return summaryHeadline(summarizeReport(report)).coverage === "incomplete";
+}
+
+const noteKeys = {
+  engine_stopped: { one: "noteEngineStoppedOne", many: "noteEngineStopped" },
+  signatures_changed: { one: "noteSignaturesChangedOne", many: "noteSignaturesChanged" },
+  cloud_only_files: { one: "noteCloudFilesOne", many: "noteCloudFiles" },
+  cloud_only_folders: { one: "noteCloudFoldersOne", many: "noteCloudFolders" },
+};
+
+/**
+ * One sentence for each thing that is true of the whole scan. The limits stand before the numbers
+ * already; here is what follows from them.
+ */
+export function noteTexts(report, language, t) {
+  const notes = report.scanNotes ?? [];
+  const texts = [];
+  if (report.fileListComplete === false) texts.push(t("noteMoreFiles"));
+  const outOfTime = notes.some(({ code }) => code === "time_limit");
+  if (report.fileListComplete === false || (outOfTime && report.filesSeen > 1)) {
+    texts.push(t("noteScanSmallerPlace"));
+  }
+  for (const { code, count } of notes) {
+    if (limitKeys.some(([known]) => known === code)) continue;
+    const keys = Object.hasOwn(noteKeys, code) ? noteKeys[code] : null;
+    texts.push(
+      keys
+        ? t(count === 1 ? keys.one : keys.many, { count: count.toLocaleString(language) })
+        : t("noteUnknown"),
+    );
+  }
+  return texts;
 }
 
 /** Advice that would bring the content of a file onto the disk or start it. */

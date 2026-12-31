@@ -1,4 +1,10 @@
-import type { DatabaseTrustMode, EngineStatus, OverallCoverage, ScanCommandResult } from "./scanReport";
+import type {
+  DatabaseTrustMode,
+  EngineStatus,
+  OverallCoverage,
+  ScanCommandResult,
+  ScanNote,
+} from "./scanReport";
 
 /**
  * What the desktop answers about earlier scans. Times are seconds since 1970; errors arrive as a
@@ -36,6 +42,8 @@ export type ScanSummary = {
   reportTruncated: boolean;
   /** Of the content engine; `null` when the report names none. */
   contentEngineStatus: EngineStatus | null;
+  scanNotes: ScanNote[];
+  fileListComplete: boolean;
 };
 
 export type ScanHistoryEntry = {

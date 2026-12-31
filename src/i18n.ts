@@ -105,11 +105,16 @@ const tr = {
   scanQueued: "Kuyruğa alındı",
   scanInProgress: "Tarama devam ediyor",
   scanStepsTitle: "Tarama sırayla şunları yapar",
-  scanStepList: "Dosyaları listeler ve özetlerini (SHA-256) hesaplar.",
+  scanStepList: "Dosyaları listeler. Yalnız bulutta duranlara, indirilmesinler diye dokunmaz.",
+  scanStepHash: "Dosyaların özetlerini (SHA-256) hesaplar.",
   scanStepHashCompare: "Özetleri veritabanındaki kayıtlarla karşılaştırır.",
   scanStepLoad:
     "ClamAV imzalarını yükler. Bu çoğunlukla 10–25 saniye sürer; bu sırada sayılar değişmez.",
   scanStepExamine: "ClamAV dosyaları inceler, ardından sonuç gösterilir.",
+  scanStepsInParts:
+    "Büyük bir yer parça parça incelenir; listelemeden sonraki adımlar her parça için yinelenir.",
+  scanStepsLimit:
+    "Bir tarama en çok 15 dakika sürer. Süre dolarsa o ana kadar incelenenler sonuçta gösterilir.",
   scanStepsUnknown:
     "Motor hangi adımda olduğunu bildirmez; sayıların durması takıldığı anlamına gelmez.",
   scanMayLeave: "Başka bir ekrana geçebilirsiniz, tarama sürer. Nazar'ı kapatırsanız tarama durur.",
@@ -169,12 +174,16 @@ const tr = {
   headlineUnverified: "Bulgu yok; ancak bazı içerik doğrulanamadı",
   headlineIncomplete: "Bulgu yok; ancak inceleme eksik",
   headlineNoFiles: "Seçilen yerde incelenecek dosya yok",
+  headlineOnlyCloud: "İncelenmedi: içerik yalnız bulutta duruyor",
   verdictFinding:
     "Eşleşen dosyaları açmayın ve nereden geldiklerini kontrol edin. Eşleşme yanlış alarm da olabilir.",
   verdictUnverified:
     "Bazı dosyaların içine tam bakıldığı doğrulanamadı. Bu, zararlı oldukları anlamına gelmez; temiz oldukları da söylenemez.",
   verdictIncomplete: "Bazı içeriğe bakılamadı; o dosyalar için “temiz” denemez. Nedenleri aşağıda.",
   verdictNoFiles: "Klasör boş olabilir. Başka bir dosya veya klasör seçin.",
+  verdictCloudLeft: "Yalnız bulutta duran dosyalar incelenmedi; onlar için bir şey söylenemez.",
+  verdictOnlyCloud:
+    "Burada bu bilgisayarda duran bir dosya bulunmadı, bu yüzden hiçbir şey incelenmedi. İncelenmesini istediğinizi önce bilgisayarınıza indirin, sonra yeniden tarayın.",
   coverageHeading: "Kapsam: neye bakılabildi",
   coverageSummary: "Tam incelenen: {examined} / {total} dosya",
   coverageExamined: "Tam incelendi",
@@ -635,6 +644,9 @@ const tr = {
   adviceRename:
     "Dosyayı ya da klasörü daha kısa ve yalın bir adla yeniden adlandırın, sonra yeniden tarayın.",
   numbersAll: "{count} dosyanın hepsi tam incelendi",
+  numbersAllListed: "listelenen {count} dosyanın hepsi tam incelendi",
+  numbersTimeLimit: "Süre doldu",
+  numbersFileLimit: "Dosya sayısı sınırına ulaşıldı",
   numbersSome: "{total} dosyadan {count} tanesi tam incelendi",
   numbersOneOf: "{total} dosyadan yalnız {count} tanesi tam incelendi",
   numbersNone: "{count} dosyanın hiçbiri tam incelenmedi",
@@ -647,8 +659,25 @@ const tr = {
   numbersGaps: "{count} dosyaya tam bakılamadı",
   numbersGapsOne: "{count} dosyaya tam bakılamadı",
   numbersGapsAtLeast: "en az {count} dosyaya tam bakılamadı",
+  numbersLate: "{count} dosyaya süre yetmedi",
+  numbersLateOne: "{count} dosyaya süre yetmedi",
   numbersOutside: "bazı öğelere hiç girilemedi",
   numbersStillIncomplete: "ancak inceleme yine de eksik",
+  noteMoreFiles: "Burada listelenenden daha fazla dosya var; kaç tane olduğu bilinmiyor.",
+  noteScanSmallerPlace: "Kalanlar için daha küçük bir klasör seçip yeniden tarayabilirsiniz.",
+  noteCloudFiles: "{count} dosya yalnız bulutta duruyor; indirilmesin diye bakılmadı.",
+  noteCloudFilesOne: "{count} dosya yalnız bulutta duruyor; indirilmesin diye bakılmadı.",
+  noteCloudFolders: "{count} klasör yalnız bulutta duruyor; indirilmesin diye içine girilmedi.",
+  noteCloudFoldersOne: "{count} klasör yalnız bulutta duruyor; indirilmesin diye içine girilmedi.",
+  noteEngineStopped:
+    "ClamAV hata verdiği için durduruldu; {count} dosyayı hiç incelemedi.",
+  noteEngineStoppedOne:
+    "ClamAV hata verdiği için durduruldu; {count} dosyayı hiç incelemedi.",
+  noteSignaturesChanged:
+    "İmzalar tarama sırasında değişti; {count} dosyanın incelemesi bu yüzden sayılmadı.",
+  noteSignaturesChangedOne:
+    "İmzalar tarama sırasında değişti; {count} dosyanın incelemesi bu yüzden sayılmadı.",
+  noteUnknown: "Raporda bu sürümün tanımadığı bir eksik bildiriliyor.",
   numbersSingleExamined: "dosya tam incelendi",
   numbersSingleStructure: "arşivin yalnız yapısı denetlendi",
   numbersSingleUnverified: "dosyanın içeriği doğrulanamadı",
@@ -862,11 +891,16 @@ const en: Record<keyof typeof tr, string> = {
   scanQueued: "Queued",
   scanInProgress: "Scan in progress",
   scanStepsTitle: "A scan does these steps in order",
-  scanStepList: "Lists the files and calculates their SHA-256 hashes.",
+  scanStepList: "Lists the files. Those that lie only in the cloud are left alone, so that they are not downloaded.",
+  scanStepHash: "Calculates the SHA-256 hashes of the files.",
   scanStepHashCompare: "Compares the hashes with the records in the database.",
   scanStepLoad:
     "ClamAV loads its signatures. This mostly takes 10–25 seconds; the numbers do not change meanwhile.",
   scanStepExamine: "ClamAV examines the files, then the result appears.",
+  scanStepsInParts:
+    "A large place is examined part by part; the steps after the listing repeat for each part.",
+  scanStepsLimit:
+    "A scan takes 15 minutes at most. When the time runs out, the result shows what was examined until then.",
   scanStepsUnknown:
     "The engine does not report which step it is in; standing numbers do not mean it is stuck.",
   scanMayLeave: "You may open another screen; the scan goes on. Closing Nazar stops the scan.",
@@ -927,6 +961,7 @@ const en: Record<keyof typeof tr, string> = {
   headlineUnverified: "No findings, but some content could not be verified",
   headlineIncomplete: "No findings, but the examination is incomplete",
   headlineNoFiles: "There was no file to examine in the selected place",
+  headlineOnlyCloud: "Not examined: the content lies only in the cloud",
   verdictFinding:
     "Do not open the matched files, and check where they came from. A match can also be a false alarm.",
   verdictUnverified:
@@ -934,6 +969,10 @@ const en: Record<keyof typeof tr, string> = {
   verdictIncomplete:
     "Some content could not be examined, so those files cannot be called clean. The reasons are below.",
   verdictNoFiles: "The folder may be empty. Select another file or folder.",
+  verdictCloudLeft:
+    "The files that lie only in the cloud were not examined; nothing can be said about them.",
+  verdictOnlyCloud:
+    "No file that lies on this computer was found here, so nothing was examined. First download what you want examined, then scan again.",
   coverageHeading: "Coverage: what could be examined",
   coverageSummary: "Fully examined: {examined} of {total} files",
   coverageExamined: "Fully examined",
@@ -1412,6 +1451,9 @@ const en: Record<keyof typeof tr, string> = {
   adviceDoNotOpen: "Do not open the archive unless you are sure who it came from.",
   adviceRename: "Give the file or folder a shorter, plainer name, then scan again.",
   numbersAll: "all {count} files were fully examined",
+  numbersAllListed: "all {count} listed files were fully examined",
+  numbersTimeLimit: "Time ran out",
+  numbersFileLimit: "The limit for the number of files was reached",
   numbersSome: "{count} of {total} files were fully examined",
   numbersOneOf: "only {count} of {total} files was fully examined",
   numbersNone: "none of the {count} files was fully examined",
@@ -1424,8 +1466,23 @@ const en: Record<keyof typeof tr, string> = {
   numbersGaps: "{count} files could not be fully examined",
   numbersGapsOne: "{count} file could not be fully examined",
   numbersGapsAtLeast: "at least {count} could not be fully examined",
+  numbersLate: "there was not enough time for {count} files",
+  numbersLateOne: "there was not enough time for {count} file",
   numbersOutside: "some items could not be entered at all",
   numbersStillIncomplete: "but the examination is still incomplete",
+  noteMoreFiles: "There are more files here than were listed; how many is not known.",
+  noteScanSmallerPlace: "For the rest you can select a smaller folder and scan again.",
+  noteCloudFiles: "{count} files lie only in the cloud; they were left alone so that they are not downloaded.",
+  noteCloudFilesOne: "{count} file lies only in the cloud; it was left alone so that it is not downloaded.",
+  noteCloudFolders: "{count} folders lie only in the cloud; they were not entered so that nothing is downloaded.",
+  noteCloudFoldersOne: "{count} folder lies only in the cloud; it was not entered so that nothing is downloaded.",
+  noteEngineStopped: "ClamAV was stopped because of errors; it did not examine {count} files at all.",
+  noteEngineStoppedOne: "ClamAV was stopped because of errors; it did not examine {count} file at all.",
+  noteSignaturesChanged:
+    "The signatures changed during the scan; the examination of {count} files does not count because of this.",
+  noteSignaturesChangedOne:
+    "The signatures changed during the scan; the examination of {count} file does not count because of this.",
+  noteUnknown: "The report names a gap that this version does not know.",
   numbersSingleExamined: "the file was fully examined",
   numbersSingleStructure: "only the structure of the archive was checked",
   numbersSingleUnverified: "the content of the file could not be verified",

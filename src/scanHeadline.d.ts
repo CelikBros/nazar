@@ -2,7 +2,7 @@ import type { ScanSummary } from "./scanHistory";
 import type { CoverageIssue, OverallCoverage, ScanReport } from "./scanReport";
 
 export type ScanHeadline = {
-  kind: "finding" | "no_files" | OverallCoverage;
+  kind: "finding" | "no_files" | "only_cloud" | OverallCoverage;
   coverage: OverallCoverage;
   matchedFiles: number;
   /** The report was cut, so there may be more matched files than it lists. */

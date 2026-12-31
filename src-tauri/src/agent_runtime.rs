@@ -1,5 +1,6 @@
 use nazar_ipc_client::{
     AgentClient, ClientError, RESPONSE_IDLE_TIMEOUT_MS, SCAN_OPERATION_TIMEOUT_MS,
+    SCAN_REPORT_GRACE_MS,
 };
 use nazar_protocol::{
     AgentResponse, ContentEngineHealth, ContentEngineState, END_WITH_INPUT_ARGUMENT, EngineId,
@@ -86,7 +87,11 @@ struct ScanJob {
     selected_path: String,
     state: ScanJobState,
     progress: Option<ScanProgressResponse>,
+    /// The time that the Agent is given.
     scan_deadline: Instant,
+    /// Until then its report counts. The Agent has to end its work before the first deadline, but
+    /// a report that comes a moment later says more than that the time was over.
+    report_deadline: Instant,
     operation_deadline: Instant,
     agent_instance: Option<AgentInstance>,
     cancel_ipc_in_flight: u32,
@@ -101,6 +106,7 @@ struct ScanJob {
 #[derive(Debug, Clone, Copy)]
 struct ScanDeadlines {
     scan_deadline: Instant,
+    report_deadline: Instant,
     operation_deadline: Instant,
 }
 
@@ -227,6 +233,8 @@ impl ScanDeadlines {
         let now = Instant::now();
         Self {
             scan_deadline: now + Duration::from_millis(MAX_SCAN_DURATION_MS),
+            report_deadline: now
+                + Duration::from_millis(MAX_SCAN_DURATION_MS + SCAN_REPORT_GRACE_MS),
             operation_deadline: now + Duration::from_millis(SCAN_OPERATION_TIMEOUT_MS),
         }
     }
@@ -934,13 +942,13 @@ impl AgentRuntime {
             database_update,
             expected_agent,
         )?;
-        let (scan_deadline, operation_deadline) = self
+        let scan_deadline = self
             .state
             .lock()
             .expect("Agent runtime lock poisoned")
             .scans
             .get(&scan_id)
-            .map(|job| (job.scan_deadline, job.operation_deadline))
+            .map(|job| job.scan_deadline)
             .ok_or_else(|| "scan is no longer available".to_owned())?;
 
         let (deadline_sender, deadline_receiver) = mpsc::channel();
@@ -950,14 +958,11 @@ impl AgentRuntime {
         let deadline_watchdog = thread::Builder::new()
             .name("nazar-scan-deadline".to_owned())
             .spawn(move || {
-                watch_scan_deadline(
+                watch_scan(
                     deadline_receiver,
                     deadline_state,
                     deadline_scan_id,
                     deadline_selected_path,
-                    scan_deadline,
-                    operation_deadline,
-                    Duration::from_millis(RESPONSE_IDLE_TIMEOUT_MS),
                 );
             })
             .map_err(|error| {
@@ -1240,6 +1245,7 @@ impl AgentRuntime {
                     state: ScanJobState::Queued,
                     progress: None,
                     scan_deadline: deadlines.scan_deadline,
+                    report_deadline: deadlines.report_deadline,
                     operation_deadline: deadlines.operation_deadline,
                     agent_instance: expected_agent,
                     cancel_ipc_in_flight: 0,
@@ -1827,6 +1833,33 @@ fn claim_scan_agent_stop(state: &mut RuntimeState, scan_id: &str) -> Option<Agen
     process
 }
 
+/// Watches a reserved scan with the deadlines it was given: its report counts until the second one.
+fn watch_scan(
+    receiver: mpsc::Receiver<ScanDeadlineEvent>,
+    state: Arc<Mutex<RuntimeState>>,
+    scan_id: String,
+    selected_path: String,
+) {
+    let deadlines = state
+        .lock()
+        .expect("Agent runtime lock poisoned")
+        .scans
+        .get(&scan_id)
+        .map(|job| (job.report_deadline, job.operation_deadline));
+    let Some((report_deadline, operation_deadline)) = deadlines else {
+        return;
+    };
+    watch_scan_deadline(
+        receiver,
+        state,
+        scan_id,
+        selected_path,
+        report_deadline,
+        operation_deadline,
+        Duration::from_millis(RESPONSE_IDLE_TIMEOUT_MS),
+    );
+}
+
 fn watch_scan_deadline(
     receiver: mpsc::Receiver<ScanDeadlineEvent>,
     state: Arc<Mutex<RuntimeState>>,
@@ -2323,7 +2356,7 @@ mod tests {
         fail_closed_cancel_after_ipc_error, finish_agent_stop, record_spawn_failure,
         remaining_duration_millis, resolve_agent_scan_response, scan_command_result,
         scan_with_present_signatures, settle_scan_worker_outcome, signatures_after_the_check,
-        timed_out_scan_result, watch_scan_deadline,
+        timed_out_scan_result, watch_scan, watch_scan_deadline,
     };
     use nazar_protocol::{
         ActionPolicy, AgentResponse, ContentEngineHealth, ContentEngineIdentity,
@@ -2352,6 +2385,7 @@ mod tests {
             state,
             progress: None,
             scan_deadline: deadlines.scan_deadline,
+            report_deadline: deadlines.report_deadline,
             operation_deadline: deadlines.operation_deadline,
             agent_instance: None,
             cancel_ipc_in_flight: 0,
@@ -2471,6 +2505,8 @@ mod tests {
             overall_coverage: OverallCoverage::Unverified,
             findings: Vec::new(),
             coverage_issues: Vec::new(),
+            scan_notes: Vec::new(),
+            file_list_complete: true,
             actions: Vec::new(),
             action_policy: ActionPolicy::ReportOnly,
             report_truncated: false,
@@ -3705,6 +3741,43 @@ mod tests {
     }
 
     #[test]
+    fn a_report_that_comes_a_moment_after_the_limit_of_the_agent_still_counts() {
+        let state_after = |late: Duration| {
+            let state = Arc::new(Mutex::new(RuntimeState::default()));
+            let mut job = scan_job("C:\\fixture.txt", ScanJobState::Running);
+            // As when the scan began so long ago that the Agent's own limit has just passed.
+            let grace = job.report_deadline - job.scan_deadline;
+            job.scan_deadline = Instant::now() - Duration::from_secs(1);
+            job.report_deadline = job.scan_deadline + grace;
+            job.operation_deadline = job.report_deadline + Duration::from_secs(5);
+            let completed_at = job.scan_deadline + late;
+            let mut scans = state.lock().expect("runtime state should be available");
+            scans.scans.insert("ui-scan-late-report".to_owned(), job);
+            drop(scans);
+            let (sender, receiver) = mpsc::channel();
+            sender
+                .send(ScanDeadlineEvent::Completed(completed_at))
+                .expect("completion event should be queued");
+
+            watch_scan(
+                receiver,
+                Arc::clone(&state),
+                "ui-scan-late-report".to_owned(),
+                "C:\\fixture.txt".to_owned(),
+            );
+            let state = state.lock().expect("runtime state should be available");
+            state.scans["ui-scan-late-report"]
+                .status("ui-scan-late-report")
+                .state
+        };
+        // Still running: the worker is free to hand over its report.
+        let running = state_after(Duration::from_millis(500));
+        assert_eq!(running, ScanStatusState::Running);
+        let too_late = Duration::from_millis(super::SCAN_REPORT_GRACE_MS);
+        assert_eq!(state_after(too_late), ScanStatusState::TimedOut);
+    }
+
+    #[test]
     fn completion_at_semantic_deadline_is_rejected_before_operation_grace() {
         let state = Arc::new(Mutex::new(RuntimeState::default()));
         let instance = AgentInstance {
@@ -4236,6 +4309,14 @@ mod tests {
                 .duration_since(deadlines.scan_deadline),
             Duration::from_millis(super::SCAN_OPERATION_TIMEOUT_MS - MAX_SCAN_DURATION_MS)
         );
+        // A report at the limit that the Agent was given is not thrown away.
+        assert_eq!(
+            deadlines
+                .report_deadline
+                .duration_since(deadlines.scan_deadline),
+            Duration::from_millis(super::SCAN_REPORT_GRACE_MS)
+        );
+        assert!(deadlines.report_deadline < deadlines.operation_deadline);
     }
 
     #[test]

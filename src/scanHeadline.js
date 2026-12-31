@@ -11,6 +11,8 @@ export function summarizeReport(report) {
     matchedFiles: new Set(report.findings.map((finding) => finding.path)).size,
     reportTruncated: report.reportTruncated,
     contentEngineStatus: report.engines?.find(({ id }) => id === "clamav")?.status ?? null,
+    scanNotes: report.scanNotes ?? [],
+    fileListComplete: report.fileListComplete ?? true,
   };
 }
 
@@ -25,6 +27,17 @@ export function onlyHashesCompared(summary) {
   );
 }
 
+const cloudCodes = new Set(["cloud_only_files", "cloud_only_folders"]);
+
+/** The best coverage the notes allow; one that is not known counts as a gap. */
+function coverageByNotes({ scanNotes, fileListComplete }) {
+  const notes = scanNotes ?? [];
+  if (fileListComplete === false || notes.some(({ code }) => !cloudCodes.has(code))) {
+    return "incomplete";
+  }
+  return notes.length > 0 ? "unverified" : "no_known_gap";
+}
+
 /**
  * What a completed report says first. The Agent judges the coverage; the interface may only
  * show something worse, never something better.
@@ -35,15 +48,22 @@ export function summaryHeadline(summary) {
   const contradictsNoKnownGap =
     summary.overallCoverage === "no_known_gap" &&
     (summary.coverageIssueCount > 0 || summary.reportTruncated);
-  const coverage =
+  const judged =
     contradictsNoKnownGap || !knownCoverage.has(summary.overallCoverage)
       ? "incomplete"
       : summary.overallCoverage;
+  const byNotes = coverageByNotes(summary);
+  const coverage = [judged, byNotes].includes("incomplete")
+    ? "incomplete"
+    : judged === "no_known_gap"
+      ? byNotes
+      : judged;
   let kind = coverage;
   if (matchedFiles > 0) {
     kind = "finding";
   } else if (summary.filesSeen === 0 && coverage !== "incomplete") {
-    kind = "no_files";
+    // Files that were left alone are something else than an empty place.
+    kind = byNotes === "unverified" ? "only_cloud" : "no_files";
   }
   return { kind, coverage, matchedFiles, atLeast: summary.reportTruncated };
 }

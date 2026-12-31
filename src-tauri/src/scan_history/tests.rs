@@ -2,7 +2,8 @@ use super::{store::*, *};
 use crate::agent_runtime::ScanCommandState;
 use nazar_protocol::{
     ActionPolicy, CoverageCounts, CoverageIssueCode, CoverageIssueResponse, CoverageSource,
-    EngineId, EngineReport, EngineStatus, ErrorCode, FindingResponse, SignatureSourceResponse,
+    EngineId, EngineReport, EngineStatus, ErrorCode, FindingResponse, ScanNoteCode,
+    SignatureSourceResponse,
 };
 use std::{
     collections::BTreeSet,
@@ -143,6 +144,17 @@ fn report() -> ScanReportResponse {
             source: CoverageSource::Nazar,
             code: CoverageIssueCode::EncryptedContent,
         }],
+        scan_notes: vec![
+            ScanNoteResponse {
+                code: ScanNoteCode::TimeLimit,
+                count: 1,
+            },
+            ScanNoteResponse {
+                code: ScanNoteCode::CloudOnlyFiles,
+                count: 74,
+            },
+        ],
+        file_list_complete: false,
         actions: Vec::new(),
         action_policy: ActionPolicy::ReportOnly,
         report_truncated: true,
@@ -223,23 +235,54 @@ fn scan(history: &ScanHistory, result: Option<ScanCommandResult>) -> Arc<History
     ticket
 }
 
-/// The file as this version writes it. When this test fails, scans that people have kept can no
-/// longer be read: then a new record version is needed that still reads this one.
-#[test]
-fn a_record_of_the_first_version_stays_readable() {
+fn read_kept(id: &RecordId, kept: &str) -> Option<Record> {
+    let folder = TestFolder::new();
+    fs::write(folder.folder().file(id, RECORD), kept).unwrap();
+    match folder.folder().look_at(id).unwrap().content {
+        Content::Record(read) => Some(*read),
+        Content::Damaged | Content::Refused => None,
+    }
+}
+
+fn kept_record() -> (RecordId, Record) {
     let id = number(1);
     let mut record = completed(&id, NOW);
     record.ended_at = Some(NOW + 60);
-    let kept = include_str!("record-1.txt").replace("\r\n", "\n");
-    assert_eq!(record.text().unwrap(), kept);
+    (id, record)
+}
 
-    let folder = TestFolder::new();
-    fs::write(folder.folder().file(&id, RECORD), kept).unwrap();
-    let seen = folder.folder().look_at(&id).unwrap();
-    let Content::Record(read) = seen.content else {
-        panic!("the record must be readable");
-    };
-    assert_eq!(*read, record);
+/// The file as this version writes it. When this test fails, scans that people have kept can no
+/// longer be read: then a new record version is needed that still reads this one.
+#[test]
+fn a_record_of_the_present_version_stays_readable() {
+    let (id, record) = kept_record();
+    let kept = include_str!("record-2.txt").replace("\r\n", "\n");
+    assert_eq!(record.text().unwrap(), kept);
+    assert_eq!(read_kept(&id, &kept), Some(record));
+}
+
+/// Written before a report could say anything about the whole scan.
+#[test]
+fn a_record_of_the_first_version_stays_readable() {
+    let (id, mut record) = kept_record();
+    let report = record.result.as_mut().unwrap().report.as_mut().unwrap();
+    report.scan_notes.clear();
+    report.file_list_complete = true;
+    let kept = include_str!("record-1.txt").replace("\r\n", "\n");
+    assert!(kept.starts_with("nazar-scan-record 1\n") && !kept.contains("scanNotes"));
+    assert_eq!(read_kept(&id, &kept), Some(record));
+}
+
+#[test]
+fn a_record_of_an_unknown_version_is_not_read() {
+    let (id, record) = kept_record();
+    let text = record.text().unwrap();
+    let body = &text[..text.trim_end().rfind('\n').unwrap() + 1];
+    for (version, readable) in [("2", true), ("3", false), ("21", false), ("", false)] {
+        let body = body.replacen("record 2", &format!("record {version}"), 1);
+        let text = format!("{body}{}", checksum(&body));
+        assert_eq!(read_kept(&id, &text).is_some(), readable, "{version}");
+    }
 }
 
 #[test]
@@ -291,6 +334,8 @@ fn every_end_is_recorded_as_it_was_told() {
                 matched_files: 2,
                 report_truncated: true,
                 content_engine_status: Some(EngineStatus::Ran),
+                scan_notes: report().scan_notes,
+                file_list_complete: false,
             })
         );
         assert_eq!(
@@ -330,7 +375,12 @@ fn the_page_receives_what_was_agreed() {
         serde_json::json!({
             "filesSeen": 10, "examined": 4, "overallCoverage": "incomplete",
             "coverageIssueCount": 1, "findingCount": 3, "matchedFiles": 2,
-            "reportTruncated": true, "contentEngineStatus": "ran"
+            "reportTruncated": true, "contentEngineStatus": "ran",
+            "scanNotes": [
+                {"code": "time_limit", "count": 1},
+                {"code": "cloud_only_files", "count": 74}
+            ],
+            "fileListComplete": false
         })
     );
     for (error, text) in [
@@ -525,7 +575,7 @@ fn a_damaged_or_unknown_record_is_shown_as_unreadable_and_can_be_deleted() {
         ("too large", too_large),
         (
             "another version",
-            resealed(&|body| body.replacen("record 1", "record 2", 1)),
+            resealed(&|body| body.replacen("record 2", "record 3", 1)),
         ),
         (
             "an unknown field",

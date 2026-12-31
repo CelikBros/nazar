@@ -17,8 +17,8 @@ shipped to users, and it is not protection.
 
 - M0 architecture, threat model, roadmap, and third-party data policy.
 - Rust workspace and `core`, `protocol`, `agent`, and `threat-db` crate boundaries.
-- Versioned local IPC v7 with a 64 KiB bound, session-token authentication, bounded
-  operations, and an explicit `scan_timed_out` result.
+- Versioned local IPC v8 with a 64 KiB bound, session-token authentication, and bounded
+  operations. A scan that reaches its time or file limit returns an incomplete report.
 - Agent health, file/directory scan, and active-scan cancellation commands.
 - Streaming SHA-256 plus file-size, file-count, directory-depth, monotonic total-duration,
   and reparse-point/symlink controls.
@@ -64,18 +64,18 @@ shipped to users, and it is not protection.
   states, with polling and a user-requested Agent cancellation flow.
 - Rate-limited live scan counters for files seen, files scanned, and scanned bytes; no misleading percentage is shown for unknown directory totals.
 - Desktop selection, verification, local-store activation of a signed `.etdb` package, followed by Agent restart with the active database.
-- IPC protocol v7 Agent health reports the active package `releaseSequence` and exact
+- IPC protocol v8 Agent health reports the active package `releaseSequence` and exact
   package SHA-256 identity in addition to its version and signature count. Every
   completed scan report carries the same immutable Agent-session database snapshot, so
   result provenance does not depend on a pre-scan frontend status snapshot.
 - A 15-minute semantic scan budget reserved before Agent startup, a 3-second
-  control-operation limit, a 10-second response-idle limit, and a 5-second scan
-  transport grace. The Agent receives only the remaining semantic budget.
+  control-operation limit, a 10-second response-idle limit, 25 seconds in which the
+  report may still arrive, and a 5-second scan transport grace. The Agent receives only the remaining semantic budget.
 - Deadline-safe IPC transport: Unix uses nonblocking I/O; Windows uses overlapped
   `ReadFile`/`WriteFile`, `GetOverlappedResultEx`, and exact-operation `CancelIoEx`.
   Partial frames and write offsets survive retries, and successful paths recheck expiry.
 - A sender-timestamped desktop watchdog enforces the reservation-origin 900-second
-  semantic boundary, a bounded 5-second transport closeout, and the idle boundary.
+  boundary with its 25 seconds for the report, a bounded 5-second transport closeout, and the idle boundary.
   Queued events are drained before wall-clock expiry. Unresolved cancellation IPC
   blocks new work, every uncertain scan transport result stops only the exact Agent PID
   plus process generation, and kill failure blocks replacement without reporting
@@ -163,7 +163,7 @@ Details and limits are in [scan engine integration](engine-integration.en.md).
 
 - A signature store with an updater: official signatures are fetched by `freshclam`, verified by the
   scanner on a copy, and put in place in one step; the previous ones are kept.
-- The Agent scans with the store, updates it on request, reports state and result over IPC v7, and
+- The Agent scans with the store, updates it on request, reports state and result over IPC v8, and
   goes back when the engine cannot load the signatures. Updates never hold up a scan.
 - The desktop keeps the consent and the schedule. Its screens ask for the consent, show the date, age,
   and state of the signatures, and start, cancel, and switch off updates in Turkish and English.
@@ -192,9 +192,18 @@ Details and limits are in [scan engine integration](engine-integration.en.md).
 - A report as a text file. File names and paths are left out unless the user adds them; the preview is the very
   text that is saved. Nazar sends the report nowhere.
 - An unpublished, unsigned [trial installer](engine-integration.en.md#trial-installer-for-windows) for Windows.
-- **Known gaps:** files that lie only in the cloud are not recognised; scanning such a folder can download them.
-  A scan that reaches the time or file limit ends without showing the result so far. Both are to be corrected in
-  stage 4a. Microsoft WebView2, which draws the window, opens connections of its own that Nazar does not ask for.
+- **Known gaps:** a scan ends after 15 minutes or 100,000 files, so a large folder is examined only in part, and the
+  scan cannot be continued later. Files that the cloud program takes off the computer during the scan can still be
+  downloaded, and the drive of a cloud program that looks like an ordinary disk is not recognised
+  ([details](engine-integration.en.md#files-that-lie-only-in-the-cloud)). Microsoft WebView2, which draws the window, opens connections of its own that Nazar does not ask for.
+
+### Added by stage 4a so far (development only)
+
+- Files that lie only in the cloud are left alone, counted on their own, and named as a number in the result.
+  Before a scan of a network drive or of a cloud program's drive the desktop asks, because files may be downloaded.
+- A scan that reaches the time or file limit shows everything done until then and says how many files are missing.
+  Findings are kept. The content engine works in parts, so a stop loses the examination of one part at most.
+- The scan history keeps these notes. Records written before stay readable.
 
 ## Verified behavior
 

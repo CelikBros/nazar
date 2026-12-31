@@ -5,7 +5,15 @@ import test from "node:test";
 import { formatWhen } from "../src/formatting.js";
 import * as view from "../src/historyView.js";
 import { translate } from "../src/i18n.ts";
-import { endText, engineRemark, gapAdvice, numbersText, scanTitle, scanTone } from "../src/resultText.js";
+import {
+  endText,
+  engineRemark,
+  gapAdvice,
+  noteTexts,
+  numbersText,
+  scanTitle,
+  scanTone,
+} from "../src/resultText.js";
 import { scanHeadline, summarizeReport, summaryHeadline } from "../src/scanHeadline.js";
 import { agentErrorKeys, coverageAdviceKeys, coverageIssueKeys } from "../src/scanReport.ts";
 
@@ -135,6 +143,65 @@ test("the sentence names every kind of file that was not fully examined", () => 
   assert.equal(say({ structureVerified: 1 }), "Arşivin yalnız yapısı denetlendi.");
   assert.equal(say({ notExamined: 1 }, incomplete), "Dosyaya tam bakılamadı.");
   assert.equal(say({}), null);
+});
+
+test("a limit stands before the numbers and what follows from it after them", () => {
+  const notes = (...pairs) => pairs.map(([code, count]) => ({ code, count }));
+  const say = (counts, changes, language = "tr") => {
+    const full = report(counts, { overallCoverage: "incomplete", ...changes });
+    const t = words(language);
+    return [numbersText(full, language, t), ...noteTexts(full, language, t)];
+  };
+  const late = { scanNotes: notes(["time_limit", 3_860]) };
+  assert.deepEqual(say({ examined: 1_340, notExamined: 3_860 }, late), [
+    "Süre doldu: 5.200 dosyadan 1.340 tanesi tam incelendi, 3.860 dosyaya süre yetmedi.",
+    "Kalanlar için daha küçük bir klasör seçip yeniden tarayabilirsiniz.",
+  ]);
+  assert.deepEqual(say({ examined: 1_340, partiallyExamined: 2, notExamined: 3_861 }, late, "en"), [
+    "Time ran out: 1,340 of 5,203 files were fully examined, 3 files could not be fully examined, " +
+      "there was not enough time for 3,860 files.",
+    "For the rest you can select a smaller folder and scan again.",
+  ]);
+  // The list itself did not get to its end.
+  assert.deepEqual(
+    say({ examined: 40 }, { scanNotes: notes(["time_limit", 0]), fileListComplete: false }),
+    [
+      "Süre doldu: listelenen 40 dosyanın hepsi tam incelendi, ancak inceleme yine de eksik.",
+      "Burada listelenenden daha fazla dosya var; kaç tane olduğu bilinmiyor.",
+      "Kalanlar için daha küçük bir klasör seçip yeniden tarayabilirsiniz.",
+    ],
+  );
+  assert.match(
+    say({ examined: 9 }, { scanNotes: notes(["file_limit", 9]), fileListComplete: false })[0],
+    /^Dosya sayısı sınırına ulaşıldı: listelenen 9 dosyanın/,
+  );
+  assert.deepEqual(say({}, { scanNotes: notes(["time_limit", 0]), fileListComplete: false })[0], "Süre doldu.");
+  assert.deepEqual(say({ notExamined: 1 }, { scanNotes: notes(["time_limit", 1]) }), [
+    "Süre doldu: dosyaya tam bakılamadı.",
+  ]);
+  const cloud = { overallCoverage: "unverified", scanNotes: notes(["cloud_only_files", 74]) };
+  assert.deepEqual(say({ examined: 5 }, cloud), [
+    "5 dosyanın hepsi tam incelendi.",
+    "74 dosya yalnız bulutta duruyor; indirilmesin diye bakılmadı.",
+  ]);
+  for (const language of ["tr", "en"]) {
+    for (const code of ["engine_stopped", "signatures_changed", "cloud_only_files", "cloud_only_folders"]) {
+      for (const count of [1, 2]) {
+        const text = say({ examined: 1 }, { scanNotes: notes([code, count]) }, language)[1];
+        assert.ok(text.includes(`${count} `) && !text.includes("{"), text);
+      }
+    }
+    const unknown = say({ examined: 1 }, { scanNotes: notes(["new_code", 1]) }, language)[1];
+    assert.equal(unknown, words(language)("noteUnknown"));
+  }
+});
+
+test("the list says that there were more files than it counts", () => {
+  const cut = report({ examined: 9 }, { overallCoverage: "incomplete", fileListComplete: false });
+  assert.equal(view.examinedText(entry({ summary: summarizeReport(cut) }), "tr"), "9 / 9+");
+  const cloud = report({}, { overallCoverage: "unverified", scanNotes: [{ code: "cloud_only_files", count: 1 }] });
+  assert.equal(title({ summary: summarizeReport(cloud) }), tr("headlineOnlyCloud"));
+  assert.equal(scanTone(view.entryEnd(entry({ summary: summarizeReport(cloud) }))), "warning");
 });
 
 test("unverified content is not counted as fully examined", () => {

@@ -102,6 +102,20 @@ Ne inceledi: motorlar ve sürümleri
   );
 });
 
+test("limits and files in the cloud are told in the report", () => {
+  const notes = [{ code: "time_limit", count: 1 }, { code: "cloud_only_files", count: 74 }];
+  const counts = { examined: 11, structureVerified: 0, coverageUnverified: 0, partiallyExamined: 0, notExamined: 1 };
+  const text = write(scan({}, { scanNotes: notes, coverageCounts: counts, coverageIssues: [] }));
+  assert.ok(
+    text.includes(
+      "\nSüre doldu: 12 dosyadan 11 tanesi tam incelendi, 1 dosyaya süre yetmedi.\n" +
+        "Kalanlar için daha küçük bir klasör seçip yeniden tarayabilirsiniz.\n" +
+        "74 dosya yalnız bulutta duruyor; indirilmesin diye bakılmadı.\n\n",
+    ),
+    text,
+  );
+});
+
 test("without names no part of a path, no user name and no hash is left in any field", () => {
   const paths = [ZIP, `${HOME}\\notlar.zeynep`, `/home/zeynep/mercan/rapor.PDF`, "\\\\sunucu7\\paylaşım\\x9q.docx"];
   const secrets = [

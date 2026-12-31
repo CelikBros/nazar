@@ -582,7 +582,7 @@ function App() {
 
     try {
       const command = target === "file" ? "pick_file_and_start_scan" : "pick_folder_and_start_scan";
-      const result = await invoke<ScanStartResult>(command);
+      const result = await invoke<ScanStartResult>(command, { language });
       if (result.state === "cancelled_by_user" || !result.scanId || !result.selectedPath) {
         // Nothing was scanned, so the last scan stays the last one.
         setPickerClosed(true);
@@ -1232,6 +1232,7 @@ function App() {
       <h3>{t("scanStepsTitle")}</h3>
       <ol>
         <li>{t("scanStepList")}</li>
+        <li>{t("scanStepHash")}</li>
         {agentDatabaseReady && <li>{t("scanStepHashCompare")}</li>}
         {engineWillExamine && (
           <>
@@ -1240,6 +1241,8 @@ function App() {
           </>
         )}
       </ol>
+      {engineWillExamine && <p>{t("scanStepsInParts")}</p>}
+      <p>{t("scanStepsLimit")}</p>
       {engineWillExamine && <p>{t("scanStepsUnknown")}</p>}
     </>
   );

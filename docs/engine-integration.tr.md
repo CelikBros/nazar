@@ -35,10 +35,11 @@ inceledim" demek değildir.
 Motor açık bir dosya listesi alır; hiçbir zaman klasör almaz. Bağdaştırıcının dışındaki kod
 yalnız `ScanEngine` arayüzünü bilir; böylece motor değiştirilebilir.
 
-Her tarama, kendisiyle birlikte biten tek bir tarayıcı süreci başlatır; ondan önceki kısa
-başlatma yalnız sürümü sorar. Sürekli çalışan ClamAV hizmeti (daemon) kullanılmaz. Bu hizmet
+Tarayıcı süreci işiyle birlikte biter; ondan önceki kısa başlatma yalnız sürümü sorar. Küçük bir
+taramaya tek süreç yeter; büyük tarama, her biri için ayrı süreç başlatılan
+[parçalar hâlinde](#taramanın-parçaları-ve-sınırları) incelenir. Sürekli çalışan ClamAV hizmeti (daemon) kullanılmaz. Bu hizmet
 Windows'ta yalnız kimlik doğrulaması olmayan bir yerel TCP bağlantısı sunar; 1. aşamada başka
-bir süreç ona bir dosya taratabildi ve onu kapatabildi. Bunun bedeli, her taramanın imzaları
+bir süreç ona bir dosya taratabildi ve onu kapatabildi. Bunun bedeli, her sürecin imzaları
 yeniden yüklemesidir.
 
 Agent bir dosyanın hash'ini alırken boyutunu, içerik değişikliği zamanını, durum değişikliği
@@ -54,6 +55,51 @@ olarak böyle bir yol seçilirse `invalid_path` ile reddedilir.
 Listelenemeyen bir alt klasör eksik sayılır (`entry_unavailable`) ve tarama sürer. Yalnız seçilen
 klasörün kendisi listelenemezse tarama rapor olmadan biter.
 
+## Yalnız bulutta duran dosyalar
+
+OneDrive gibi eşitlenen bir klasörde, içeriği bilgisayarda olmayan dosyalar da görünür. Böyle bir dosya
+açılınca sistem onu indirir. Nazar bunları açmaz. Windows böyle dosyaları klasör listesinde işaretler; Nazar
+bu işareti daha hiçbir dosya açılmadan orada okur ve şu anlarda yeniden sorar:
+
+- dosya okunmadan ve yapısı denetlenmeden önce,
+- parça motora verilmeden hemen önce,
+- motor o parçayı bitirdikten sonra.
+
+Bu dosyalar ayrı sayılır (`cloud_only_files` notu). `filesSeen` içinde yer almaz, dosya sınırını doldurmaz
+ve hiçbir zaman tek tek listelenmezler. Böyle işaretli bir klasöre girilmez; o da `cloud_only_folders` içinde
+sayılır. İkisinden biri varsa genel düzey en iyi durumda `unverified` olur. Seçilen tek dosya yalnız buluttaysa
+o da indirilmez; rapor hiçbir şeyin incelenmediğini söyler.
+
+- **Yine de olabilecek.** Bulut programı, son bakıştan sonra ve motor dosyayı açmadan önce onu bilgisayardan
+  kaldırabilir. O zaman sistem o dosyayı indirir. Bu aralık bir parçanın süresi kadar uzun olabilir.
+- **İşaret.** İçerik okununca indirme isteyen öznitelik, açılınca isteyen öznitelik veya "çevrimdışı"
+  özniteliğidir. Tek bir OneDrive klasörünün dosyalarında görüldü. Başka bulut programları denenmedi.
+- **Bulut programının veya ağın sürücüleri.** Oradaki dosyalar bu işareti taşımayabilir. Bir ağ sürücüsü ya da
+  arkasında sıradan bir disk olmayan bir sürücü harfi taranmadan önce masaüstü, dosyaların indirilebileceğini
+  söyler ve sürdürülüp sürdürülmeyeceğini sorar. Kendini sıradan disk gibi gösteren bir bulut programı tanınmaz;
+  şifreli bir kapsayıcı için ise gereksiz yere sorulur. Bu soru yalnız Windows'ta vardır.
+
+## Taramanın parçaları ve sınırları
+
+Motor, işini yaptığını ancak düzgün biterek kanıtlar; durdurulan bir çalışma hiçbir şeyi kanıtlamaz. Bu yüzden
+büyük tarama, tahminen 75 saniyelik parçalara bölünür. Tahmini 90 saniyeyi geçmeyen iş tek parçadır, çünkü her
+başlatma imzaları yeniden yükler. Tahmin, dosyaların boyutuna ve sayısına bakar; sayıları tek bilgisayardaki tekil
+ölçümlerden gelir ve `nazar-agent` içinde bir arada durur (`batches.rs`).
+
+- **Süre sınırı.** Agent işi taramanın sınırından önce (15 dakikalık sınırda 20 saniye önce) durdurur ve raporu
+  yazar. Durdurulan parçanın dosyaları ve hiç başlanmayanlar `notExamined` olur; daha önce incelenenler
+  incelenmiş kalır. Süresinde bitemeyecek parçaya başlanmaz; yalnız ilk parça her durumda denenir.
+- **Dosya listesi.** Sürenin en çok üçte birini alır; en çok 100.000 dosya ve 64 MiB tutar. Daha uzun liste
+  kesilir ve listede olanlar incelenir. O zaman rapor toplam dosya sayısını bilmez (`fileListComplete`).
+- **Bulgular**, motora veya süreye ne olursa olsun korunur.
+- **Arızalar.** Düzgün bitmeyen bir çalışmadan sonra tarama sonraki parçayla sürer. İki böyle çalışmadan sonra
+  (motor veya imzaları hiç kullanılamıyorsa hemen) motor bu tarama için bırakılır: kalan dosyaların yalnız
+  hash'i karşılaştırılır ve bunlar `notExamined` olur.
+- **Tek imza takımı.** Bir taramanın bütün parçaları aynı imzaları kullanır; imza deposu varken tarama onları
+  sonuna kadar tutar. Yine de farklı çıkarlarsa (bu yalnız geliştirici klasöründe olabilir) motor bırakılır ve
+  rapor bunu söyler (`signatures_changed`).
+- **İptal**, eskisi gibi taramayı rapor olmadan bitirir.
+
 ## Motor çalışması ne zaman tamdır
 
 Bir çalışma ancak şunların hepsi sağlanırsa tam sayılır:
@@ -68,7 +114,8 @@ Bir çalışma ancak şunların hepsi sağlanırsa tam sayılır:
 8. Motor ve imza dizinlerinde çalışmadan önce ve sonra aynı, değişmemiş dosyalar vardır. Yoksa
    hangi imzaların kullanıldığı bilinmez ve rapor hiçbirinin adını vermez.
 
-Arızadan önce gelen sonuçlar korunur; sonucu olmayan her dosya `notExamined` olur.
+Tam sayılmayan bir çalışmanın yalnız bulguları korunur: ona verilen her dosya, motor daha önce "OK" demiş
+olsa bile, `notExamined` olur.
 
 Çıkış kodu 2'nin bir istisnası vardır. ClamAV bu kodu yalnız tek tek dosyalar işlenemediğinde de
 kullanır; örneğin dosya kilitliyse, kaybolmuşsa veya boyut sınırını aşıyorsa. Çalışma düzgün
@@ -142,8 +189,8 @@ Her dosya en iyi sınıfta başlar; her gözlem onu ancak düşürebilir.
 | `overallCoverage` | Anlamı |
 |---|---|
 | `no_known_gap` | İçerik motoru çalıştı ve hiçbir eksik fark edilmedi. Dosyaların güvenli olduğu anlamına gelmez |
-| `unverified` | Bilinen bir eksik yok; ancak en az bir dosya `coverageUnverified` veya içerik motoru yapılandırılmamış |
-| `incomplete` | En az bir dosya kısmen incelendi ya da incelenmedi, dosya seçimi veya rapor yarıda kesildi ya da yapılandırılmış bir motor işini tamamlamadı |
+| `unverified` | Bilinen bir eksik yok; ancak en az bir dosya `coverageUnverified`, yalnız bulutta duran dosyalar var veya içerik motoru yapılandırılmamış |
+| `incomplete` | En az bir dosya kısmen incelendi ya da incelenmedi, süre veya dosya sınırına ulaşıldı, bir şey atlandı, rapor kısaltıldı ya da yapılandırılmış bir motor işini tamamlamadı |
 
 İçerik motoru yapılandırılmamışsa veya yapılandırılmış motor kullanılamıyorsa yalnız hash'ler
 karşılaştırılır. Bu, içeriğin incelenmesi değildir: o zaman hiçbir dosya, yapısı sağlam bir arşiv
@@ -378,10 +425,11 @@ nereden geldiğidir:
 
 - **Maliyet.** 1. aşamada imzaların yüklenmesi yaklaşık 9–13 saniye, ağır yük altında daha uzun
   sürdü; tarama yaklaşık 1 GB bellek kullandı. Tarama hızı yalnız yüklü bir makinede ölçüldü; bu
-  yüzden burada bir hız verilmez. Agent aynı anda iki taramaya izin verir; bu, her biri yaklaşık
+  yüzden burada bir hız verilmez. Birkaç parçalı tarama bu yüklemeyi her parça için yeniden öder.
+  Bilgisayarda hiç dosyası olmayan bir yer de bir başlatmaya mal olur. Agent aynı anda iki taramaya izin verir; bu, her biri yaklaşık
   1 GB kullanan iki motor süreci demektir.
-- **Zaman aşımı ve iptal**, taramanın bütünü için hâlâ kısmi rapor olmadan hata döndürür ve 15
-  dakikalık sınır değişmemiştir. İkisi de bilerek ertelendi.
+- **Sınırlar.** 15 dakikalık sınır değişmemiştir; bu yüzden büyük bir klasörün yalnız bir bölümü
+  incelenir. Tarama kaldığı yerden sürdürülemez, baştan başlar. İptal edilen taramanın raporu yoktur.
 - **Sağlık yanıtı**, Agent başladıktan sonra yapılan denetimi anlatır: program dosyaları, sürüm
   ve imzaların varlığı. Güncellemeden sonra yinelenir. İmzaları yüklemez. Bozuk bir veritabanını, içinde hiç
   imza olmayan imza
@@ -419,7 +467,9 @@ nereden geldiğidir:
   resmî sunucuya hiç gitmez. Bu başka kaynak yalnız test derlemelerinde vardır (`test-local-source`):
   hata ayıklama denetimleri olmayan bir derleme onunla başarısız olur, yalnız `127.0.0.1` kabul edilir ve
   hiçbir ayar onu seçemez.
-- **Agent.** Testler sınıfları, genel düzeyi, rapor sınırlarını, zaman aşımını ve iptali kapsar.
+- **Agent.** Testler sınıfları, genel düzeyi, rapor sınırlarını, iptali, parçaları, iki sınırı, arızalanan
+  motoru, değişen imzaları ve yalnız bulutta duran dosyaları her bakış için kapsar. Dosyanın bulutta olup
+  olmadığını testin kendisi söyler.
   Güncellemeler için Agent'ı ayrı bir süreç olarak çalıştırıp IPC üzerinden sorarlar: başlatma, iptal,
   ilerleme, her evrede tarama, kaybolan kuşak, geri dönüş, her evrede zorla kapatılan Agent veya masaüstü,
   elle değiştirilen depo, aynı depoda iki Agent, yanlış saat, art arda yirmi güncelleme ve gerçek

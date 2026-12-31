@@ -1,5 +1,12 @@
 import { fileName, formatDate, formatMoment, signatureText, visibleText } from "./formatting.js";
-import { endText, engineRemark, gapAdvice, numbersText, scanTitle } from "./resultText.js";
+import {
+  endText,
+  engineRemark,
+  gapAdvice,
+  noteTexts,
+  numbersText,
+  scanTitle,
+} from "./resultText.js";
 import { groupCoverageIssues, summarizeReport } from "./scanHeadline.js";
 import {
   coverageClasses,
@@ -82,6 +89,7 @@ export function reportText(scan, { appVersion, language, platform, t, withNames 
 
   const numbers = numbersText(report, language, t);
   if (numbers) lines.push(numbers);
+  lines.push(...noteTexts(report, language, t));
 
   part(t("coverageHeading"));
   for (const { id, labelKey } of coverageClasses) {

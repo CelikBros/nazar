@@ -29,7 +29,11 @@ const DAY: u64 = 24 * 60 * 60;
 /// A report has at most 64 KiB and a path 32 KiB; written as JSON a path can grow.
 pub(super) const MAX_RECORD_BYTES: u64 = 256 * 1024;
 const RECORD_TITLE: &str = "nazar-scan-record ";
-const RECORD_VERSION: &str = "1";
+/// Version 2 added what is true of the whole scan. A program that knows only version 1 would leave
+/// that out and show the scan as better than it was, so it is not to read such a record.
+const RECORD_VERSION: &str = "2";
+/// The first one is written, all are read. What a version did not have yet is said by the default.
+const READABLE_VERSIONS: [&str; 2] = [RECORD_VERSION, "1"];
 
 const PREFIX: &str = "scan-";
 pub(super) const RECORD: &str = ".record";
@@ -225,16 +229,16 @@ impl Record {
         if last != checksum(body) {
             return None;
         }
-        let json = body
-            .strip_prefix(RECORD_TITLE)?
-            .strip_prefix(RECORD_VERSION)?
-            .strip_prefix('\n')?;
+        let (version, json) = body.strip_prefix(RECORD_TITLE)?.split_once('\n')?;
+        if !READABLE_VERSIONS.contains(&version) {
+            return None;
+        }
         let record: Self = serde_json::from_str(json).ok()?;
         (record.id == id.0 && record.is_consistent()).then_some(record)
     }
 }
 
-fn checksum(body: &str) -> String {
+pub(super) fn checksum(body: &str) -> String {
     format!("sha256 {}\n", hex::encode(Sha256::digest(body)))
 }
 
