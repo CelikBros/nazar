@@ -413,6 +413,20 @@ fn run_with_heartbeat<T: Send>(
     })
 }
 
+/// Ends this process, with a running scanner or updater, when nobody holds the other end of its
+/// standard input any more. The system closes that end however its holder ends; no process number
+/// is needed, which could belong to another program by then.
+pub fn end_with_input() -> io::Result<()> {
+    thread::Builder::new()
+        .name("nazar-desktop-watch".to_owned())
+        .spawn(|| {
+            let _ = io::copy(&mut io::stdin(), &mut io::sink());
+            nazar_engine::clamav::end_all_programs();
+            std::process::exit(0);
+        })?;
+    Ok(())
+}
+
 pub fn serve(endpoint: &str, session_token: String) -> Result<(), AgentError> {
     serve_session(endpoint, AgentSession::new(session_token)?)
 }

@@ -1,12 +1,12 @@
 //! Signature updates through the Agent as its own process and over IPC, with programs that
-//! imitate the updater and the scanner. No network; the last test uses the real programs and a
+//! imitate the updater and the scanner. No network; some tests use the real programs and a
 //! server on this machine.
 //! Kendi sürecindeki Agent ve IPC üzerinden imza güncellemeleri; güncelleyici ve tarayıcı
-//! taklittir. Ağ yok; son test gerçek programlarla ve bu makinedeki bir sunucuyla çalışır.
+//! taklittir. Ağ yok; bazı testler gerçek programlarla ve bu makinedeki bir sunucuyla çalışır.
 
 use crate::content_engine::{ContentEngine, stderr_log};
 use crate::{AgentSession, serve_with_engine};
-use nazar_engine::clamav::updates::{SignatureStore, StoreConfig, SystemClock};
+use nazar_engine::clamav::updates::{Clock, SignatureStore, StoreConfig};
 use nazar_engine::clamav::{
     ClamAvLimits, ENGINE_DIR_SETTING, EngineManifest, ManifestFile, SIGNATURE_DIR_SETTING,
 };
@@ -23,11 +23,13 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tempfile::TempDir;
+
+mod failures;
 
 const TOKEN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SCANNER: &str = "clamscan.exe";
@@ -39,6 +41,10 @@ const CHILD_ROOT: &str = "NAZAR_TEST_AGENT_ROOT";
 const CHILD_ENDPOINT: &str = "NAZAR_TEST_AGENT_ENDPOINT";
 const CHILD_ENGINE: &str = "NAZAR_TEST_AGENT_REAL_ENGINE";
 const CHILD_MIRROR: &str = "NAZAR_TEST_AGENT_MIRROR";
+/// Seconds since 1970 in this file, if it exists, are the time of the store.
+const CLOCK_FILE: &str = "clock";
+/// This child was started by another one that plays the desktop.
+const CHILD_OF_DESKTOP: &str = "NAZAR_TEST_AGENT_DESKTOP";
 static ENDPOINTS: AtomicU32 = AtomicU32::new(1);
 
 /// Not a test of its own: the other tests start it as the Agent.
@@ -48,6 +54,14 @@ fn child_agent() {
         return;
     };
     let endpoint = std::env::var(CHILD_ENDPOINT).unwrap();
+    if std::env::var_os(CHILD_OF_DESKTOP).is_some() {
+        crate::end_with_input().unwrap();
+        // Nobody else could end it if that failed.
+        thread::spawn(|| {
+            thread::sleep(Duration::from_secs(60));
+            std::process::exit(9);
+        });
+    }
     let real_engine = std::env::var_os(CHILD_ENGINE).map(PathBuf::from);
     let (engine_dir, scanner, updater, databases) = match real_engine {
         Some(engine) => (
@@ -71,8 +85,9 @@ fn child_agent() {
         scanner_limits: ClamAvLimits::default(),
     };
     let mirror = std::env::var(CHILD_MIRROR).unwrap_or("http://127.0.0.1:1".to_owned());
+    let clock = Arc::new(FileClock(root.join(CLOCK_FILE)));
     let open = Box::new(move |config| {
-        let mut store = SignatureStore::open(config, Arc::new(SystemClock))?;
+        let mut store = SignatureStore::open(config, clock)?;
         store.use_local_source(&mirror, &databases);
         Ok(store)
     });
@@ -81,6 +96,19 @@ fn child_agent() {
         ContentEngine::with_store(config, open, stderr_log())
     })
     .unwrap();
+}
+
+struct FileClock(PathBuf);
+
+impl Clock for FileClock {
+    fn now(&self) -> SystemTime {
+        fs::read_to_string(&self.0)
+            .ok()
+            .and_then(|text| text.parse().ok())
+            .map_or_else(SystemTime::now, |seconds| {
+                SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+            })
+    }
 }
 
 fn stand_in(engine: &Path, program: &str) -> EngineManifest {
@@ -132,10 +160,14 @@ impl Agent {
         let client = AgentClient::new(endpoint, TOKEN.to_owned(), expected).unwrap();
         let agent = Self { process, client };
         until("the Agent answers", || agent.client.health().ok());
-        until("the check has ended", || {
-            (agent.health().content_engine.state != ContentEngineState::Checking).then_some(())
-        });
+        agent.wait_until_checked();
         agent
+    }
+
+    fn wait_until_checked(&self) {
+        until("the check has ended", || {
+            (self.health().content_engine.state != ContentEngineState::Checking).then_some(())
+        });
     }
 
     fn health(&self) -> HealthResponse {
@@ -152,8 +184,9 @@ impl Agent {
         self.health().signatures
     }
 
-    /// The generation the engine is ready with.
+    /// The generation the engine is ready with, once it has been looked at.
     fn ready_generation(&self) -> Option<u64> {
+        self.wait_until_checked();
         let engine = self.health().content_engine;
         assert_eq!(
             engine.state == ContentEngineState::Ready,
@@ -371,8 +404,16 @@ impl Lab {
 
     /// A scan with generation 1 that runs until `clean.txt` is released.
     fn scan_that_waits(&self, agent: &Agent) -> JoinHandle<Result<ScanReportResponse, ErrorCode>> {
-        self.hold("clean.txt");
-        let (client, file) = (agent.client.clone(), self.file());
+        self.scan_that_waits_with("clean.txt", agent)
+    }
+
+    fn scan_that_waits_with(
+        &self,
+        name: &str,
+        agent: &Agent,
+    ) -> JoinHandle<Result<ScanReportResponse, ErrorCode>> {
+        self.hold(name);
+        let (client, file) = (agent.client.clone(), self.path("files").join(name));
         let (running, begun) = mpsc::channel();
         let scan = thread::spawn(move || {
             scan_telling(&client, &file, Some(1), || {
@@ -740,20 +781,80 @@ fn without_the_updater_scans_still_work() {
     ran_with(&agent.scan(&lab.file(), Some(1)).unwrap(), 1, 5);
 }
 
-/// Hands out official files with the two requests the updater makes.
-fn serve_official(official: PathBuf) -> String {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    // Ends with the test program.
-    thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let _ = answer(stream, &official);
-        }
-    });
-    url
+/// What the server does instead of handing out the official files.
+#[derive(Clone, PartialEq)]
+enum Fault {
+    None,
+    /// Closes the connection in the middle of the file.
+    Cut,
+    /// Sends half of the file and then nothing more.
+    Silence,
+    /// A few kilobytes at a time.
+    Slow,
+    Altered,
+    NoSignatureFile,
+    /// The headers name a version below the real one.
+    LowerVersion,
+    /// This code, with the seconds of `Retry-After`.
+    Refuse(u16, u64),
+    /// Sends everything to this address.
+    Redirect(String),
+    /// A file without an end; the test stops it at [`ENDLESS`].
+    Endless,
 }
 
-fn answer(mut stream: TcpStream, official: &Path) -> std::io::Result<()> {
+const ENDLESS: usize = 200 * 1024 * 1024;
+
+/// Hands out official files with the two requests the updater makes.
+struct Server {
+    url: String,
+    fault: Arc<Mutex<Fault>>,
+    requests: Arc<AtomicUsize>,
+    open: Arc<AtomicUsize>,
+    sent: Arc<AtomicUsize>,
+}
+
+impl Server {
+    fn start(official: &Path) -> Self {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let server = Self {
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            fault: Arc::new(Mutex::new(Fault::None)),
+            requests: Arc::default(),
+            open: Arc::default(),
+            sent: Arc::default(),
+        };
+        let official = official.to_owned();
+        let fault = server.fault.clone();
+        let (requests, open) = (server.requests.clone(), server.open.clone());
+        let sent = server.sent.clone();
+        // Ends with the test program.
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let (official, fault) = (official.clone(), fault.lock().unwrap().clone());
+                let (open, sent) = (open.clone(), sent.clone());
+                requests.fetch_add(1, Ordering::SeqCst);
+                open.fetch_add(1, Ordering::SeqCst);
+                thread::spawn(move || {
+                    let _ = answer(stream, &official, &fault, &sent);
+                    open.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        server
+    }
+
+    fn now(&self, fault: Fault) {
+        *self.fault.lock().unwrap() = fault;
+    }
+}
+
+fn answer(
+    mut stream: TcpStream,
+    official: &Path,
+    fault: &Fault,
+    sent: &AtomicUsize,
+) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut line = String::new();
     reader.read_line(&mut line)?;
@@ -766,40 +867,97 @@ fn answer(mut stream: TcpStream, official: &Path) -> std::io::Result<()> {
         }
         header_only |= line.to_ascii_lowercase().starts_with("range: bytes=0-511");
     }
-    let (status, body) = match fs::read(official.join(name)) {
-        Ok(body) if header_only => (
-            format!("206 x\r\nContent-Range: bytes 0-511/{}", body.len()),
-            body[..512].to_vec(),
-        ),
-        Ok(body) => ("200 x".to_owned(), body),
-        Err(_) => ("404 x".to_owned(), Vec::new()),
+    let mut body = fs::read(official.join(&name)).ok();
+    let mut status = match fault {
+        Fault::Refuse(code, seconds) => format!("{code} x\r\nRetry-After: {seconds}"),
+        Fault::Redirect(target) => format!("302 x\r\nLocation: {target}/{name}"),
+        _ => "200 x".to_owned(),
     };
-    write!(
-        stream,
-        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    )?;
-    stream.write_all(&body)?;
+    if matches!(fault, Fault::Refuse(..) | Fault::Redirect(_)) {
+        body = Some(Vec::new());
+    } else if *fault == Fault::NoSignatureFile && name.ends_with(".sign") {
+        body = None;
+    }
+    let full = body.is_some() && !header_only && name.ends_with(".cvd");
+    if *fault == Fault::LowerVersion
+        && let Some(body) = body.as_mut().filter(|_| name.ends_with(".cvd"))
+    {
+        let mut fields: Vec<_> = body[..512].split(|byte| *byte == b':').collect();
+        let version = fields[2].len();
+        let lower = [b"1".as_slice(), &vec![b' '; version - 1]].concat();
+        fields[2] = &lower;
+        let header = fields.join(&b':');
+        body.splice(..512, header);
+    }
+    if *fault == Fault::Altered
+        && full
+        && let Some(body) = &mut body
+    {
+        let middle = body.len() / 2;
+        body[middle] ^= 1;
+    }
+    let mut body = body.unwrap_or_else(|| {
+        status = "404 x".to_owned();
+        Vec::new()
+    });
+    if header_only && body.len() > 512 {
+        status = format!("206 x\r\nContent-Range: bytes 0-511/{}", body.len());
+        body.truncate(512);
+    }
+    write!(stream, "HTTP/1.1 {status}\r\nConnection: close\r\n")?;
+    if *fault == Fault::Endless && full {
+        write!(stream, "\r\n")?;
+        stream.write_all(&body)?;
+        while sent.load(Ordering::SeqCst) < ENDLESS {
+            stream.write_all(&[b'x'; 65_536])?;
+            sent.fetch_add(65_536, Ordering::SeqCst);
+        }
+        return stream.shutdown(Shutdown::Both);
+    }
+    write!(stream, "Content-Length: {}\r\n\r\n", body.len())?;
+    match fault {
+        Fault::Cut if full => stream.write_all(&body[..body.len() / 2])?,
+        Fault::Silence if full => {
+            stream.write_all(&body[..body.len() / 2])?;
+            // Ends when the other side closes the connection.
+            let _ = reader.read(&mut [0]);
+        }
+        Fault::Slow => {
+            for part in body.chunks(8 * 1024) {
+                stream.write_all(part)?;
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+        _ => stream.write_all(&body)?,
+    }
     stream.shutdown(Shutdown::Both)
 }
 
-#[test]
-fn the_real_updater_and_scanner_through_the_agent() {
+/// Engine and official signatures, when this machine has the real ones.
+fn real_programs() -> Option<(PathBuf, PathBuf)> {
     let engine = std::env::var_os(ENGINE_DIR_SETTING).map(PathBuf::from);
     let official = std::env::var_os(SIGNATURE_DIR_SETTING).map(PathBuf::from);
     let (Some(engine), Some(official), Some(updater)) =
         (engine, official, EngineManifest::pinned_updater())
     else {
         eprintln!("NOT RUN / ÇALIŞTIRILMADI: {ENGINE_DIR_SETTING}, {SIGNATURE_DIR_SETTING}");
-        return;
+        return None;
     };
     if !engine.join(updater.program).exists() {
         eprintln!("NOT RUN / ÇALIŞTIRILMADI: no updater in {ENGINE_DIR_SETTING}");
-        return;
+        return None;
     }
+    Some((engine, official))
+}
+
+#[test]
+fn the_real_updater_and_scanner_through_the_agent() {
+    let Some((engine, official)) = real_programs() else {
+        return;
+    };
     let lab = Lab::new();
-    let mirror = serve_official(official);
-    let agent = Agent::start(lab.root.path(), Some((&engine, &mirror)));
+    let server = Server::start(&official);
+    let agent = Agent::start(lab.root.path(), Some((&engine, &server.url)));
     let health = agent.health();
     assert_eq!(
         health.content_engine.state,

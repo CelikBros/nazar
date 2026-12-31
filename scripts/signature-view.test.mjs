@@ -108,13 +108,10 @@ test("old signatures: update them, unless a proof of today says that nothing new
   assert.deepEqual(keys(proved.text), ["sigOldRisk", "sigOldButNewest"]);
   assert.equal(old({ lastProvenCheck: NOW - 25 * HOUR }).action, "update");
 
-  // The proof spoke of signatures that were given up afterwards.
-  const left = {
-    lastProvenCheck: NOW - 2 * HOUR,
-    lastFailure: { code: "refused_generation", at: NOW - HOUR },
-  };
-  assert.equal(view.provedCurrent(health(left), NOW), false);
-  assert.equal(view.provedCurrent(health({ ...left, lastFailure: null }), NOW), true);
+  // After a way back the Agent names no proof, although the check was made two hours ago.
+  const left = { lastProvenCheck: null, notices: ["fell_back"] };
+  assert.equal(old(left).action, "update");
+  assert.equal(view.updateBlock(health(left), NOW), null);
 
   assert.equal(old({ waitUntil: NOW + HOUR }).action, "open_scan");
   assert.ok(keys(old({ waitUntil: NOW + HOUR }).text).includes("sigMustWait"));

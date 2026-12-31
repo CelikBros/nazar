@@ -6,25 +6,25 @@ use super::files;
 use super::generation::{
     self, CopyFailure, Depth, GenerationId, Record, copy_verified, signature_dir,
 };
-use super::store::{OWN_WAIT, SignatureStore, State, Usable, to_seconds};
+use super::store::{SignatureStore, State, Usable, from_seconds, to_seconds};
 use super::updater::{self, Evidence, Judgement};
 use super::{
     GoBackOutcome, StoreNotice, UpdateFailure, UpdateObserver, UpdateOutcome, UpdatePhase,
     UpdateReport,
 };
-use crate::{
-    EngineFailure, FileOutcome, IncompleteReason, RunStatus, ScanRequest, UnavailableCause,
-};
+use crate::{FileOutcome, IncompleteReason, RunStatus, ScanRequest, UnavailableCause};
 use nazar_core::CancellationToken;
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 const PERMIT_INTERVAL: Duration = Duration::from_millis(100);
+const SIZE_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Our own harmless samples. The rule for the second one exists only in the temporary directory
 /// of the run that uses it.
@@ -41,7 +41,7 @@ pub(super) fn candidate_dir(staging: &Path) -> PathBuf {
 
 /// Why the scanner did not prove that it can use a set of signatures.
 pub(super) enum NotProven {
-    /// The scanner ran and could not use them.
+    /// The scanner could not load them or gave a wrong result with them.
     Data,
     /// Something else came in the way; nothing is known about the signatures.
     Other(UpdateFailure),
@@ -62,6 +62,22 @@ fn stopped(reason: &IncompleteReason) -> UpdateFailure {
         IncompleteReason::TimedOut => UpdateFailure::TimedOut,
         _ => UpdateFailure::Unknown,
     }
+}
+
+/// Bytes of all files below a directory, as far as they can be read now. Follows no link.
+fn size_of(directory: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        // Not from the directory entry: on Windows that lags behind for a file being written.
+        .filter_map(|entry| Some((entry.path(), fs::symlink_metadata(entry.path()).ok()?)))
+        .map(|(path, metadata)| match metadata.is_dir() {
+            true => size_of(&path),
+            false => metadata.len(),
+        })
+        .sum()
 }
 
 fn store_failed(_: io::Error) -> UpdateFailure {
@@ -86,17 +102,17 @@ impl SignatureStore {
         let outcome = self
             .update(&mut state, cancellation, observer)
             .unwrap_or_else(UpdateOutcome::Failed);
-        let now = to_seconds(self.clock.now());
+        // The server may have asked for a pause.
+        self.settle_pauses(&mut state);
+        let now = to_seconds(self.now());
         match outcome {
             UpdateOutcome::Failed(failure) => {
                 if matches!(
                     failure,
                     UpdateFailure::ServerRefused | UpdateFailure::PatchUnavailable
-                ) && self
-                    .server_wait()
-                    .is_none_or(|until| to_seconds(until) <= now)
+                ) && state.pauses.server.is_empty()
                 {
-                    state.own_wait = Some(now + OWN_WAIT.as_secs());
+                    state.pauses.begin_own(now);
                 }
                 // The person's own decision is not a failure to be shown later.
                 if failure != UpdateFailure::Cancelled {
@@ -104,27 +120,25 @@ impl SignatureStore {
                 }
                 self.save_state(&state);
             }
-            UpdateOutcome::AlreadyCurrent => {
-                state.last_check = Some(now);
-                state.own_wait = None;
-                self.save_state(&state);
-            }
-            // The first has saved its state, the second has changed nothing.
-            UpdateOutcome::Updated { .. } | UpdateOutcome::Waiting { .. } => {}
+            // The first two have saved their state, the last has changed nothing.
+            UpdateOutcome::AlreadyCurrent
+            | UpdateOutcome::Updated { .. }
+            | UpdateOutcome::Waiting { .. } => {}
         }
         self.tidy();
         self.report(outcome)
     }
 
     fn report(&self, outcome: UpdateOutcome) -> UpdateReport {
-        let status = self.status();
+        let mut status = self.status();
+        let wait_until = status.wait_until(self.now());
         UpdateReport {
             outcome,
             databases: status
                 .current
                 .map(|current| current.databases)
                 .unwrap_or_default(),
-            wait_until: status.wait_until,
+            wait_until,
         }
     }
 
@@ -141,13 +155,7 @@ impl SignatureStore {
         cancellation: &CancellationToken,
         observer: &mut dyn UpdateObserver,
     ) -> Result<UpdateOutcome, UpdateFailure> {
-        let now = self.clock.now();
-        if let Some(until) = self.wait_until(state, now) {
-            if let Some(own) = &mut state.own_wait {
-                // See `wait_until`: from here on a clock that was set back counts normally.
-                *own = (*own).min(to_seconds(now + OWN_WAIT));
-                self.save_state(state);
-            }
+        if let Some(until) = self.settle_pauses(state) {
             return Ok(UpdateOutcome::Waiting { until });
         }
 
@@ -174,11 +182,19 @@ impl SignatureStore {
         let judgement = self.run_updater(&staging, &before, &control, observer)?;
         let newest = match judgement {
             Judgement::Updated { newest } => newest,
-            Judgement::AlreadyCurrent => return Ok(UpdateOutcome::AlreadyCurrent),
+            Judgement::AlreadyCurrent => {
+                let now = to_seconds(self.now());
+                state.last_check = active.map(|active| (active.id, now));
+                state.last_failure = None;
+                state.pauses.own = None;
+                self.save_state(state);
+                return Ok(UpdateOutcome::AlreadyCurrent);
+            }
             Judgement::StillWaiting => {
                 return self
                     .server_wait()
-                    .filter(|until| *until > self.clock.now())
+                    .and_then(from_seconds)
+                    .filter(|until| *until > self.now())
                     .map(|until| UpdateOutcome::Waiting { until })
                     .ok_or(UpdateFailure::Unknown);
             }
@@ -197,14 +213,16 @@ impl SignatureStore {
         self.step("active replaced");
 
         // The switch is made. Whatever fails from here on cannot take it back.
-        let now = to_seconds(self.clock.now());
+        let now = to_seconds(self.now());
         state.raise_highest(&record.versions());
         state.last_id = id.0;
         state.last_success = Some(now);
         if newest {
-            state.last_check = Some(now);
+            state.last_check = Some((id, now));
         }
-        state.own_wait = None;
+        // It is settled; after a way back it must not look like a new one.
+        state.last_failure = None;
+        state.pauses.own = None;
         self.save_state(state);
         self.step("state saved");
         self.remove_old(state, id);
@@ -264,22 +282,47 @@ impl SignatureStore {
         let directory = signature_dir(&candidate_dir(staging));
         let wait_before = self.server_wait();
         let mut downloading = false;
-        let run = updater::run(
-            &self.config,
-            &self.source,
-            self.limits.updater_memory,
-            &staging.join("updater.conf"),
-            &directory,
-            control,
-            &mut || {
-                if !std::mem::replace(&mut downloading, true) {
-                    observer.phase(UpdatePhase::Downloading);
+        control.check().map_err(|reason| stopped(&reason))?;
+        // The updater has no limit of its own: an answer without an end would fill the disk.
+        let watched = Control {
+            deadline: control.deadline,
+            cancellation: CancellationToken::default(),
+        };
+        let (ended, end_of_run) = mpsc::channel::<()>();
+        let (run, too_large) = thread::scope(|scope| {
+            let watch = scope.spawn(|| {
+                let end_of_run = end_of_run;
+                while end_of_run.recv_timeout(SIZE_INTERVAL) == Err(RecvTimeoutError::Timeout) {
+                    let too_large = size_of(staging) > self.limits.free_space;
+                    if too_large || control.cancellation.is_cancelled() {
+                        watched.cancellation.cancel();
+                        return too_large;
+                    }
                 }
-            },
-        );
+                false
+            });
+            let run = updater::run(
+                &self.config,
+                &self.source,
+                self.limits.updater_memory,
+                &staging.join("updater.conf"),
+                &directory,
+                &watched,
+                &mut || {
+                    if !std::mem::replace(&mut downloading, true) {
+                        observer.phase(UpdatePhase::Downloading);
+                    }
+                },
+            );
+            drop(ended);
+            (run, watch.join().unwrap_or(true))
+        });
         self.step("updater ended");
         self.keep_updater_state(staging).map_err(store_failed)?;
         self.step("updater state kept");
+        if too_large {
+            return Err(UpdateFailure::DamagedData);
+        }
         let (end, answers) = run.map_err(|reason| stopped(&reason))?;
         let wait_after = self.server_wait();
         Ok(updater::judge(&Evidence {
@@ -289,7 +332,7 @@ impl SignatureStore {
             before,
             version_now: &|name| generation::version_of(&directory, name),
             new_server_wait: wait_after != wait_before
-                && wait_after.is_some_and(|until| until > self.clock.now()),
+                && wait_after.is_some_and(|until| until > to_seconds(self.now())),
         }))
     }
 
@@ -382,14 +425,17 @@ impl SignatureStore {
         let Some((report, signatures)) = result else {
             return Err(scanner_failed);
         };
+        // The signatures are blamed only for what they alone can cause; a generation is refused for
+        // good because of it. A crash, a lack of memory or a sample without a line, whose
+        // signatures had been loaded, can have other causes.
         match report.status {
             RunStatus::Complete => {}
-            RunStatus::Incomplete(
-                IncompleteReason::EngineUnavailable(UnavailableCause::SignatureDirectory)
-                | IncompleteReason::NoResult { .. },
-            ) => return Err(NotProven::Data),
-            RunStatus::Incomplete(IncompleteReason::EngineFailed(failure))
-                if failure != EngineFailure::ProcessLost =>
+            RunStatus::Incomplete(reason)
+                if reason.signatures_unusable()
+                    || reason
+                        == IncompleteReason::EngineUnavailable(
+                            UnavailableCause::SignatureDirectory,
+                        ) =>
             {
                 return Err(NotProven::Data);
             }
@@ -399,6 +445,14 @@ impl SignatureStore {
                     failure => failure,
                 }));
             }
+        }
+        // Another program may have taken a sample away or held it.
+        if outcomes
+            .iter()
+            .flatten()
+            .any(|outcome| matches!(outcome, FileOutcome::Error(_)))
+        {
+            return Err(scanner_failed);
         }
         let expected = [
             vec![FileOutcome::Clean],
@@ -478,10 +532,7 @@ impl SignatureStore {
         for digest in refused {
             state.refuse(digest);
         }
-        state.last_failure = Some((
-            UpdateFailure::RefusedGeneration,
-            to_seconds(self.clock.now()),
-        ));
+        state.last_failure = Some((UpdateFailure::RefusedGeneration, to_seconds(self.now())));
         self.save_state(state);
         self.step("generation refused");
         self.write_active(chosen).map_err(store_failed)?;

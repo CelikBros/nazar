@@ -306,7 +306,7 @@ fn a_first_update_and_then_a_proved_check() {
     assert_eq!(status.last_proven_check, Some(at(START)));
     assert_eq!(status.last_success, Some(at(START)));
     assert_eq!(status.last_failure, None);
-    assert_eq!(status.clock_problem, None);
+    assert_eq!(status.clock_problem(store.now()), None);
     // Neither the test rule nor the updater's own files are part of it.
     let mut names: Vec<_> = fs::read_dir(&status.current.unwrap().signature_dir)
         .unwrap()
@@ -440,7 +440,8 @@ fn a_cld_replaces_a_cvd_and_an_older_delivery_than_announced_is_said() {
     let status = store.status();
     assert_eq!(version(&store), Some(6));
     assert_eq!(status.last_success, Some(at(START + HOUR)));
-    assert_eq!(status.last_proven_check, Some(at(START)));
+    // Something newer is known; the check of the former signatures proves nothing about these.
+    assert_eq!(status.last_proven_check, None);
 }
 
 #[test]
@@ -478,7 +479,10 @@ fn our_own_wait_ends_after_four_hours_even_if_the_clock_runs_backwards() {
 
     lab.at_hour(100);
     let status = store.status();
-    assert_eq!(status.clock_problem, Some(ClockProblem::RanBackwards));
+    assert_eq!(
+        status.clock_problem(store.now()),
+        Some(ClockProblem::RanBackwards)
+    );
     let until = at(START + 104 * HOUR);
     assert_eq!(check(&store).outcome, UpdateOutcome::Waiting { until });
     lab.at_hour(103);
@@ -489,11 +493,95 @@ fn our_own_wait_ends_after_four_hours_even_if_the_clock_runs_backwards() {
     // Before the time at which the signatures were made; versions still decide alone.
     lab.clock.0.store(BUILT - 1, Ordering::SeqCst);
     assert_eq!(
-        store.status().clock_problem,
+        store.status().clock_problem(store.now()),
         Some(ClockProblem::BeforeBuildDate)
     );
     lab.script(&daily(5, 7));
     assert_eq!(check(&store).outcome, NEWEST);
+}
+
+/// The proof of a check speaks of the signatures that were active then, not of others.
+#[test]
+fn a_proved_check_belongs_to_the_signatures_in_use() {
+    let proved = |store: &SignatureStore| store.status().last_proven_check;
+    // By the way back.
+    let (lab, store) = Lab::with_active(5);
+    lab.at_hour(1);
+    lab.script(&daily(5, 6));
+    assert_eq!(check(&store).outcome, NEWEST);
+    assert_eq!(proved(&store), Some(at(START + HOUR)));
+    let first = GenerationId(1);
+    assert_eq!(
+        go_back(&store, id(&store)),
+        GoBackOutcome::SwitchedTo(first)
+    );
+    assert_eq!(proved(&store), None);
+    // The refused content comes once more; that proves nothing about the older one.
+    assert_eq!(
+        check(&store).outcome,
+        failed(UpdateFailure::RefusedGeneration)
+    );
+    assert_eq!(proved(&lab.open()), None);
+    lab.script(&all_unchanged(5));
+    assert_eq!(check(&store).outcome, UpdateOutcome::AlreadyCurrent);
+    assert_eq!(proved(&lab.open()), Some(at(START + HOUR)));
+
+    // By the store itself, when it is opened.
+    let (lab, store) = Lab::with_active(5);
+    lab.script(&daily(5, 6));
+    assert_eq!(check(&store).outcome, NEWEST);
+    alter(&lab.path("generations/00000002/db/daily.cvd"));
+    let store = lab.open();
+    assert_eq!(version(&store), Some(5));
+    assert_eq!(proved(&store), None);
+}
+
+/// Pauses that were written while the clock was a year ahead.
+#[test]
+fn a_pause_from_a_wrong_clock_ends_and_a_genuine_one_is_never_shortened() {
+    const YEAR: u64 = 365 * 24;
+    let wait = |store: &SignatureStore| store.status().wait_until(store.now());
+    // Our own: shortened and saved when the store is opened, so that it does not begin anew.
+    let (lab, store) = Lab::with_active(5);
+    lab.at_hour(YEAR);
+    lab.script("say The database server doesn't have the latest patch for x\n");
+    assert_eq!(
+        check(&store).outcome,
+        failed(UpdateFailure::PatchUnavailable)
+    );
+    lab.at_hour(1);
+    lab.open();
+    lab.at_hour(3);
+    assert_eq!(wait(&lab.open()), Some(at(START + 5 * HOUR)));
+    lab.at_hour(5);
+    assert_eq!(wait(&lab.open()), None);
+
+    // The server's: as long as it was, from the moment at which the clock is seen to be back.
+    let (lab, store) = Lab::with_active(5);
+    lab.at_hour(YEAR);
+    lab.script(&format!("state {}\nexit 11", START + (YEAR + 24) * HOUR));
+    assert_eq!(check(&store).outcome, failed(UpdateFailure::ServerRefused));
+    lab.at_hour(1);
+    lab.open();
+    lab.at_hour(3);
+    assert_eq!(wait(&lab.open()), Some(at(START + 25 * HOUR)));
+    lab.at_hour(25);
+    lab.script(&daily(5, 6));
+    assert_eq!(check(&lab.open()).outcome, NEWEST);
+
+    // The other way round: received with a right clock, looked at with a wrong one, and then
+    // the clock is right again. The server's time still counts.
+    let (lab, store) = Lab::with_active(5);
+    lab.at_hour(YEAR);
+    let until = START + (YEAR + 24) * HOUR;
+    lab.script(&format!("state {until}\nexit 11"));
+    assert_eq!(check(&store).outcome, failed(UpdateFailure::ServerRefused));
+    lab.at_hour(1);
+    lab.open();
+    lab.at_hour(YEAR + 23);
+    assert_eq!(wait(&lab.open()), Some(at(until)));
+    lab.at_hour(YEAR + 24);
+    assert_eq!(wait(&lab.open()), None);
 }
 
 #[test]
@@ -529,6 +617,21 @@ fn a_hanging_updater_is_stopped_and_its_state_is_kept() {
     let report = store.check_now(&token, &mut watcher);
     assert_eq!(report.outcome, failed(UpdateFailure::Cancelled));
     assert_eq!(version(&store), Some(5));
+}
+
+#[test]
+fn an_answer_without_an_end_does_not_fill_the_disk() {
+    let (lab, mut store) = Lab::with_active(5);
+    let beat = lab.root.path().join("beat");
+    lab.script(&format!("grow daily.part\nbeat {}", beat.display()));
+    store.limits.time = Duration::from_secs(10);
+    store.limits.free_space = 8 * 1024 * 1024;
+    assert_eq!(check(&store).outcome, failed(UpdateFailure::DamagedData));
+    // It was stopped long before it had written everything.
+    assert!(!beat.exists());
+    assert_eq!(version(&store), Some(5));
+    lab.script(&daily(5, 6));
+    assert_eq!(check(&store).outcome, NEWEST);
 }
 
 struct CancelWhenWaiting(CancellationToken);
@@ -603,6 +706,36 @@ fn a_scanner_that_cannot_run_proves_nothing_and_blames_nothing() {
     fs::write(&scenario, "normal").unwrap();
     assert_eq!(check(&store).outcome, failed(UpdateFailure::DamagedData));
     assert_eq!(version(&store), Some(5));
+}
+
+/// A scanner that crashes, lacks memory or loses a result says nothing about the signatures.
+#[test]
+fn a_scanner_that_fails_during_the_proof_costs_no_generation() {
+    let (lab, store) = Lab::with_active(5);
+    lab.script(&daily(5, 6));
+    assert_eq!(check(&store).outcome, NEWEST);
+    let before = snapshot(&lab.path("."));
+    let scenario = lab.root.path().join("engine/scenario.txt");
+    let not_proved = GoBackOutcome::Failed(UpdateFailure::ScannerFailed);
+    for failure in [
+        "crash",
+        "omit-summary",
+        "omit-line",
+        "lying-exit-code",
+        "garbage",
+    ] {
+        fs::write(&scenario, failure).unwrap();
+        assert_eq!(go_back(&store, id(&store)), not_proved, "{failure}");
+        assert_eq!(snapshot(&lab.path(".")), before, "{failure}");
+    }
+
+    // A download that lets the scanner crash is not activated, but not refused for ever either.
+    fs::write(&scenario, "crash").unwrap();
+    lab.script(&daily(5, 7));
+    assert_eq!(check(&store).outcome, failed(UpdateFailure::ScannerFailed));
+    assert_eq!(version(&store), Some(6));
+    fs::write(&scenario, "signatures").unwrap();
+    assert_eq!(check(&store).outcome, NEWEST);
 }
 
 fn link_directory(target: &Path, link: &Path) {

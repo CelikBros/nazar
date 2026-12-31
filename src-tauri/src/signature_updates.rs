@@ -33,6 +33,8 @@ const LOOK_INTERVAL: Duration = Duration::from_secs(60);
 const SETTINGS_FILE: &str = "settings";
 const SETTINGS_TITLE: &str = "nazar-signature-updates 1";
 const MAX_SETTINGS_BYTES: u64 = 1024;
+const READ_ATTEMPTS: u32 = 5;
+const READ_PAUSE: Duration = Duration::from_millis(20);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Settings {
@@ -76,7 +78,8 @@ impl Settings {
         (settings.text() == text).then_some(settings)
     }
 
-    /// What is missing or damaged is no consent.
+    /// What is missing or damaged is no consent. Another window may be replacing the file at this
+    /// moment, and then Windows refuses to open it: tries a few times.
     fn read(file: &Path) -> Self {
         let read = || -> io::Result<String> {
             let mut text = String::new();
@@ -87,10 +90,16 @@ impl Settings {
             }
             Ok(text)
         };
-        read()
-            .ok()
-            .and_then(|text| Self::parse(&text))
-            .unwrap_or_default()
+        for _ in 0..READ_ATTEMPTS {
+            match read() {
+                Ok(text) => return Self::parse(&text).unwrap_or_default(),
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                    thread::sleep(READ_PAUSE);
+                }
+                Err(_) => break,
+            }
+        }
+        Self::default()
     }
 
     /// Written aside, flushed and put in place in one step.
@@ -212,8 +221,13 @@ pub struct SignatureUpdateRuntime {
 
 #[derive(Default)]
 struct State {
-    /// The settings file and its content, once it has been read.
-    loaded: Option<(PathBuf, Settings)>,
+    /// The settings file. Its content is read anew for every step: another window of the program
+    /// may have changed it.
+    file: Option<PathBuf>,
+    /// Withdrawn here, but the file could not be written. Counts until a new consent is given.
+    withdrawn: bool,
+    /// The same for automatic checks that were switched off here.
+    switched_off: bool,
     last_attempt: Option<Duration>,
 }
 
@@ -246,17 +260,21 @@ impl SignatureUpdateRuntime {
             return Err(SignatureUpdateError::NotAvailable);
         }
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let (file, settings) = match &state.loaded {
-            Some(loaded) => loaded.clone(),
+        let file = match &state.file {
+            Some(file) => file.clone(),
             None => {
                 let file = root()
                     .map_err(|_| SignatureUpdateError::SettingsUnavailable)?
                     .join(SETTINGS_FILE);
-                let settings = Settings::read(&file);
-                state.loaded = Some((file.clone(), settings));
-                (file, settings)
+                state.file = Some(file.clone());
+                file
             }
         };
+        let mut settings = Settings::read(&file);
+        if state.withdrawn {
+            settings.consent = None;
+        }
+        settings.automatic &= !state.switched_off;
         Ok((state, file, settings))
     }
 
@@ -295,7 +313,7 @@ impl SignatureUpdateRuntime {
         settings
             .write(&file)
             .map_err(|_| SignatureUpdateError::SettingsNotSaved)?;
-        state.loaded = Some((file, settings));
+        state.withdrawn = false;
         Ok(())
     }
 
@@ -311,10 +329,10 @@ impl SignatureUpdateRuntime {
             consent: None,
             ..settings
         };
-        state.loaded = Some((file.clone(), settings));
         let stopped = agent.stop();
         // Without the file there is no consent either.
-        if settings.write(&file).is_err() && fs::remove_file(&file).is_err() {
+        state.withdrawn = settings.write(&file).is_err() && fs::remove_file(&file).is_err();
+        if state.withdrawn {
             return Err(SignatureUpdateError::SettingsNotSaved);
         }
         stopped
@@ -334,7 +352,7 @@ impl SignatureUpdateRuntime {
         };
         let written = settings.write(&file);
         if written.is_ok() || !automatic {
-            state.loaded = Some((file, settings));
+            state.switched_off = written.is_err();
         }
         written.map_err(|_| SignatureUpdateError::SettingsNotSaved)
     }
@@ -359,7 +377,9 @@ impl SignatureUpdateRuntime {
         agent.start().ok_or(SignatureUpdateError::AgentUnavailable)
     }
 
-    /// Starts a check when one is due. `true` when the Agent was asked to.
+    /// Starts a check when one is due. `true` when the Agent was asked to. Without a consent that
+    /// counts it ends an update of this window instead: the consent may have been withdrawn in
+    /// another one.
     fn look(
         &self,
         root: impl FnOnce() -> Result<PathBuf, String>,
@@ -369,8 +389,19 @@ impl SignatureUpdateRuntime {
         let Ok((mut state, _, settings)) = self.open(root) else {
             return false;
         };
-        let due = settings.consent_counts()
-            && settings.automatic
+        if !settings.consent_counts() {
+            let runs = agent.signatures().is_some_and(|signatures| {
+                !matches!(
+                    signatures.activity,
+                    SignatureActivity::Idle | SignatureActivity::GoingBack
+                )
+            });
+            if runs {
+                agent.stop();
+            }
+            return false;
+        }
+        let due = settings.automatic
             && agent.signatures().is_some_and(|signatures| {
                 automatic_check_is_due(&signatures, state.last_attempt, now)
             });
@@ -733,6 +764,73 @@ mod tests {
             updates.withdraw_consent(root, &agent),
             Err(SignatureUpdateError::AgentUnavailable)
         );
+    }
+
+    /// Two windows of the program share the settings but not their memory.
+    #[test]
+    fn a_consent_withdrawn_in_another_window_counts_here_too() {
+        let folder = Folder::new();
+        let root = || folder.root();
+        let agent = FakeAgent::new(idle());
+        let (here, there) = (
+            SignatureUpdateRuntime::new(true),
+            SignatureUpdateRuntime::new(true),
+        );
+        here.give_consent(root, CONSENT_TEXT_VERSION).unwrap();
+        assert!(here.look(root, &agent, at(0)));
+        there
+            .withdraw_consent(root, &FakeAgent::new(idle()))
+            .unwrap();
+
+        // The update that runs here ends with the next regular look.
+        for (activity, stops) in [
+            (SignatureActivity::Idle, 0),
+            (SignatureActivity::GoingBack, 0),
+            (SignatureActivity::Downloading, 1),
+            (SignatureActivity::Verifying, 2),
+        ] {
+            *agent.signatures.borrow_mut() = Some(SignatureHealth { activity, ..idle() });
+            assert!(!here.look(root, &agent, at(10)));
+            assert_eq!(agent.stops.get(), stops, "{activity:?}");
+        }
+        *agent.signatures.borrow_mut() = Some(idle());
+        assert_eq!(
+            here.check_now(root, &agent, at(10)).unwrap().answer,
+            SignatureCheckAnswer::NotAgreed
+        );
+        // Another setting does not bring the consent back.
+        here.set_automatic(root, false).unwrap();
+        assert_eq!(folder.consent(), SignatureConsentState::NotGiven);
+        assert_eq!(agent.starts.get(), 1);
+
+        // Given again there, it counts here as well.
+        there.give_consent(root, CONSENT_TEXT_VERSION).unwrap();
+        let status = here.status(root, &agent).unwrap();
+        assert_eq!(status.consent, SignatureConsentState::Given);
+        assert!(!status.automatic_checks);
+    }
+
+    /// The file still holds the consent, but this window knows better.
+    #[test]
+    fn a_withdrawal_that_was_not_written_wins_until_a_new_consent() {
+        let folder = Folder::new();
+        let root = || folder.root();
+        let agent = FakeAgent::new(idle());
+        let updates = SignatureUpdateRuntime::new(true);
+        updates.give_consent(root, CONSENT_TEXT_VERSION).unwrap();
+        let given = fs::read(folder.file()).unwrap();
+        fs::remove_file(folder.file()).unwrap();
+        fs::create_dir_all(folder.file().join("x")).unwrap();
+        updates.withdraw_consent(root, &agent).unwrap_err();
+        fs::remove_dir_all(folder.file()).unwrap();
+        fs::write(folder.file(), given).unwrap();
+        assert!(!updates.look(root, &agent, at(0)));
+        assert_eq!(
+            updates.check_now(root, &agent, at(0)).unwrap().answer,
+            SignatureCheckAnswer::NotAgreed
+        );
+        updates.give_consent(root, CONSENT_TEXT_VERSION).unwrap();
+        assert!(updates.look(root, &agent, at(0)));
     }
 
     #[test]

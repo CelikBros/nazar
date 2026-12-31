@@ -10,12 +10,14 @@ use nazar_engine::clamav::{
     ENGINE_DIR_SETTING, SIGNATURE_DIR_SETTING, STORE_DIR_SETTING, TEMP_DIR_SETTING,
 };
 use nazar_protocol::{
-    AgentResponse, ContentEngineState, CoverageCounts, CoverageIssueCode, CoverageSource, EngineId,
-    EngineStatus, ErrorCode, OverallCoverage, SignatureActivity, SignatureUpdates,
+    AgentResponse, ContentEngineState, CoverageCounts, CoverageIssueCode, CoverageSource,
+    END_WITH_INPUT_ARGUMENT, EngineId, EngineStatus, ErrorCode, OverallCoverage, SignatureActivity,
+    SignatureUpdates,
 };
 use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 use zips::{item, parts, zip};
 
@@ -33,6 +35,42 @@ fn without_settings_the_engine_is_not_configured() {
     let agent = Agent::start(&[]);
     assert_eq!(agent.first_health.state, ContentEngineState::NotConfigured);
     assert_eq!(agent.log(), "");
+}
+
+/// The desktop holds the other end; the system closes it however the desktop ends.
+#[test]
+fn the_program_ends_with_its_input_only_when_told_to() {
+    let start = |watch: &[&str]| {
+        let endpoint = format!("nazar-input-test-{}-{}", std::process::id(), watch.len());
+        std::process::Command::new(env!("CARGO_BIN_EXE_nazar-agent"))
+            .args(watch)
+            .args(["serve", &endpoint, &"a".repeat(64)])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let mut watching = start(&[END_WITH_INPUT_ARGUMENT]);
+    let mut other = start(&[]);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(watching.try_wait().unwrap().is_none());
+    drop((watching.stdin.take(), other.stdin.take()));
+    let limit = Instant::now() + Duration::from_secs(5);
+    let ended = loop {
+        let ended = watching.try_wait().unwrap();
+        if ended.is_some() || Instant::now() > limit {
+            break ended;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let still_there = other.try_wait().unwrap().is_none();
+    for mut agent in [watching, other] {
+        let _ = agent.kill();
+        let _ = agent.wait();
+    }
+    assert!(ended.is_some_and(|status| status.success()), "{ended:?}");
+    assert!(still_there);
 }
 
 #[test]

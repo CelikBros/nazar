@@ -8,7 +8,7 @@
 //! ```text
 //! store.lock              held by the one update that may run, also across Agents
 //! active                  which generation is used
-//! state                   highest versions, times, last failure, own wait, refused generations
+//! state                   highest versions, times, last failure, pauses, refused generations
 //! freshclam.dat           identifier and wait time of the updater
 //! locks/ID.lock           held shared by every scan that uses the generation
 //! generations/ID/         mark, record (names, sizes, SHA-256, versions) and db/
@@ -23,6 +23,7 @@ compile_error!("test-local-source is for tests only / yalnız testler içindir")
 
 mod files;
 mod generation;
+mod pauses;
 mod run;
 mod store;
 #[cfg(test)]
@@ -111,16 +112,46 @@ pub struct CurrentGeneration {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoreStatus {
     pub current: Option<CurrentGeneration>,
-    /// When it was last proved that nothing newer was offered than what is active.
+    /// When it was last proved that nothing newer was offered than what is active. A proof for
+    /// other signatures, such as those that were left on the way back, does not count.
     pub last_proven_check: Option<SystemTime>,
     /// When a generation was last activated by an update.
     pub last_success: Option<SystemTime>,
     pub last_failure: Option<(UpdateFailure, SystemTime)>,
-    /// No update is started before this time.
-    pub wait_until: Option<SystemTime>,
-    pub clock_problem: Option<ClockProblem>,
+    pauses: pauses::Pauses,
+    /// The latest time the store has recorded, whatever it belongs to.
+    latest_record: Option<u64>,
     /// What this instance had to repair or could not do since it was opened.
     pub notices: Vec<StoreNotice>,
+}
+
+impl StoreStatus {
+    /// No update is started before this time. Counted from `now`, so that a clock that was set
+    /// back cannot stop updates for long; that is why the answer is remembered.
+    pub fn wait_until(&mut self, now: SystemTime) -> Option<SystemTime> {
+        let now = store::to_seconds(now);
+        self.pauses.settle(now);
+        self.pauses.until(now).and_then(store::from_seconds)
+    }
+
+    pub fn clock_problem(&self, now: SystemTime) -> Option<ClockProblem> {
+        let newest_build = self
+            .current
+            .iter()
+            .flat_map(|current| &current.databases)
+            .map(|database| database.built)
+            .max();
+        if newest_build.is_some_and(|built| now < built) {
+            Some(ClockProblem::BeforeBuildDate)
+        } else if self
+            .latest_record
+            .is_some_and(|time| store::to_seconds(now) < time)
+        {
+            Some(ClockProblem::RanBackwards)
+        } else {
+            None
+        }
+    }
 }
 
 /// Times and ages are not to be trusted. Updates still run, because no version is compared by time.

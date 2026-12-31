@@ -135,11 +135,11 @@ text, path, address, or identifier. Fields without a value are `null`.
 | `updates` | `available`, or why not: `checking`, `engine_not_configured`, `engine_unavailable`, `developer_folder`, `updater_missing`, `store_unavailable` |
 | `activity` | `idle`, `checking`, `downloading`, `waiting_for_scan`, `verifying`, `activating`, `going_back` |
 | `generation`, `databases[]` | The active generation and, for `main`, `daily`, and `bytecode`, `version` and `builtAt`; at most three |
-| `lastProvenCheck` | When it was last proved that nothing newer was offered |
+| `lastProvenCheck` | When it was last proved that nothing newer than the signatures in use was offered |
 | `lastSuccess` | When an update last brought new signatures |
 | `lastFailure` | `code` and `at` |
-| `waitUntil` | The server is not asked before this time |
-| `clockProblem` | `before_build_date` or `ran_backwards` |
+| `waitUntil` | The server is not asked before this time; computed for every answer |
+| `clockProblem` | `before_build_date` or `ran_backwards`, by the clock at the time of the answer |
 | `notices[]` | `fell_back`, `state_lost`, `state_not_saved`, `leftovers_remain` |
 | `lastResult` | The last update since the start of the Agent: `run`, `outcome` (`updated`, `updated_not_newest`, `already_current`, `waiting`, `failed`), `failure`, `at` |
 | `wentBack` | A scan could not load the generation: `outcome` (`previous`, `none_left`, `kept`, `failed`) and `at` |
@@ -155,8 +155,9 @@ earlier signatures, with `agent_busy`.
 
 **Health and scan.** The desktop binds a report to the engine identity it saw when it reserved the
 scan, and an update may put other signatures in place in between. The desktop therefore sends the
-generation it saw. If the answer is `signature_generation_gone`, it reads health again and asks once
-more, within the same time budget and only if nothing but the signatures has changed. A report that
+generation it saw. If that generation is gone, the Agent answers `signature_generation_gone` at once and
+looks at the engine in the background; `contentEngine.state` is `checking` until then. The desktop
+reads health until this has ended, at most 30 seconds, and asks once more, within the same time budget and only if nothing but the signatures has changed. A report that
 does not match the identity is still refused, and a cancellation in between is not lost.
 
 Agent log lines and error responses contain no scanned file paths.

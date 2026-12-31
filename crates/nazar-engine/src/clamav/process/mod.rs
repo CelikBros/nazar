@@ -6,9 +6,13 @@ mod unix;
 mod windows;
 
 #[cfg(unix)]
-pub(super) use unix::{EngineProcess, allow_engine_writes, free_space};
+pub(super) use unix::{
+    EngineProcess, allow_engine_writes, end_all, free_space, keep_for_this_user,
+};
 #[cfg(windows)]
-pub(super) use windows::{EngineProcess, allow_engine_writes, free_space};
+pub(super) use windows::{
+    EngineProcess, allow_engine_writes, end_all, free_space, keep_for_this_user,
+};
 
 use std::ffi::OsString;
 use std::path::Path;

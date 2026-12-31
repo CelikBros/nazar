@@ -6,7 +6,7 @@
 //! verilmişse çalışır, resmî sunucuya hiç gidilmez.
 
 use super::super::super::{ENGINE_DIR_SETTING, SIGNATURE_DIR_SETTING};
-use super::super::updater::Source;
+use super::super::updater::{Source, with_server_wait};
 use super::*;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -210,7 +210,7 @@ fn official_bytecode_is_downloaded_verified_and_then_current() {
         fs::read(root.path().join("store/freshclam.dat")).unwrap(),
         state
     );
-    assert_eq!(store.status().clock_problem, None);
+    assert_eq!(store.status().clock_problem(store.now()), None);
     let first = id(&store);
 
     // The server announces the next version, but has no patch for it.
@@ -337,6 +337,17 @@ fn the_wait_time_of_a_real_refusal_is_respected() {
             UpdateOutcome::Waiting { .. }
         ));
         assert_eq!(server.requests(), asked);
+
+        // The updater goes on with a state in which we have ended the wait, and keeps it.
+        let content = fs::read(root.path().join("store/freshclam.dat")).unwrap();
+        let ended = with_server_wait(&content, None).unwrap();
+        let root = new_root();
+        let server = Server::start(settings.official.clone(), everything());
+        let store = open_real(root.path(), &settings, server.url.clone(), BYTECODE);
+        fs::write(root.path().join("store/freshclam.dat"), &ended).unwrap();
+        assert_eq!(check(&store).outcome, NEWEST);
+        let kept = fs::read(root.path().join("store/freshclam.dat")).unwrap();
+        assert_eq!(kept, ended);
     }
 }
 

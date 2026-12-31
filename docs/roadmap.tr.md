@@ -73,10 +73,12 @@ aşama proje sahibinin "devam" kararıyla biter.
 | 7 | Klasör değişikliği takibi | Seçilen klasörün başlangıç kaydı alınır; sonraki denetimler eklenen, değişen ve silinen dosyaları gösterir | Başlangıç kaydı kullanıcının onayı olmadan hiç değişmediğinde |
 | 8 | Karantina ve geri yükleme | Yalnızca kullanıcının onayıyla yapılır | 100 zararsız dosyanın tamamı kayıpsız geri döndüğünde ve var olan hiçbir dosyanın üzerine yazılmadığında |
 
-**30 Aralık 2026 itibarıyla durum:** 0. ve 1. aşamalar bitti; 1. aşama raporundan sonra proje
-sahibi "devam" kararı verdi. 2. aşama yalnız geliştirme için sürüyor; ayrıntılar
-[tarama motorunun bağlanması](engine-integration.tr.md) belgesindedir. 3–8. aşamalar başlamadı.
-Yukarıdaki yön kararı, 1. aşamadan önce yazıldığı biçimiyle korunmuştur.
+**31 Aralık 2026 itibarıyla durum:** 0, 1 ve 2. aşamalar bitti; 2. aşama yalnız geliştirme için
+30 Aralık'ta ana dala birleştirildi, ayrıntılar
+[tarama motorunun bağlanması](engine-integration.tr.md) belgesindedir. 3. aşama sürüyor:
+güncellemeler aynı makinedeki bir sunucuyla çalışıyor; eksik olan, resmî sunucudan ilk indirme ve
+birleştirmedir. 4–8. aşamalar başlamadı. Yukarıdaki yön kararı, 1. aşamadan önce yazıldığı
+biçimiyle korunmuştur.
 
 Tarih sözü verilmez: 1. aşamanın ölçümlerinden önce verilecek her tarih tahmin olur.
 

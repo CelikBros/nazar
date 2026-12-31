@@ -168,7 +168,7 @@ overall level is then `unverified` at best.
 |---|---|---|
 | Environment, working directory, temporary directory | Clean environment; private directory per run, removed afterwards, or at the next start of the Agent if it was killed | Same |
 | Rights | Low integrity level: can read the user's files but not change them; only its scratch directory is opened for writing | Same rights as the Agent |
-| Processes | Job object with a single process, ended together with the Agent | Own process group, ended by the Agent when it stops the scan |
+| Processes | Job object with a single process, ended together with the Agent | Own process group, ended by the Agent when it stops the scan or ends itself. If the Agent is killed: on Linux ended by a parent-death signal, on macOS not |
 | Memory | At most 3 GiB | No limit |
 
 Named limits: the engine runs under the user's own account on every platform, and the
@@ -188,7 +188,8 @@ nothing is called current, checked, or updated without proof.
 
 **Where the data comes from.** Only the official program `freshclam` 1.5.5 downloads, once per
 update, from `database.clamav.net`. It asks the system's DNS for the newest versions, uses HTTPS, and
-sends its version, operating system, architecture, and a random identifier. Nazar adds nothing.
+sends its version, operating system, architecture, a random identifier that stays the same, and the
+date of the signatures present (`If-Modified-Since`). Nazar adds nothing.
 
 **The store.** Every set of signatures is a *generation* in a directory of its own, with a record of
 names, sizes, and SHA-256. A small file, `active`, names the one that is used. One earlier generation
@@ -199,7 +200,8 @@ is kept. A scan holds its generation by a lock: it is neither changed nor remove
 1. Take the store's lock; only one update runs, also with two Agents. Remove what killed runs left:
    only directories with Nazar's own mark, without following links.
 2. Respect a wait time: the one the server gave, or Nazar's own of 4 hours after a refusal without
-   such a time or a missing patch. Then nothing is started.
+   such a time or a missing patch. Then nothing is started. "The clock" below says what a wrong clock
+   does to it.
 3. Check the updater's 15 pinned files and 1 GiB of free disk space.
 4. Copy the active generation to a staging directory and compare it with its record on the way.
 5. Run the updater on the copy. Its state file with the identifier and the wait time is kept outside
@@ -223,11 +225,14 @@ resolved, connection failed, refused by the server, unexpected answer, patch mis
 unverifiable data, lower version, content refused before, not enough space, cancelled, timed out,
 updater files missing or altered, scanner could not verify, another update running, store failed,
 unknown. None of them contains the identifier, an address, or a path. "Last check" is set only when it
-is proved that the server offered nothing newer.
+is proved that the server offered nothing newer, and belongs to the signatures in use: after a way back
+there is none until the next proof.
 
 **Way back.** If the scanner cannot load the active generation, the Agent has the store go back in
 the background. Only the scanner's own message that it could not load a signature file, or signatures
-that turn out to be empty, lead to this; a crash, a timeout, or a lack of memory does not. The store
+that turn out to be empty, lead to this; a crash, a timeout, or a lack of memory does not, neither in a
+scan nor while the store verifies a generation. The messages are `Can't verify database integrity`,
+`Broken or not a CVD file`, and `Malformed database`, as a whole line and with exit code 2. The store
 verifies the previous generation with the scanner, switches to it, and never activates the
 content of the failed one again. If no other works, the failed one is tried once more; if it fails
 again, the store is empty and the next update starts from nothing.
@@ -236,16 +241,29 @@ again, the store is empty and the next update starts from nothing.
 
 - A scan holds its generation from start to end. An update never changes it, and the next scan uses the
   new one without a restart of the Agent.
-- The verification needs about 1 GB of memory and starts only when no scan is running.
+- The verification needs about 1 GB of memory. It waits for the scans that were running when it became
+  ready, not for later ones; otherwise scans that overlap could hold it off for ever.
 - A scan that starts during the verification does not wait. Both run side by side, like two scans.
 - Health, cancel, and scan requests never wait for an update. If the desktop closes the Agent or the
   Agent is killed, the updater ends with it (not on macOS, see below).
+- If the wanted generation is gone, the Agent says so at once and looks at the engine in the background.
+  The desktop repeats the scan once when that is done. It waits at most 30 seconds for it, within the
+  time budget of the scan, and can be cancelled meanwhile.
+
+**A desktop that was killed.** The desktop holds the write end of the Agent's standard input and
+writes nothing to it. The system closes it when the desktop ends in any way, also before the first
+connection. The Agent then ends its scanner and updater, and itself. No process number is used, so a
+reused one cannot deceive it. An Agent started by hand does this only with `--end-with-input`.
 
 **Consent and schedule.** The desktop's own code decides, not the web page. Without consent to the
 present text it does not ask the Agent, and the Agent refuses a request that does not say that the person
 has agreed. Consent and the switch for automatic checks are in a small file, `settings`, in the
 application data folder; a missing or damaged file counts as no consent. Withdrawing the consent cancels
-a running update; an Agent that does not confirm this is stopped.
+a running update; an Agent that does not confirm this is stopped, and the desktop reports success only
+when it is really gone. The file is read again before every decision, so that a withdrawal in another
+window counts here, too. An update that already runs in another window is stopped at that window's next
+look, up to a minute later. A withdrawal that could not be written counts in its window until a new
+consent.
 
 **Screens.** Updates have one place, the first pane of the Security page; the home and scan pages show
 the date and age of the signatures and lead there. A window of its own asks for the consent; the
@@ -278,8 +296,11 @@ after a restart of the program an automatic check may follow.
 
 **The clock.** Versions are never compared by time, so a wrong clock does not stop updates by itself.
 The status says when the clock is earlier than the build date of the signatures or than a recorded
-time. Nazar's own wait never lasts longer than 4 hours from now. A wait time from the server is
-obeyed as given: if it was received while the clock was far ahead, updates wait until that date.
+time. Nazar's own wait never lasts longer than 4 hours from now. A wait time from the server is never
+shortened. If the clock is later found to be earlier than the moment at which the wait was noticed,
+nobody knows how much of it has passed: it then lasts its full length from that moment, not until the
+date that the wrong clock gave. If the Agent is killed before it has saved such a wait and the clock is
+corrected before the next start, that date counts all the same.
 
 **The updater process**
 
@@ -301,7 +322,10 @@ program; there is no pinned manifest for these systems, so no update can run the
 - If a mirror consistently claims an old version to be the newest, "already current" is wrong. The build
   date shows this.
 - The checksums in the store show damage, not a deliberate change by a program of the same user.
-- The free disk space is checked before the start only.
+- The free disk space is checked before the start only. An updater that has more than 1 GiB in its
+  staging directory, as with an answer without an end, is stopped.
+- The updater follows a redirection of the server to another address, which then learns the same as the
+  server. What comes from there has to pass the same verification.
 - The switch survives the end of a process at every step; a power failure has not been tried.
 
 ## Configuration
@@ -313,7 +337,7 @@ The Agent reads absolute directories from its own environment:
 | `NAZAR_CLAMAV_ENGINE_DIR` | Program files that match the pinned manifest |
 | `NAZAR_CLAMAV_DB_DIR` | Signature files of the developer. They come before the store, and updates are then off |
 | `NAZAR_CLAMAV_STORE_DIR` | Signature store, made by the Agent when needed. The desktop sets it |
-| `NAZAR_CLAMAV_TEMP_DIR` | Existing directory for temporary files; on Windows the user needs full control of it, as below the user's profile |
+| `NAZAR_CLAMAV_TEMP_DIR` | Existing directory for temporary files, in which the user may make folders. On Windows the Agent gives only its own new folder in it to the user, the administrators, and the system; nothing else is changed |
 
 The engine needs its program files, the temporary directory, and one of the two signature
 directories. Without any of them, or with the store alone, it is `not_configured`; with only some it is
@@ -344,10 +368,10 @@ and answers every update command with `not_available`.
   for the first time; if that happens during the scan, the file counts as changed.
 - **Findings per file.** At most 64 findings of the engine are kept for one file. More of them set
   `reportTruncated`, and the scan is `incomplete`.
-- **Leftovers.** Only run directories that carry the Agent's own lock file are removed at the
-  start, and only if that lock is free. Directories left by builds before this rule stay.
-- **Unix, to be done before stage 5.** An engine outlives an Agent that is killed there, because no
-  Job object ends it. A file name that contains `": "` can make a result line ambiguous there; an
+- **Leftovers.** Only run directories (`nazar-run-…`) that carry the Agent's own lock file are removed at
+  the start, and only if that lock is free, or empty ones, left by an Agent killed while it made one. Directories left by builds before this rule stay.
+- **Unix, to be done before stage 5.** On macOS an engine outlives an Agent that is killed, because
+  nothing there ends it. A file name that contains `": "` can make a result line ambiguous there; an
   ambiguous line counts as unknown and makes the run incomplete, but whether every such name is
   covered has not been examined.
 - **Names inside archives** are not shown. The engine prints them unescaped, so a hostile name
@@ -371,7 +395,9 @@ and answers every update command with `not_available`.
   without debug assertions fails with it, it accepts only `127.0.0.1`, and no setting can choose it.
 - **Agent.** Tests cover the classes, the overall level, the report limits, timeout, and
   cancellation. For updates they run the Agent as a process of its own and ask it over IPC: start,
-  cancel, progress, scans in every phase, a lost generation, the way back, and a killed Agent.
+  cancel, progress, scans in every phase, a lost generation, the way back, an Agent or a desktop killed
+  in every phase, a store changed by hand, two Agents on one store, a wrong clock, twenty updates in a
+  row, and, with the real programs, a faulty server.
 - **Desktop.** Tests cover the consent file, the schedule with a clock that can be set, the single
   repetition of a scan, and the release channels.
 - **Real engine.** These tests use harmless files and signatures of our own; some also load the

@@ -69,7 +69,8 @@ fn signature_files() -> Vec<PathBuf> {
 /// Loads the signatures like the real one, as far as the update tests need it: official files
 /// count what their header says and must not contain `broken`; rules are looked for in the files.
 /// `broken` is another word when the scenario names one, as after a change in the scanner.
-/// A file of the same name as a listed one in `hold` beside the engine directory lets it wait.
+/// A file of the same name as a listed one in `hold` beside the engine directory lets it wait;
+/// `version` there holds the answer to `--version`.
 fn scan_with_signatures(files: &[&str], broken: &str) -> ! {
     let engine = std::env::current_exe().unwrap_or_else(|_| exit(41));
     let hold = engine.parent().unwrap().with_file_name("hold");
@@ -85,7 +86,11 @@ fn scan_with_signatures(files: &[&str], broken: &str) -> ! {
         let text = String::from_utf8_lossy(&content);
         match path.extension().and_then(|extension| extension.to_str()) {
             Some("cvd" | "cld") if text.contains(broken) => {
-                say("LibClamAV Error: Can't load x: Can't verify database integrity");
+                // The library writes to the error output, which nobody reads; the program itself
+                // repeats the reason alone.
+                eprintln!("LibClamAV Error: Can't load x: Malformed database");
+                say("ERROR: Malformed database");
+                summary_of(signatures);
                 exit(2);
             }
             Some("cvd" | "cld") => {
@@ -136,6 +141,15 @@ fn main() {
     let scenario = scenario.trim();
 
     if std::env::args().any(|argument| argument == "--version") {
+        while program
+            .parent()
+            .unwrap()
+            .with_file_name("hold")
+            .join("version")
+            .exists()
+        {
+            sleep(Duration::from_millis(10));
+        }
         match scenario {
             "wrong-version" => say("ClamAV 1.5.4/28226/Wed Dec 30 06:25:00 2026"),
             "silent-version" => hang(),

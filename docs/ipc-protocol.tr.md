@@ -136,11 +136,11 @@ serbest metin, yol, adres veya kimlik bulunmaz. Değeri olmayan alan `null` olur
 | `updates` | `available` veya neden yapılamadığı: `checking`, `engine_not_configured`, `engine_unavailable`, `developer_folder`, `updater_missing`, `store_unavailable` |
 | `activity` | `idle`, `checking`, `downloading`, `waiting_for_scan`, `verifying`, `activating`, `going_back` |
 | `generation`, `databases[]` | Etkin kuşak ve `main`, `daily`, `bytecode` için `version` ile `builtAt`; en çok üç tane |
-| `lastProvenCheck` | Daha yenisinin sunulmadığı en son ne zaman kanıtlandı |
+| `lastProvenCheck` | Kullanılan imzalardan daha yenisinin sunulmadığı en son ne zaman kanıtlandı |
 | `lastSuccess` | Bir güncelleme en son ne zaman yeni imza getirdi |
 | `lastFailure` | `code` ve `at` |
-| `waitUntil` | Sunucuya bu zamandan önce sorulmaz |
-| `clockProblem` | `before_build_date` veya `ran_backwards` |
+| `waitUntil` | Sunucuya bu zamandan önce sorulmaz; her yanıtta yeniden hesaplanır |
+| `clockProblem` | Yanıt anındaki saate göre `before_build_date` veya `ran_backwards` |
 | `notices[]` | `fell_back`, `state_lost`, `state_not_saved`, `leftovers_remain` |
 | `lastResult` | Agent başladığından beri biten son güncelleme: `run`, `outcome` (`updated`, `updated_not_newest`, `already_current`, `waiting`, `failed`), `failure`, `at` |
 | `wentBack` | Bir tarama kuşağı yükleyemedi: `outcome` (`previous`, `none_left`, `kept`, `failed`) ve `at` |
@@ -156,7 +156,9 @@ dönerken gelirse `agent_busy` yanıtını alır.
 
 **Sağlık bilgisi ve tarama.** Masaüstü, raporu taramayı ayırırken gördüğü motor kimliğine bağlar;
 arada bir güncelleme başka imzaları yerine koyabilir. Bu yüzden masaüstü gördüğü kuşağı da gönderir.
-Yanıt `signature_generation_gone` ise sağlık bilgisini yeniden okur ve bir kez daha ister; bunu aynı süre
+O kuşak artık yoksa Agent hemen `signature_generation_gone` yanıtını verir ve motora arka planda bakar;
+bu sürede `contentEngine.state` değeri `checking` olur. Masaüstü bu bitene kadar, en çok 30 saniye, sağlık
+bilgisini okur ve bir kez daha ister; bunu aynı süre
 bütçesi içinde ve yalnız imzalardan başka hiçbir şey değişmemişse yapar. Kimliğe uymayan rapor yine
 reddedilir ve arada verilen iptal kaybolmaz.
 

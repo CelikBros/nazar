@@ -65,8 +65,8 @@ that can fail or be taken over. How the controls work is described in
   `Zone.Identifier` stream, or an archive inside another file whose header was altered.
 - On Windows a program can also restore the change time of a file it has exchanged in place; this
   is not noticed.
-- On Linux and macOS the engine outlives an Agent that is killed, and a file name containing `": "`
-  can make a result line ambiguous. Both are to be settled before the engine is used there.
+- On macOS the engine outlives an Agent that is killed, and on Linux and macOS a file name containing
+  `": "` can make a result line ambiguous. Both are to be settled before the engine is used there.
 
 ## Signature updater
 
@@ -86,7 +86,10 @@ the first program of Nazar that needs the network, and it has more rights than t
 - It trusts every root certificate in the Windows store, also those that other programs have added. Such
   a program can read the connection. It cannot forge databases, because these are signed by their publisher.
 - It leaves the device with: a DNS query, the IP address, and its version, operating system, architecture,
-  and a random identifier that stays the same. No file names, hashes, or results.
+  a random identifier that stays the same, and the date of the signatures present
+  (`If-Modified-Since`). No file names, hashes, or results. If the server redirects it, the other address
+  learns the same.
+- Consent that is withdrawn in one window stops an update that runs in another window up to a minute later.
 - The store belongs to the user. Its checksums and its highest versions do not protect against a process
   of the same user that changes them deliberately. The limits of the next section apply here, too.
 - A server that keeps claiming an old version to be the newest can hold updates back unnoticed; only the

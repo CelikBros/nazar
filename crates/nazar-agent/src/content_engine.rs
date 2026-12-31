@@ -23,10 +23,10 @@ use nazar_protocol::{
     ContentEngineHealth, ContentEngineIdentity, ContentEngineState, EngineId, ErrorCode,
     SignatureHealth, SignatureSourceResponse, SignatureUpdateStartedResponse, SignatureUpdates,
 };
+use std::collections::BTreeSet;
 use std::fmt;
 use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -47,8 +47,38 @@ pub(crate) struct ContentEngine {
     limits: EngineLimits,
     check: Arc<Check>,
     log: LogSink,
-    /// Scans that have begun and not ended.
-    scans: Arc<AtomicUsize>,
+    scans: Arc<Scans>,
+}
+
+/// Scans that have begun and not ended, numbered in the order of their beginning.
+#[derive(Default)]
+pub(crate) struct Scans(Mutex<(u64, BTreeSet<u64>)>);
+
+impl Scans {
+    fn lock(&self) -> MutexGuard<'_, (u64, BTreeSet<u64>)> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn begin(&self) -> u64 {
+        let (next, running) = &mut *self.lock();
+        let number = *next;
+        *next += 1;
+        running.insert(number);
+        number
+    }
+
+    fn end(&self, number: u64) {
+        self.lock().1.remove(&number);
+    }
+
+    /// The number the next scan will have.
+    pub(crate) fn next(&self) -> u64 {
+        self.lock().0
+    }
+
+    pub(crate) fn ended_before(&self, number: u64) -> bool {
+        self.lock().1.first().is_none_or(|oldest| *oldest >= number)
+    }
 }
 
 #[derive(Clone)]
@@ -64,7 +94,8 @@ enum Source {
 pub(crate) struct ScanHold {
     expected: Option<u64>,
     generation: OnceLock<GenerationGuard>,
-    scans: Arc<AtomicUsize>,
+    number: u64,
+    scans: Arc<Scans>,
 }
 
 impl ScanHold {
@@ -75,7 +106,7 @@ impl ScanHold {
 
 impl Drop for ScanHold {
     fn drop(&mut self) {
-        self.scans.fetch_sub(1, Ordering::SeqCst);
+        self.scans.end(self.number);
     }
 }
 
@@ -186,7 +217,7 @@ impl ContentEngine {
     /// As [`Self::start`] with the signatures of the store, which is opened in the background.
     pub(crate) fn with_store(config: StoreConfig, open: OpenStore, log: LogSink) -> Self {
         let check = Arc::new(Check::new(CheckState::Checking));
-        let scans = Arc::default();
+        let scans = Arc::<Scans>::default();
         let limits = engine_limits(&config.scanner_limits);
         let signatures = Arc::new(Signatures::new(
             config,
@@ -283,10 +314,10 @@ impl ContentEngine {
     /// Called at the start of a scan: takes the generation it will use. While the engine is still
     /// being checked that has to wait until [`Self::wait_until_checked`].
     pub(crate) fn hold(&self, expected: Option<u64>) -> Result<ScanHold, ErrorCode> {
-        self.scans.fetch_add(1, Ordering::SeqCst);
         let hold = ScanHold {
             expected,
             generation: OnceLock::new(),
+            number: self.scans.begin(),
             scans: Arc::clone(&self.scans),
         };
         let checking = matches!(&*self.check.lock(), CheckState::Checking);
@@ -361,6 +392,18 @@ impl Check {
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, CheckState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Back to `checking` when health names this generation; `true` when it did.
+    pub(crate) fn begin_again(&self, generation: Option<u64>) -> bool {
+        let mut state = self.lock();
+        let named = generation.is_some()
+            && matches!(&*state, CheckState::Ready(identity)
+                if identity.signature_generation == generation);
+        if named {
+            *state = CheckState::Checking;
+        }
+        named
     }
 
     pub(crate) fn finish(&self, state: CheckState) {

@@ -66,8 +66,8 @@ sürmektedir:
   akışının içeriğini ve başka bir dosyanın içinde başlığı değiştirilmiş arşivi fark etmez.
 - Windows'ta bir program, yerinde değiştirdiği dosyanın durum değişikliği zamanını da geri
   alabilir; bu fark edilmez.
-- Linux ve macOS'ta motor, zorla kapatılan Agent'tan sonra çalışmayı sürdürür; `": "` içeren bir
-  dosya adı da sonuç satırını belirsiz yapabilir. İkisi de motor orada kullanılmadan önce
+- macOS'ta motor, zorla kapatılan Agent'tan sonra çalışmayı sürdürür; Linux ve macOS'ta `": "` içeren
+  bir dosya adı da sonuç satırını belirsiz yapabilir. İkisi de motor orada kullanılmadan önce
   çözülecektir.
 
 ## İmza güncelleyicisi
@@ -87,8 +87,10 @@ anlatılır. Nazar'ın ağa gereksinim duyan ilk programıdır ve tarayıcıdan 
   çalıştırılması amaçlanmamıştır.
 - Windows deposundaki bütün kök sertifikalara güvenir; başka programların ekledikleri de buna dahildir.
   Böyle bir program bağlantıyı okuyabilir. Veritabanlarını taklit edemez; çünkü bunları yayımcıları imzalar.
-- Cihazdan şunlar çıkar: bir DNS sorgusu, IP adresi ve programın sürümü, işletim sistemi, mimari ile hep
-  aynı kalan rastgele bir kimlik. Dosya adı, hash veya sonuç çıkmaz.
+- Cihazdan şunlar çıkar: bir DNS sorgusu, IP adresi, programın sürümü, işletim sistemi, mimari, hep aynı
+  kalan rastgele bir kimlik ve eldeki imzaların tarihi (`If-Modified-Since`). Dosya adı, hash veya sonuç
+  çıkmaz. Sunucu başka bir adrese yönlendirirse o adres de aynı şeyleri öğrenir.
+- Bir pencerede geri alınan onay, başka bir pencerede süren güncellemeyi en çok bir dakika sonra durdurur.
 - Depo kullanıcıya aittir. Sağlama değerleri ve en yüksek sürüm kaydı, aynı kullanıcıya ait olup bunları
   bilerek değiştiren bir sürece karşı korumaz. Sonraki bölümdeki sınırlar burada da geçerlidir.
 - Eski bir sürümü sürekli en yeni diye gösteren bir sunucu, güncellemeleri fark edilmeden durdurabilir;

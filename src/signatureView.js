@@ -140,13 +140,9 @@ function within(time, length, now) {
   return time !== null && time <= now && now - time < length;
 }
 
-/** A proof of the last day that nothing newer existed, and that still speaks of these signatures. */
+/** A proof of the last day that nothing newer existed; the Agent names only one for these signatures. */
 export function provedCurrent(signatures, now) {
-  const { lastProvenCheck, lastFailure, clockProblem, notices } = signatures;
-  const leftSince =
-    notices.includes("fell_back") ||
-    (lastFailure?.code === "refused_generation" && lastFailure.at >= (lastProvenCheck ?? 0));
-  return !clockProblem && !leftSince && within(lastProvenCheck, DAY, now);
+  return !signatures.clockProblem && within(signatures.lastProvenCheck, DAY, now);
 }
 
 /**

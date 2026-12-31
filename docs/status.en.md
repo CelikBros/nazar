@@ -9,8 +9,10 @@ Last updated: 31 December 2026
 The project's direction was decided on 30 December 2026; the purpose, stages, and risks
 are in the [roadmap](roadmap.en.md). Stage 1, the ClamAV experiment outside the product, was
 completed on the same day, and the project owner decided to continue. Stage 2, attaching the
-engine, is in progress; what it has added so far is listed below. Everything related to ClamAV
-exists for development only: nothing of it is shipped to users, and it is not protection.
+engine, was completed and merged on the same day as well. Stage 3, signature updates, is in
+progress; it ends with the first download from the official server and the merge. What both have
+added is listed below. Everything related to ClamAV exists for development only: nothing of it is
+shipped to users, and it is not protection.
 
 ## Completed foundation
 
@@ -134,7 +136,7 @@ exists for development only: nothing of it is shipped to users, and it is not pr
 - A Vite-independent standalone desktop build command using the embedded production frontend.
 - Windows, Linux, and macOS continuous-integration jobs for formatting, sidecar preparation, Rust tests, Clippy, and the frontend build.
 
-### Added by stage 2 so far (development only)
+### Added by stage 2 (development only)
 
 Details and limits are in [scan engine integration](engine-integration.en.md).
 
@@ -168,6 +170,10 @@ Details and limits are in [scan engine integration](engine-integration.en.md).
   and state of the signatures, and start, cancel, and switch off updates in Turkish and English.
 - The home page warns about signatures older than seven days, and a scan result names the date of the
   signatures it used. Old signatures never block a scan.
+- What was broken on purpose and still works: an Agent killed in every phase of an update, servers that
+  cut, stall, refuse, redirect, or never end, signature files changed by hand, a wrong clock, two Agents
+  on one store, and twenty updates in a row. The Agent, its scanner, and its updater end with a desktop
+  that was killed.
 - The tests use a server on the same machine and the screens were checked with substituted answers; an
   update from the official server has not yet been started from the window.
 
@@ -188,7 +194,7 @@ The complete verification run of July 2026 passed: the Rust and Tauri tests, wor
 with warnings denied, the frontend production build, the interface contract, the packaged GUI
 smoke test, the PostgreSQL 18.4 migration/integration suite, the harmless acquisition CLI
 fixture, and `npm audit` (zero reported vulnerabilities). The test counts recorded then are no
-longer current, because stage 2 has added tests.
+longer current, because stages 2 and 3 have added tests.
 
 On 30 December 2026 the tests of the new crates and of the Agent passed on Windows with the GNU
 toolchain and in continuous integration on Linux and macOS. The tests with the real ClamAV run
@@ -203,7 +209,7 @@ and removed from the product build script afterward.
 
 ## Work in progress
 
-- Stage 3: a first update from the official server started from the window.
+- Stage 3: a first update from the official server started from the window, and the merge.
 - Stages 4–8, up to quarantine, have not started; their order and completion
   gates are in the [roadmap](roadmap.en.md).
 - A privileged-service-owned persistent release state that protects the package digest

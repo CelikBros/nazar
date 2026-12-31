@@ -21,7 +21,6 @@ use process::{LaunchSpec, Rights};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::Path;
-use std::time::SystemTime;
 
 const ALL_DATABASES: [&str; 3] = ["main", "daily", "bytecode"];
 const MAX_LINE_BYTES: usize = 4 * 1024;
@@ -76,12 +75,23 @@ pub(super) fn is_updater_state(content: &[u8]) -> bool {
 }
 
 /// The wait time the server asked for; it may be over.
-pub(super) fn server_wait(content: &[u8]) -> Option<SystemTime> {
+pub(super) fn server_wait(content: &[u8]) -> Option<u64> {
     if !is_updater_state(content) {
         return None;
     }
     let seconds = u64::from_le_bytes(content.get(STATE_WAIT)?.try_into().ok()?);
-    (seconds > 0).then(|| from_seconds(seconds)).flatten()
+    // More than the clock can show is not a time.
+    (seconds > 0 && from_seconds(seconds).is_some()).then_some(seconds)
+}
+
+/// The same state with another end of the wait time, or without one.
+pub(super) fn with_server_wait(content: &[u8], until: Option<u64>) -> Option<Vec<u8>> {
+    let mut content = content.to_vec();
+    if !is_updater_state(&content) {
+        return None;
+    }
+    content[STATE_WAIT].copy_from_slice(&until.unwrap_or(0).to_le_bytes());
+    Some(content)
 }
 
 /// Runs the updater on `directory` until it ends or `control` stops it.
@@ -499,7 +509,17 @@ mod tests {
         assert!(is_updater_state(&content));
         assert_eq!(server_wait(&content), None);
         content[STATE_WAIT].copy_from_slice(&1_798_611_904_u64.to_le_bytes());
-        assert_eq!(server_wait(&content), from_seconds(1_798_611_904));
+        assert_eq!(server_wait(&content), Some(1_798_611_904));
+        let changed = with_server_wait(&content, Some(5)).unwrap();
+        assert_eq!(server_wait(&changed), Some(5));
+        assert_eq!(
+            with_server_wait(&changed, Some(1_798_611_904)),
+            Some(content.clone())
+        );
+        assert_eq!(
+            server_wait(&with_server_wait(&content, None).unwrap()),
+            None
+        );
         assert_eq!(server_wait(&content[..60]), None);
         assert_eq!(server_wait(b"something else"), None);
     }

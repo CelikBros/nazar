@@ -15,8 +15,9 @@ use windows_sys::Win32::Security::Authorization::{
     SetNamedSecurityInfoW,
 };
 use windows_sys::Win32::Security::{
-    ACL, CreateRestrictedToken, CreateWellKnownSid, DISABLE_MAX_PRIVILEGE, DuplicateTokenEx,
-    GetSecurityDescriptorSacl, LABEL_SECURITY_INFORMATION, SECURITY_MAX_SID_SIZE,
+    ACL, CreateRestrictedToken, CreateWellKnownSid, DACL_SECURITY_INFORMATION,
+    DISABLE_MAX_PRIVILEGE, DuplicateTokenEx, GetSecurityDescriptorDacl, GetSecurityDescriptorSacl,
+    LABEL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_MAX_SID_SIZE,
     SID_AND_ATTRIBUTES, SecurityAnonymous, SetTokenInformation, TOKEN_ADJUST_DEFAULT,
     TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenIntegrityLevel,
     TokenPrimary, WELL_KNOWN_SID_TYPE, WinLowLabelSid, WinMediumLabelSid,
@@ -139,16 +140,37 @@ impl Drop for EngineProcess {
     }
 }
 
+/// Every program is in a job that ends with the Agent.
+pub(crate) fn end_all() {}
+
+/// Full control for the owner, the system and administrators, for nobody else, whatever the
+/// directory above allows. Without this the user may lack the right that
+/// [`allow_engine_writes`] needs. Only for an empty directory that we have just made: its owner
+/// may always set this.
+pub(crate) fn keep_for_this_user(directory: &Path) -> io::Result<()> {
+    set_security(
+        directory,
+        "D:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)",
+        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+    )
+}
+
 /// Lets a low-integrity process write into `directory`; everything else of the user stays
 /// readable but not writable for it.
 pub(crate) fn allow_engine_writes(directory: &Path) -> io::Result<()> {
-    let label = wide(OsStr::new("S:(ML;OICI;NW;;;LW)"))?;
+    set_security(directory, "S:(ML;OICI;NW;;;LW)", LABEL_SECURITY_INFORMATION)
+}
+
+/// `rights` holds one list, of the kind that `kind` names.
+fn set_security(directory: &Path, rights: &str, kind: u32) -> io::Result<()> {
+    let is_label = kind == LABEL_SECURITY_INFORMATION;
+    let rights = wide(OsStr::new(rights))?;
     let path = wide(directory.as_os_str())?;
     let mut descriptor = null_mut();
-    // SAFETY: `label` is a terminated string; the descriptor is freed below.
+    // SAFETY: `rights` is a terminated string; the descriptor is freed below.
     check(unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            label.as_ptr(),
+            rights.as_ptr(),
             SDDL_REVISION_1,
             &mut descriptor,
             null_mut(),
@@ -156,25 +178,24 @@ pub(crate) fn allow_engine_writes(directory: &Path) -> io::Result<()> {
     })?;
     let mut present = 0;
     let mut defaulted = 0;
-    let mut label_list: *mut ACL = null_mut();
-    // SAFETY: the descriptor was just made by the system; `label_list` points into it and is used
+    let mut list: *mut ACL = null_mut();
+    let read = if is_label {
+        GetSecurityDescriptorSacl
+    } else {
+        GetSecurityDescriptorDacl
+    };
+    // SAFETY: the descriptor was just made by the system; `list` points into it and is used
     // only before it is freed.
     let result = unsafe {
-        check(GetSecurityDescriptorSacl(
-            descriptor,
-            &mut present,
-            &mut label_list,
-            &mut defaulted,
-        ))
-        .and_then(|()| {
+        check(read(descriptor, &mut present, &mut list, &mut defaulted)).and_then(|()| {
             match SetNamedSecurityInfoW(
                 path.as_ptr(),
                 SE_FILE_OBJECT,
-                LABEL_SECURITY_INFORMATION,
+                kind,
                 null_mut(),
                 null_mut(),
-                null(),
-                label_list,
+                if is_label { null() } else { list },
+                if is_label { list } else { null() },
             ) {
                 0 => Ok(()),
                 code => Err(io::Error::from_raw_os_error(code.cast_signed())),

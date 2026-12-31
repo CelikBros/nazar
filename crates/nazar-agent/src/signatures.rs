@@ -5,11 +5,14 @@
 //! what it wrote down last, so health, cancel and scans never wait for an update.
 //!
 //! Scan and update: a scan holds its generation from its start to its end, whatever an update
-//! does meanwhile. The proof of a new generation, which needs about 1 GB of memory, begins only
-//! when no scan is running. A scan that starts during the proof does not wait for it: both run
-//! side by side, like two scans.
+//! does meanwhile. The proof of a new generation, which needs about 1 GB of memory, waits for the
+//! scans that were running when it became ready. A scan that starts later waits for nothing, and
+//! the proof does not wait for it either, or scans that overlap could put it off for ever: both
+//! run side by side, like two scans.
 
-use crate::content_engine::{Check, CheckState, LEFTOVERS_REMAIN, LogSink, checked_identity};
+use crate::content_engine::{
+    Check, CheckState, LEFTOVERS_REMAIN, LogSink, Scans, checked_identity,
+};
 use nazar_core::CancellationToken;
 use nazar_engine::clamav::updates::{
     ClockProblem, GenerationGuard, GenerationId, GoBackOutcome, SignatureStore, StoreConfig,
@@ -27,7 +30,6 @@ use nazar_protocol::{
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::SystemTime;
@@ -42,7 +44,7 @@ pub(crate) struct Signatures {
     store: OnceLock<SignatureStore>,
     has_updater: OnceLock<bool>,
     check: Arc<Check>,
-    scans: Arc<AtomicUsize>,
+    scans: Arc<Scans>,
     log: LogSink,
     /// What the store said last; reading it anew would touch the disk.
     status: Mutex<Option<StoreStatus>>,
@@ -80,7 +82,7 @@ impl Signatures {
     pub(crate) fn new(
         config: StoreConfig,
         check: Arc<Check>,
-        scans: Arc<AtomicUsize>,
+        scans: Arc<Scans>,
         log: LogSink,
     ) -> Self {
         Self {
@@ -191,7 +193,7 @@ impl Signatures {
     /// The generation for a scan: the expected one or none. `Ok(None)` when nothing was expected
     /// and there is no generation.
     pub(crate) fn acquire(
-        &self,
+        self: &Arc<Self>,
         expected: Option<u64>,
     ) -> Result<Option<GenerationGuard>, ErrorCode> {
         let store = self.store.get();
@@ -202,13 +204,29 @@ impl Signatures {
             .zip(GenerationId::from_number(number))
             .and_then(|(store, id)| store.acquire_exactly(id));
         if guard.is_none() {
-            // The client asks health again: that must not name the lost one once more.
-            if self.named_generation() == expected {
-                self.refresh(true);
+            // The client asks health again: that must not name the lost one once more. A look
+            // at the engine takes longer than the client waits for an answer.
+            if self.check.begin_again(expected) {
+                self.look_in_background();
             }
             return Err(ErrorCode::SignatureGenerationGone);
         }
         Ok(guard)
+    }
+
+    fn look_in_background(self: &Arc<Self>) {
+        let signatures = Arc::clone(self);
+        let look = move || {
+            if catch_unwind(AssertUnwindSafe(|| signatures.refresh(true))).is_err() {
+                signatures.check.finish(CheckState::Unavailable);
+            }
+        };
+        let started = thread::Builder::new()
+            .name("nazar-engine-check".to_owned())
+            .spawn(look);
+        if started.is_err() {
+            self.check.finish(CheckState::Unavailable);
+        }
     }
 
     fn updates(&self) -> SignatureUpdates {
@@ -274,7 +292,7 @@ impl Signatures {
     }
 
     /// For a scan that could not load this generation: returns to the previous one as soon as no
-    /// scan and no update is running.
+    /// update is running and the scans that run now have ended.
     pub(crate) fn load_failed(self: &Arc<Self>, id: GenerationId) {
         let mut work = lock(&self.work);
         match work.running.as_ref().map(|running| &running.job) {
@@ -326,7 +344,7 @@ impl Signatures {
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             self.store
                 .get()
-                .map(|store| store.check_now(stop, &mut Observer(self)).outcome)
+                .map(|store| store.check_now(stop, &mut Observer::new(self)).outcome)
         }))
         .ok()
         .flatten()
@@ -365,7 +383,11 @@ impl Signatures {
         // Only the end of the Agent stops it.
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             self.store.get().map(|store| {
-                store.go_back(failed, &CancellationToken::default(), &mut Observer(self))
+                store.go_back(
+                    failed,
+                    &CancellationToken::default(),
+                    &mut Observer::new(self),
+                )
             })
         }))
         .ok()
@@ -413,8 +435,8 @@ impl Signatures {
             health.last_result = work.last_result;
             health.went_back = work.went_back;
         }
-        let status = lock(&self.status);
-        let Some(status) = &*status else {
+        let mut status = lock(&self.status);
+        let Some(status) = &mut *status else {
             return health;
         };
         if let Some(current) = &status.current {
@@ -439,9 +461,13 @@ impl Signatures {
                 code: failure_code(failure),
                 at: seconds(at),
             });
-        let now = SystemTime::now();
-        health.wait_until = status.wait_until.filter(|until| *until > now).map(seconds);
-        health.clock_problem = status.clock_problem.map(|problem| match problem {
+        // The clock may have changed since the store was read.
+        let now = self
+            .store
+            .get()
+            .map_or_else(SystemTime::now, SignatureStore::now);
+        health.wait_until = status.wait_until(now).map(seconds);
+        health.clock_problem = status.clock_problem(now).map(|problem| match problem {
             ClockProblem::BeforeBuildDate => SignatureClockProblem::BeforeBuildDate,
             ClockProblem::RanBackwards => SignatureClockProblem::RanBackwards,
         });
@@ -472,17 +498,34 @@ impl Running {
     }
 }
 
-struct Observer<'a>(&'a Signatures);
+struct Observer<'a> {
+    signatures: &'a Signatures,
+    /// The proof waits for the scans with a lower number.
+    waits_for: Option<u64>,
+}
+
+impl<'a> Observer<'a> {
+    fn new(signatures: &'a Signatures) -> Self {
+        Self {
+            signatures,
+            waits_for: None,
+        }
+    }
+}
 
 impl UpdateObserver for Observer<'_> {
     fn phase(&mut self, phase: UpdatePhase) {
-        if let Some(running) = &mut lock(&self.0.work).running {
+        if let Some(running) = &mut lock(&self.signatures.work).running {
             running.phase = Some(phase);
         }
     }
 
     fn verification_permit(&mut self) -> Option<Box<dyn Any>> {
-        (self.0.scans.load(Ordering::SeqCst) == 0).then(|| Box::new(()) as Box<dyn Any>)
+        let scans = &self.signatures.scans;
+        let waits_for = *self.waits_for.get_or_insert_with(|| scans.next());
+        scans
+            .ended_before(waits_for)
+            .then(|| Box::new(()) as Box<dyn Any>)
     }
 }
 

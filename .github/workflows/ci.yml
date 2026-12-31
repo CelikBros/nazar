@@ -155,6 +155,9 @@ jobs:
       - name: Verify result pagination / Sonuç sayfalamasını doğrula
         run: npm run test:result-pagination
 
+      - name: Verify scan headlines / Tarama başlıklarını doğrula
+        run: npm run test:scan-headline
+
       - name: Verify signature screens / İmza ekranlarını doğrula
         run: npm run test:signature-view
 

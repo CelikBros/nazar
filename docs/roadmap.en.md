@@ -73,9 +73,10 @@ stage ends with the project owner's "continue".
 | 7 | Folder change tracking | A baseline of a chosen folder is recorded; later checks show added, changed, and deleted files | The baseline never changes without the user's approval |
 | 8 | Quarantine and restore | Done only with the user's approval | All of 100 harmless files return without loss and no existing file is overwritten |
 
-**State on 30 December 2026:** stages 0 and 1 are done; after the stage 1 report the project
-owner decided "continue". Stage 2 is in progress, for development only; see
-[scan engine integration](engine-integration.en.md). Stages 3–8 have not started. The direction
+**State on 31 December 2026:** stages 0, 1, and 2 are done; stage 2 was merged on 30 December,
+for development only, see [scan engine integration](engine-integration.en.md). Stage 3 is in
+progress: updates work against a server on the same machine; what is missing is the first
+download from the official server and the merge. Stages 4–8 have not started. The direction
 decision above is kept as it was written before stage 1.
 
 No dates are promised: any date given before stage 1's measurements would be a guess.

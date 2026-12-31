@@ -245,3 +245,34 @@ fn several_thousand_files_and_official_signatures() {
     );
     eprintln!("{:?} in {:?}", identity, report.duration);
 }
+
+/// Each of the three ways in which the pinned version says that it cannot load its signatures.
+#[test]
+fn damaged_signature_files_are_named_as_unusable() {
+    let Some(lab) = Lab::new() else { return };
+    let official = PathBuf::from(std::env::var_os(SIGNATURE_DIR_SETTING).unwrap());
+    let file = lab.file("ordinary.txt", b"ordinary text");
+    let sound = fs::read(official.join("bytecode.cvd")).unwrap();
+    let mut altered = sound.clone();
+    altered[sound.len() / 2] ^= 1;
+    for (name, content) in [
+        ("bytecode.cvd", altered.as_slice()),
+        ("bytecode.cvd", &sound[..512]),
+        ("bytecode.cld", altered.as_slice()),
+    ] {
+        let path = lab.config.signature_dir.join(name);
+        fs::write(&path, content).unwrap();
+        let (report, _) = lab.scan(vec![file.clone()]);
+        assert_eq!(
+            report.status,
+            RunStatus::Incomplete(IncompleteReason::EngineFailed(
+                EngineFailure::SignaturesNotLoaded
+            )),
+            "{name}, {} bytes",
+            content.len()
+        );
+        fs::remove_file(path).unwrap();
+    }
+    let (report, _) = lab.scan(vec![file]);
+    assert_eq!(report.status, RunStatus::Complete);
+}

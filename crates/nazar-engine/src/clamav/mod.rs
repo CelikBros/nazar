@@ -100,9 +100,8 @@ impl Default for ClamAvLimits {
 pub struct ClamAvConfig {
     pub engine_dir: PathBuf,
     pub signature_dir: PathBuf,
-    /// Existing private directory; every run makes and removes its own directory in it.
-    /// On Windows the user needs full control of it, as below the user's own profile; a folder
-    /// that merely allows changes, such as a new one below `C:\`, is refused as unavailable.
+    /// Existing private directory; every run makes and removes its own directory in it. The user
+    /// must be allowed to make directories there; a run's own one gets its rights from us.
     pub temp_dir: PathBuf,
     pub manifest: EngineManifest,
     pub limits: ClamAvLimits,
@@ -439,6 +438,13 @@ impl ScanEngine for ClamAvEngine {
     }
 }
 
+/// Ends every scanner and updater of this process at once and lets no new one start. Only for a
+/// process that is about to end itself: on Windows and Linux the system does the same, elsewhere
+/// nobody else does.
+pub fn end_all_programs() {
+    process::end_all();
+}
+
 /// Runs a program to its end or stops it when `control` says so.
 fn run_program(
     spec: &LaunchSpec<'_>,
@@ -541,7 +547,8 @@ struct RunDir {
     directory: TempDir,
 }
 
-const RUN_PREFIX: &str = "run-";
+/// Nobody else names a directory like this: an empty one is a run that was killed at its start.
+const RUN_PREFIX: &str = "nazar-run-";
 const RUN_LOCK: &str = "nazar-run.lock";
 /// Written under the lock: a directory without exactly this is not certainly ours.
 const RUN_MARK: &[u8] = b"Nazar engine run / Nazar motor calismasi\n";
@@ -549,21 +556,31 @@ const RUN_MARK: &[u8] = b"Nazar engine run / Nazar motor calismasi\n";
 impl RunDir {
     fn create(parent: &Path) -> Result<Self, IncompleteReason> {
         let unavailable = |_| IncompleteReason::EngineUnavailable(UnavailableCause::TempDirectory);
-        let directory = tempfile::Builder::new()
-            .prefix(RUN_PREFIX)
-            .tempdir_in(parent)
+        // Another Agent that starts just now may take the still empty directory for a leftover.
+        let run = (0..3)
+            .find_map(|_| match Self::create_marked(parent) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound && parent.is_dir() => None,
+                result => Some(result),
+            })
+            .unwrap_or_else(|| Err(io::ErrorKind::NotFound.into()))
             .map_err(unavailable)?;
-        let mut lock = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(directory.path().join(RUN_LOCK))
-            .map_err(unavailable)?;
-        lock.try_lock().map_err(|error| unavailable(error.into()))?;
-        lock.write_all(RUN_MARK).map_err(unavailable)?;
-        let run = Self { lock, directory };
         fs::create_dir(run.scratch()).map_err(unavailable)?;
         process::allow_engine_writes(&run.scratch()).map_err(unavailable)?;
         Ok(run)
+    }
+
+    fn create_marked(parent: &Path) -> io::Result<Self> {
+        let directory = tempfile::Builder::new()
+            .prefix(RUN_PREFIX)
+            .tempdir_in(parent)?;
+        process::keep_for_this_user(directory.path())?;
+        let mut lock = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(directory.path().join(RUN_LOCK))?;
+        lock.try_lock()?;
+        lock.write_all(RUN_MARK)?;
+        Ok(Self { lock, directory })
     }
 
     fn root(&self) -> &Path {
@@ -588,7 +605,21 @@ impl RunDir {
 /// a few times.
 fn remove_run_directory(path: &Path) -> bool {
     for _ in 0..20 {
-        match fs::remove_dir_all(path) {
+        // The lock file goes last: without it a later start would not know what remained as ours.
+        let emptied = fs::read_dir(path).and_then(|mut entries| {
+            entries.try_for_each(|entry| {
+                let entry = entry?;
+                match entry.file_type()?.is_dir() {
+                    _ if entry.file_name() == RUN_LOCK => Ok(()),
+                    true => fs::remove_dir_all(entry.path()),
+                    // On Windows a link to a directory is removed like a directory.
+                    false => {
+                        fs::remove_file(entry.path()).or_else(|_| fs::remove_dir(entry.path()))
+                    }
+                }
+            })
+        });
+        match emptied.and_then(|()| fs::remove_dir_all(path)) {
             Ok(()) => return true,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
             Err(_) => thread::sleep(Duration::from_millis(100)),
@@ -607,8 +638,14 @@ fn remove_leftovers(parent: &Path) -> bool {
     let mut removed = true;
     for entry in entries.flatten() {
         let ours = entry.file_name().to_string_lossy().starts_with(RUN_PREFIX);
-        if ours && is_abandoned_run(&entry.path()) {
+        if !ours {
+            continue;
+        }
+        if is_abandoned_run(&entry.path()) {
             removed &= remove_run_directory(&entry.path());
+        } else if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            // Only an empty one goes.
+            let _ = fs::remove_dir(entry.path());
         }
     }
     removed
@@ -855,28 +892,64 @@ mod tests {
         let living = RunDir::create(&parent).unwrap();
 
         // Looks like a run, but is not certainly one.
-        let unmarked = parent.join("run-abcdef");
+        let unmarked = parent.join(format!("{RUN_PREFIX}abcdef"));
         fs::create_dir(&unmarked).unwrap();
-        let other_mark = parent.join("run-ghijkl");
+        fs::write(unmarked.join("user.txt"), b"user").unwrap();
+        let other_mark = parent.join(format!("{RUN_PREFIX}ghijkl"));
         fs::create_dir(&other_mark).unwrap();
         fs::write(other_mark.join(RUN_LOCK), b"something else").unwrap();
+        let other_empty = parent.join("run-mine");
+        fs::create_dir(&other_empty).unwrap();
+        // The Agent was killed before it had written the mark.
+        let unborn = parent.join(format!("{RUN_PREFIX}mnopqr"));
+        fs::create_dir(&unborn).unwrap();
         let other_name = parent.join("mine");
         fs::create_dir(&other_name).unwrap();
         fs::write(other_name.join(RUN_LOCK), RUN_MARK).unwrap();
-        let file = parent.join("run-file");
+        let file = parent.join(format!("{RUN_PREFIX}file"));
         fs::write(&file, RUN_MARK).unwrap();
-        let link = parent.join("run-link");
+        let link = parent.join(format!("{RUN_PREFIX}link"));
         link_directory(&outside, &link);
 
         assert!(remove_leftovers(&parent));
         assert!(!abandoned.exists());
-        for kept in [living.root(), &unmarked, &other_mark, &other_name, &file] {
+        assert!(!unborn.exists());
+        for kept in [
+            living.root(),
+            &unmarked,
+            &other_mark,
+            &other_empty,
+            &other_name,
+            &file,
+        ] {
             assert!(kept.exists(), "{kept:?}");
         }
         assert!(fs::symlink_metadata(&link).is_ok());
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 2);
         assert!(living.remove());
         assert!(remove_leftovers(&root.path().join("missing")));
+    }
+
+    /// Another program holds a file; the directory must still be known as ours afterwards.
+    #[cfg(windows)]
+    #[test]
+    fn a_removal_that_got_stuck_is_finished_later() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let parent = tempfile::tempdir().unwrap();
+        let run = RunDir::create(parent.path()).unwrap();
+        let extracted = run.scratch().join("extracted");
+        fs::write(&extracted, b"content").unwrap();
+        // Without sharing.
+        let holder = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&extracted)
+            .unwrap();
+        let path = run.root().to_owned();
+        assert!(!run.remove());
+        drop(holder);
+        assert!(remove_leftovers(parent.path()));
+        assert!(!path.exists());
     }
 
     #[test]

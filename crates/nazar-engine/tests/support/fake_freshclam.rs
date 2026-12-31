@@ -100,6 +100,14 @@ fn main() {
                     sleep(Duration::from_millis(10));
                 }
             }
+            // As with an answer that does not end; stops by itself at 64 MiB.
+            "grow" => {
+                let mut file = fs::File::create(directory.join(words[0])).unwrap();
+                for _ in 0..64 {
+                    file.write_all(&vec![0; 1024 * 1024]).unwrap();
+                    sleep(Duration::from_millis(20));
+                }
+            }
             "hang" => loop {
                 sleep(Duration::from_secs(1));
             },

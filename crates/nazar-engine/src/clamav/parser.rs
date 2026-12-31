@@ -17,13 +17,12 @@ const MAX_FINDINGS_PER_FILE: usize = 64;
 const SUMMARY_HEADER: &[u8] = b"----------- SCAN SUMMARY -----------";
 const ENCRYPTED_PREFIX: &str = "Heuristics.Encrypted.";
 const LIMIT_PREFIX: &str = "Heuristics.Limits.Exceeded.";
-const LOAD_ERROR_PREFIX: &[u8] = b"LibClamAV Error: Can't load ";
-/// The reasons that speak about the content of a signature file; "Can't allocate memory" and the
-/// like say nothing about it.
-const LOAD_ERROR_REASONS: [&[u8]; 3] = [
-    b": Can't verify database integrity",
-    b": Broken or not a CVD file",
-    b": Malformed database",
+/// The lines that speak about the content of a signature file; "Can't allocate memory" and the like
+/// say nothing about it. Which file it was stands only in the error output, which is not read.
+const LOAD_ERRORS: [&[u8]; 3] = [
+    b"ERROR: Can't verify database integrity",
+    b"ERROR: Broken or not a CVD file",
+    b"ERROR: Malformed database",
 ];
 /// Marks names from signature files that ClamAV's publisher did not sign.
 const UNOFFICIAL_SUFFIX: &str = ".UNOFFICIAL";
@@ -160,10 +159,7 @@ impl OutputParser {
         }
         let Some((path, status)) = self.split_line(line) else {
             self.unrecognised += 1;
-            self.load_error |= line.starts_with(LOAD_ERROR_PREFIX)
-                && LOAD_ERROR_REASONS
-                    .iter()
-                    .any(|reason| line.ends_with(reason));
+            self.load_error |= LOAD_ERRORS.contains(&line);
             return;
         };
 
@@ -575,24 +571,27 @@ mod tests {
         }
     }
 
-    /// The texts are what the pinned version printed for damaged signature files.
+    /// The texts are what the pinned version printed for damaged signature files; see the test
+    /// with the real program.
     #[test]
     fn a_refused_signature_file_is_told_from_every_other_failure() {
-        let end = END.replace("Known viruses: 2", "Known viruses: 0");
-        let refused = |reason: &str| {
-            format!(
-                "LibClamAV Error: Can't load C:/x\\daily.cvd: {reason}\nLibClamAV Error: cli_loaddbdir: error loading database C:/x\\daily.cvd\nERROR: {reason}\n{end}"
-            )
-        };
+        // Some signatures may have been loaded before the damaged one.
+        let refused = |reason: &str| format!("ERROR: {reason}\n{END}");
         let not_loaded = failed(EngineFailure::SignaturesNotLoaded);
         let malformed = failed(EngineFailure::MalformedOutput);
-        for reason in ["Can't verify database integrity", "Malformed database"] {
+        for reason in [
+            "Malformed database",
+            "Can't verify database integrity",
+            "Broken or not a CVD file",
+        ] {
             let run = run(&["/a"], &refused(reason), 4096);
             assert_eq!(run.judge(2), not_loaded);
             assert_eq!(run.judge(0), malformed);
         }
-        let memory = run(&["/a"], &refused("Can't allocate memory"), 4096);
-        assert_eq!(memory.judge(2), malformed);
+        for reason in ["Can't allocate memory", "Malformed database: x"] {
+            let other = run(&["/a"], &refused(reason), 4096);
+            assert_eq!(other.judge(2), malformed);
+        }
         // Once a file has a result, the signatures had been loaded.
         let later = format!("/a: OK\n{}", refused("Malformed database"));
         assert_eq!(run(&["/a"], &later, 4096).judge(2), malformed);

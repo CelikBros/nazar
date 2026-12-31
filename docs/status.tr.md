@@ -8,9 +8,10 @@ Son güncelleme: 31 Aralık 2026
 
 Projenin yönü 30 Aralık 2026'da kararlaştırıldı; amaç, aşamalar ve riskler
 [yol haritasındadır](roadmap.tr.md). Ürünün dışında yapılan ClamAV deneyi (1. aşama) aynı gün
-tamamlandı ve proje sahibi devam kararı verdi. Motorun bağlanması (2. aşama) sürmektedir; şimdiye
-kadar ekledikleri aşağıda listelenmiştir. ClamAV ile ilgili her şey yalnız geliştirme içindir:
-hiçbir parçası kullanıcılara dağıtılmaz ve koruma değildir.
+tamamlandı ve proje sahibi devam kararı verdi. Motorun bağlanması (2. aşama) da aynı gün
+tamamlanıp ana dala birleştirildi. İmza güncellemeleri (3. aşama) sürmektedir; resmî sunucudan ilk
+indirme ve birleştirmeyle biter. İkisinin ekledikleri aşağıda listelenmiştir. ClamAV ile ilgili her
+şey yalnız geliştirme içindir: hiçbir parçası kullanıcılara dağıtılmaz ve koruma değildir.
 
 ## Tamamlanan temel
 
@@ -135,7 +136,7 @@ hiçbir parçası kullanıcılara dağıtılmaz ve koruma değildir.
 - Gömülü production arayüzünü kullanan, Vite'tan bağımsız standalone masaüstü derleme komutu.
 - Biçim, sidecar hazırlama, Rust testleri, Clippy ve arayüz derlemesi için Windows, Linux ve macOS sürekli entegrasyon işleri.
 
-### 2. aşamanın şimdiye kadar ekledikleri (yalnız geliştirme)
+### 2. aşamanın ekledikleri (yalnız geliştirme)
 
 Ayrıntılar ve sınırlar [tarama motorunun bağlanması](engine-integration.tr.md) belgesindedir.
 
@@ -170,6 +171,10 @@ Ayrıntılar ve sınırlar [tarama motorunun bağlanması](engine-integration.tr
   tarihini, yaşını ve durumunu gösterir; güncellemeyi başlatır, iptal eder ve kapatır.
 - Ana sayfa yedi günden eski imzalar için uyarır; tarama sonucu, kullandığı imzaların tarihini yazar. Eski
   imzalar taramayı hiç engellemez.
+- Bilerek bozulan ve yine de çalışanlar: güncellemenin her adımında zorla kapatılan Agent; bağlantıyı
+  kesen, susan, reddeden, başka yere yönlendiren veya hiç bitirmeyen sunucular; elle değiştirilen imza
+  dosyaları; yanlış saat; aynı depoda iki Agent ve art arda yirmi güncelleme. Agent, tarayıcısı ve
+  güncelleyicisi, zorla kapatılan masaüstüyle birlikte sona erer.
 - Testler aynı makinedeki bir sunucuyu kullanır; ekranlar yerine konmuş yanıtlarla denetlendi. Pencereden
   resmî sunucuya henüz bir güncelleme başlatılmadı.
 
@@ -189,8 +194,8 @@ kanıtlar; gerçek malware kapsamını veya uç nokta korumasını kanıtlamaz.
 Temmuz 2026'daki tam doğrulama koşusu geçmiştir: Rust ve Tauri testleri, uyarıları hata sayan
 workspace Clippy, production arayüz build'i, arayüz sözleşmesi, paketli GUI smoke testi,
 PostgreSQL 18.4 migration/entegrasyon paketi, zararsız edinim CLI fixture'ı ve `npm audit`
-(bildirilen sıfır güvenlik açığı). O gün yazılan test sayıları artık güncel değildir; çünkü 2.
-aşama yeni testler eklemiştir.
+(bildirilen sıfır güvenlik açığı). O gün yazılan test sayıları artık güncel değildir; çünkü 2. ve
+3. aşamalar yeni testler eklemiştir.
 
 30 Aralık 2026'da yeni crate'lerin ve Agent'ın testleri Windows'ta GNU araç zinciriyle, sürekli
 entegrasyonda ise Linux ve macOS üzerinde geçti. Gerçek ClamAV ile yapılan testler yalnız motorun
@@ -205,7 +210,7 @@ sonrasında ürün build scriptinden kaldırılmıştır.
 
 ## Devam eden iş
 
-- 3. aşama: pencereden başlatılan ve resmî sunucuya giden ilk güncelleme.
+- 3. aşama: pencereden başlatılan ve resmî sunucuya giden ilk güncelleme ile birleştirme.
 - Karantinaya kadar 4–8. aşamalar başlamadı; sıraları ve tamamlanma
   kapıları [yol haritasındadır](roadmap.tr.md).
 - Uçtan uca taşınan paket digest kimliğini koruyan, ayrıcalıklı servise ait kalıcı yayın

@@ -5,10 +5,10 @@ use super::super::manifest::open_guarded;
 use super::super::{UPDATER_STATE, process};
 use super::files::{self, Lines, ReadFailure};
 use super::generation::{self, Depth, GenerationId, Health, Record};
+use super::pauses::Pauses;
 use super::updater::Source;
 use super::{
-    Clock, ClockProblem, CurrentGeneration, StoreConfig, StoreError, StoreNotice, StoreStatus,
-    UpdateFailure,
+    Clock, CurrentGeneration, StoreConfig, StoreError, StoreNotice, StoreStatus, UpdateFailure,
 };
 use nazar_core::CancellationToken;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,8 +19,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-/// Our own pause after a refused or missing patch.
-pub(super) const OWN_WAIT: Duration = Duration::from_secs(4 * 60 * 60);
 const REFUSED_KEPT: usize = 32;
 
 const ACTIVE_FILE: &str = "active";
@@ -45,7 +43,8 @@ pub(super) struct Limits {
     pub time: Duration,
     /// Enforced on Windows and Linux.
     pub updater_memory: u64,
-    /// The copy, the patch directory and the new files together stay well below this.
+    /// The copy, the patch directory and the new files together stay well below this. The
+    /// updater is stopped when it writes more.
     pub free_space: u64,
 }
 
@@ -75,10 +74,11 @@ struct Memory {
 pub(super) struct State {
     /// Highest version of every database that was ever active.
     pub highest: BTreeMap<String, u32>,
-    pub last_check: Option<u64>,
+    /// The generation of which it was proved that nothing newer was offered, and when.
+    pub last_check: Option<(GenerationId, u64)>,
     pub last_success: Option<u64>,
     pub last_failure: Option<(UpdateFailure, u64)>,
-    pub own_wait: Option<u64>,
+    pub pauses: Pauses,
     /// Numbers up to this one have been used.
     pub last_id: u64,
     /// Digests of generations that failed; the latest come last.
@@ -88,13 +88,20 @@ pub(super) struct State {
 impl State {
     fn parse(lines: &Lines) -> Option<Self> {
         let mut state = Self::default();
+        let pair = |value: &str| -> Option<(u64, u64)> {
+            let (first, second) = value.split_once(' ')?;
+            Some((first.parse().ok()?, second.parse().ok()?))
+        };
         for (key, value) in lines {
             match key.as_str() {
                 "highest" => {
                     let (name, version) = value.split_once(' ')?;
                     state.highest.insert(name.to_owned(), version.parse().ok()?);
                 }
-                "last-check" => state.last_check = Some(value.parse().ok()?),
+                "last-check" => {
+                    let (id, time) = pair(value)?;
+                    state.last_check = Some((GenerationId(id), time));
+                }
                 "last-success" => state.last_success = Some(value.parse().ok()?),
                 "last-failure" => {
                     let (code, time) = value.split_once(' ')?;
@@ -102,7 +109,11 @@ impl State {
                         Some((UpdateFailure::from_code(code)?, time.parse().ok()?));
                 }
                 "last-id" => state.last_id = value.parse().ok()?,
-                "own-wait" => state.own_wait = Some(value.parse().ok()?),
+                "own-wait" => state.pauses.own = Some(value.parse().ok()?),
+                "server-wait" => {
+                    let (from, until) = pair(value).filter(|(from, until)| from < until)?;
+                    state.pauses.server.push((from, until));
+                }
                 "refused" => state.refused.push(value.clone()),
                 _ => return None,
             }
@@ -117,10 +128,15 @@ impl State {
             add("highest", format!("{name} {version}"));
         }
         add("last-id", self.last_id.to_string());
+        if let Some((id, time)) = self.last_check {
+            add("last-check", format!("{} {time}", id.0));
+        }
+        for (from, until) in &self.pauses.server {
+            add("server-wait", format!("{from} {until}"));
+        }
         for (key, time) in [
-            ("last-check", self.last_check),
             ("last-success", self.last_success),
-            ("own-wait", self.own_wait),
+            ("own-wait", self.pauses.own),
         ] {
             if let Some(time) = time {
                 add(key, time.to_string());
@@ -258,6 +274,7 @@ impl SignatureStore {
                     self.save_state(&state);
                 }
                 self.tidy();
+                self.settle_pauses(&mut state);
                 if let Some(active) = self.repair(&mut state, Depth::Content) {
                     self.remove_old(&state, active.id);
                 }
@@ -603,56 +620,64 @@ impl SignatureStore {
         }
     }
 
+    /// The time as this store sees it.
+    pub fn now(&self) -> SystemTime {
+        self.clock.now()
+    }
+
     pub fn status(&self) -> StoreStatus {
-        let state = self.load_state();
+        let mut state = self.load_state();
         let active = self.view(&state, Depth::Names).active;
-        let now = self.clock.now();
-        let recorded = [
-            state.last_check,
+        state
+            .pauses
+            .note_server(self.server_wait(), to_seconds(self.now()));
+        let latest_record = [
+            state.last_check.map(|(_, time)| time),
             state.last_success,
             state.last_failure.map(|(_, time)| time),
-        ];
-        let newest_build = active
-            .iter()
-            .flat_map(|usable| &usable.record.databases)
-            .map(|(_, _, built)| *built)
-            .max();
-        let clock_problem = if newest_build.is_some_and(|built| to_seconds(now) < built) {
-            Some(ClockProblem::BeforeBuildDate)
-        } else if recorded
-            .into_iter()
-            .flatten()
-            .any(|time| to_seconds(now) < time)
-        {
-            Some(ClockProblem::RanBackwards)
-        } else {
-            None
-        };
+        ]
+        .into_iter()
+        .flatten()
+        .max();
+        let proved = state
+            .last_check
+            .filter(|(id, _)| active.as_ref().is_some_and(|active| active.id == *id));
         StoreStatus {
             current: active.map(|usable| self.describe(&usable)),
-            last_proven_check: state.last_check.and_then(from_seconds),
+            last_proven_check: proved.and_then(|(_, time)| from_seconds(time)),
             last_success: state.last_success.and_then(from_seconds),
             last_failure: state
                 .last_failure
                 .and_then(|(failure, time)| Some((failure, from_seconds(time)?))),
-            wait_until: self.wait_until(&state, now),
-            clock_problem,
+            pauses: state.pauses,
+            latest_record,
             notices: self.memory().notices.clone(),
         }
     }
 
-    /// The later one of the server's wait time and our own, if any is still to come. Our own is
-    /// never longer than its full length from now, so that a clock that was set back does not
-    /// stop updates for long.
-    pub(super) fn wait_until(&self, state: &State, now: SystemTime) -> Option<SystemTime> {
-        let own = state
-            .own_wait
-            .and_then(from_seconds)
-            .map(|until| until.min(now + OWN_WAIT));
-        own.max(self.server_wait()).filter(|until| *until > now)
+    /// Brings the pauses to the present time and saves them, also for the updater, which keeps
+    /// the server's one itself. Returns what is still to come. Needs the store lock.
+    pub(super) fn settle_pauses(&self, state: &mut State) -> Option<SystemTime> {
+        let now = to_seconds(self.now());
+        let before = state.pauses.clone();
+        state.pauses.note_server(self.server_wait(), now);
+        state.pauses.settle(now);
+        let server = state.pauses.server.last().map(|(_, until)| *until);
+        if server != self.server_wait() {
+            // When this fails, the updater itself says that it still has to wait.
+            let _ = files::read_small(&self.path(UPDATER_STATE)).map(|content| {
+                super::updater::with_server_wait(&content, server)
+                    .map(|content| files::replace(&self.path(UPDATER_STATE), &content, || {}))
+            });
+        }
+        if state.pauses != before {
+            self.save_state(state);
+        }
+        state.pauses.until(now).and_then(from_seconds)
     }
 
-    pub(super) fn server_wait(&self) -> Option<SystemTime> {
+    /// As the updater has recorded it; it may be over.
+    pub(super) fn server_wait(&self) -> Option<u64> {
         let content = files::read_small(&self.path(UPDATER_STATE)).ok()?;
         super::updater::server_wait(&content)
     }
@@ -683,9 +708,12 @@ mod tests {
     #[test]
     fn the_state_survives_writing_and_every_damage_is_noticed() {
         let mut state = State {
-            last_check: Some(5),
+            last_check: Some((GenerationId(3), 5)),
             last_failure: Some((UpdateFailure::Offline, 7)),
-            own_wait: Some(9),
+            pauses: Pauses {
+                own: Some(9),
+                server: vec![(1, 4), (2, 5)],
+            },
             ..State::default()
         };
         state.raise_highest(&BTreeMap::from([("main".to_owned(), 63)]));

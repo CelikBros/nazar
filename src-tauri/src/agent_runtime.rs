@@ -2,9 +2,9 @@ use nazar_ipc_client::{
     AgentClient, ClientError, RESPONSE_IDLE_TIMEOUT_MS, SCAN_OPERATION_TIMEOUT_MS,
 };
 use nazar_protocol::{
-    AgentResponse, ContentEngineHealth, ContentEngineState, EngineId, EngineStatus, ErrorCode,
-    HealthResponse, MAX_SCAN_DURATION_MS, OverallCoverage, ResponseEnvelope, ScanProgressResponse,
-    ScanReportResponse, SignatureHealth,
+    AgentResponse, ContentEngineHealth, ContentEngineState, END_WITH_INPUT_ARGUMENT, EngineId,
+    EngineStatus, ErrorCode, HealthResponse, MAX_SCAN_DURATION_MS, OverallCoverage,
+    ResponseEnvelope, ScanProgressResponse, ScanReportResponse, SignatureHealth,
 };
 use serde::Serialize;
 use std::{
@@ -40,6 +40,11 @@ const CONTENT_ENGINE_SETTINGS: [&str; 4] = [
 const SIGNATURE_STORE_SETTING: &str = "NAZAR_CLAMAV_STORE_DIR";
 const AGENT_READY_ATTEMPTS: usize = 50;
 const AGENT_READY_WAIT: Duration = Duration::from_millis(50);
+
+/// How long a scan waits for the Agent's look at the engine after its signatures were gone; the
+/// engine itself has 20 seconds for its answer.
+const ENGINE_CHECK_WAIT: Duration = Duration::from_secs(30);
+const ENGINE_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 
 static SCAN_COUNTER: AtomicU64 = AtomicU64::new(1);
 static AGENT_GENERATION_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -744,7 +749,7 @@ impl AgentRuntime {
     /// ends with it.
     pub fn stop_signature_update(&self) -> bool {
         let Some(binding) = self.running_agent() else {
-            return true;
+            return self.is_gone(None);
         };
         let answered = binding
             .client
@@ -762,10 +767,19 @@ impl AgentRuntime {
                     .to_owned(),
             );
         }
-        answered
-            || self
-                .running_agent()
-                .is_none_or(|now| now.instance != binding.instance)
+        answered || self.is_gone(Some(binding.instance))
+    }
+
+    /// Whether this Agent, or without one named any Agent, has certainly ended. One that could not
+    /// be stopped may still be at work.
+    fn is_gone(&self, instance: Option<AgentInstance>) -> bool {
+        let state = self.state.lock().expect("Agent runtime lock poisoned");
+        state
+            .process
+            .iter()
+            .map(|process| process.instance)
+            .chain(state.recovery_block.iter().map(|block| block.instance))
+            .all(|known| instance.is_some_and(|instance| instance != known))
     }
 
     pub fn verify_scan_binding(&self, app: &AppHandle) -> Result<VerifiedAgentScanBinding, String> {
@@ -1064,22 +1078,30 @@ impl AgentRuntime {
                 };
                 let (outcome, expected_identity) =
                     scan_with_present_signatures(expected_identity, scan, |expected| {
-                        // A cancellation that comes from here on waits for the second scan.
-                        if !state
-                            .lock()
-                            .expect("Agent runtime lock poisoned")
-                            .scans
-                            .get_mut(&worker_scan_id)
-                            .is_some_and(ScanJob::dispatch_again)
-                        {
-                            return None;
-                        }
-                        match worker_binding.client.health().ok()?.response {
-                            AgentResponse::Health(health) => {
-                                expected.with_other_signatures(&health)
-                            }
-                            _ => None,
-                        }
+                        signatures_after_the_check(
+                            expected,
+                            scan_deadline.min(Instant::now() + ENGINE_CHECK_WAIT),
+                            // A cancellation that comes after the last look waits for the second
+                            // scan.
+                            || {
+                                state
+                                    .lock()
+                                    .expect("Agent runtime lock poisoned")
+                                    .scans
+                                    .get_mut(&worker_scan_id)
+                                    .is_some_and(ScanJob::dispatch_again)
+                            },
+                            || {
+                                let response = worker_binding.client.health().ok()?.response;
+                                // The Agent answers, so it is not to be stopped for silence.
+                                let _ = worker_deadline_sender
+                                    .send(ScanDeadlineEvent::Progress(Instant::now()));
+                                match response {
+                                    AgentResponse::Health(health) => Some(health),
+                                    _ => None,
+                                }
+                            },
+                        )
                     });
                 let _ = worker_deadline_sender
                     .send(ScanDeadlineEvent::Completed(Instant::now()));
@@ -1572,6 +1594,28 @@ fn scan_with_present_signatures(
         Some(present) => (scan(present.signature_generation()), Some(present)),
         None => (outcome, Some(expected)),
     }
+}
+
+/// What health says about the signatures once the Agent has looked at the engine again, which it
+/// does after it has lost a generation. Gives up at `limit` and when `may_go_on` says that the
+/// scan was cancelled or has ended.
+fn signatures_after_the_check(
+    expected: &VerifiedScanIdentity,
+    limit: Instant,
+    mut may_go_on: impl FnMut() -> bool,
+    mut health: impl FnMut() -> Option<HealthResponse>,
+) -> Option<VerifiedScanIdentity> {
+    while may_go_on() {
+        let health = health()?;
+        if health.content_engine.state != ContentEngineState::Checking {
+            return expected.with_other_signatures(&health);
+        }
+        if Instant::now() + ENGINE_CHECK_INTERVAL >= limit {
+            break;
+        }
+        thread::sleep(ENGINE_CHECK_INTERVAL);
+    }
+    None
 }
 
 fn scan_command_result(
@@ -2079,6 +2123,7 @@ fn spawn_agent(app: &AppHandle) -> Result<AgentProcess, AgentSpawnError> {
         .map_err(|_| "database path is not valid Unicode".to_owned())?;
     let public_key = trusted_database_public_key_hex();
     let mut arguments = vec![
+        END_WITH_INPUT_ARGUMENT.to_owned(),
         "serve".to_owned(),
         endpoint.clone(),
         token.clone(),
@@ -2162,8 +2207,8 @@ mod tests {
         cancelled_scan_start, content_engine_environment, expire_scan_and_stop_agent,
         fail_closed_cancel_after_ipc_error, finish_agent_stop, record_spawn_failure,
         remaining_duration_millis, resolve_agent_scan_response, scan_command_result,
-        scan_with_present_signatures, settle_scan_worker_outcome, timed_out_scan_result,
-        watch_scan_deadline,
+        scan_with_present_signatures, settle_scan_worker_outcome, signatures_after_the_check,
+        timed_out_scan_result, watch_scan_deadline,
     };
     use nazar_protocol::{
         ActionPolicy, AgentResponse, ContentEngineHealth, ContentEngineIdentity,
@@ -2501,6 +2546,80 @@ mod tests {
             identity.expect("an identity").signature_generation(),
             Some(5)
         );
+    }
+
+    #[test]
+    fn a_repeated_scan_waits_for_the_check_of_the_engine() {
+        let expected = verified_scan_identity();
+        let checking = || health(content_engine_health(ContentEngineState::Checking));
+        let in_a_minute = Instant::now() + Duration::from_secs(60);
+        let mut asked = 0;
+        let present = signatures_after_the_check(
+            &expected,
+            in_a_minute,
+            || true,
+            || {
+                asked += 1;
+                Some(if asked < 4 {
+                    checking()
+                } else {
+                    health_after_an_update()
+                })
+            },
+        );
+        assert_eq!(asked, 4);
+        assert_eq!(present.unwrap().signature_generation(), Some(5));
+
+        // It ends with a cancellation, with an Agent that is gone and in time.
+        let mut looks = 0;
+        let cancelled = signatures_after_the_check(
+            &expected,
+            in_a_minute,
+            || {
+                looks += 1;
+                looks < 3
+            },
+            || Some(checking()),
+        );
+        assert_eq!((cancelled, looks), (None, 3));
+        assert_eq!(
+            signatures_after_the_check(&expected, in_a_minute, || true, || None),
+            None
+        );
+        let started = Instant::now();
+        let limit = started + Duration::from_millis(300);
+        assert_eq!(
+            signatures_after_the_check(&expected, limit, || true, || Some(checking())),
+            None
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    /// Withdrawing the consent must not report an end that nobody has seen.
+    #[test]
+    fn an_update_counts_as_stopped_only_when_the_agent_is_really_gone() {
+        for (failure, stopped) in [
+            (None, true),
+            (Some("synthetic kill failure".to_owned()), false),
+        ] {
+            let runtime = AgentRuntime::default();
+            // Nobody listens at this client's endpoint.
+            runtime.state.lock().unwrap().process = Some(AgentProcess {
+                client: test_client(4_242),
+                control: Some(Box::new(RecordingProcessControl {
+                    terminated: Arc::new(AtomicBool::new(false)),
+                    failure,
+                })),
+                instance: AgentInstance {
+                    pid: 4_242,
+                    generation: 1,
+                },
+            });
+            assert_eq!(runtime.stop_signature_update(), stopped);
+            // Asked again, the answer is the same.
+            assert_eq!(runtime.stop_signature_update(), stopped);
+        }
+        assert!(AgentRuntime::default().stop_signature_update());
     }
 
     #[test]

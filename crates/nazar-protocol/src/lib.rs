@@ -3,6 +3,9 @@ use std::io::{self, BufRead, Write};
 use thiserror::Error;
 
 pub const PROTOCOL_VERSION: u16 = 7;
+/// First argument of an Agent that ends as soon as its standard input does. The desktop alone
+/// holds the other end, so this happens when the desktop ends in any way.
+pub const END_WITH_INPUT_ARGUMENT: &str = "--end-with-input";
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_REQUEST_ID_BYTES: usize = 64;
 pub const SESSION_TOKEN_HEX_BYTES: usize = 64;
