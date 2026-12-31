@@ -556,20 +556,11 @@ const RUN_MARK: &[u8] = b"Nazar engine run / Nazar motor calismasi\n";
 impl RunDir {
     fn create(parent: &Path) -> Result<Self, IncompleteReason> {
         let unavailable = |_| IncompleteReason::EngineUnavailable(UnavailableCause::TempDirectory);
-        // Another Agent that starts just now may take the still empty directory for a leftover. While
-        // it is being removed Windows denies the access.
+        // Another Agent that starts just now may take the still empty directory for a leftover. What
+        // the system says about a directory that is being removed differs, so any error counts.
         let run = (0..5)
             .find_map(|_| match Self::create_marked(parent) {
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::NotFound
-                            | io::ErrorKind::PermissionDenied
-                            | io::ErrorKind::WouldBlock
-                    ) && parent.is_dir() =>
-                {
-                    None
-                }
+                Err(_) if parent.is_dir() => None,
                 result => Some(result),
             })
             .unwrap_or_else(|| Err(io::ErrorKind::NotFound.into()))
@@ -991,14 +982,18 @@ mod tests {
                     thread::sleep(Duration::from_millis(1));
                 }
             });
-            let lost = (0..200)
-                .filter(|_| match RunDir::create(parent.path()) {
-                    Ok(run) => !run.root().join(RUN_LOCK).exists() || !run.remove(),
-                    Err(_) => true,
+            let lost: Vec<_> = (0..200)
+                .filter_map(|_| match RunDir::create(parent.path()) {
+                    Ok(run) if !run.root().join(RUN_LOCK).exists() => Some("taken".to_owned()),
+                    Ok(run) => (!run.remove()).then(|| "not removed".to_owned()),
+                    Err(reason) => Some(format!(
+                        "{reason:?}, then {:?}",
+                        RunDir::create_marked(parent.path()).err()
+                    )),
                 })
-                .count();
+                .collect();
             done.store(true, Ordering::Relaxed);
-            assert_eq!(lost, 0);
+            assert!(lost.is_empty(), "{lost:?}");
         });
     }
 
