@@ -9,8 +9,8 @@ Son güncelleme: 31 Aralık 2026
 Projenin yönü 30 Aralık 2026'da kararlaştırıldı; amaç, aşamalar ve riskler
 [yol haritasındadır](roadmap.tr.md). Ürünün dışında yapılan ClamAV deneyi (1. aşama) aynı gün
 tamamlandı ve proje sahibi devam kararı verdi. Motorun bağlanması (2. aşama) da aynı gün
-tamamlanıp ana dala birleştirildi. İmza güncellemeleri (3. aşama) sürmektedir;
-birleştirmeyle biter. İkisinin ekledikleri aşağıda listelenmiştir. ClamAV ile ilgili her
+tamamlanıp ana dala birleştirildi. İmza güncellemeleri (3. aşama) 31 Aralık'ta
+tamamlandı. İkisinin ekledikleri aşağıda listelenmiştir. ClamAV ile ilgili her
 şey yalnız geliştirme içindir: hiçbir parçası kullanıcılara dağıtılmaz ve koruma değildir.
 
 ## Tamamlanan temel
@@ -161,7 +161,7 @@ Ayrıntılar ve sınırlar [tarama motorunun bağlanması](engine-integration.tr
 - Masaüstünün sonuç ekranı kapsamı, bulguyu ve eylemi ayrı ayrı gösterir; tam incelenemeyen dosyaları
   adıyla bildirir.
 
-### 3. aşamanın şimdiye kadar ekledikleri (yalnız geliştirme)
+### 3. aşamanın ekledikleri (yalnız geliştirme)
 
 - Güncelleyicisi olan bir imza deposu: resmî imzaları `freshclam` getirir, tarayıcı bir kopya üzerinde
   doğrular ve imzalar tek adımda yerine konur; öncekiler saklanır.
@@ -212,7 +212,6 @@ sonrasında ürün build scriptinden kaldırılmıştır.
 
 ## Devam eden iş
 
-- 3. aşama: birleştirme.
 - Karantinaya kadar 4–8. aşamalar başlamadı; sıraları ve tamamlanma
   kapıları [yol haritasındadır](roadmap.tr.md).
 - Uçtan uca taşınan paket digest kimliğini koruyan, ayrıcalıklı servise ait kalıcı yayın

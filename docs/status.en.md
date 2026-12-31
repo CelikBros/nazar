@@ -9,9 +9,8 @@ Last updated: 31 December 2026
 The project's direction was decided on 30 December 2026; the purpose, stages, and risks
 are in the [roadmap](roadmap.en.md). Stage 1, the ClamAV experiment outside the product, was
 completed on the same day, and the project owner decided to continue. Stage 2, attaching the
-engine, was completed and merged on the same day as well. Stage 3, signature updates, is in
-progress; it ends with the merge. What both have
-added is listed below. Everything related to ClamAV exists for development only: nothing of it is
+engine, was completed and merged on the same day as well. Stage 3, signature updates, was
+completed on 31 December. What both have added is listed below. Everything related to ClamAV exists for development only: nothing of it is
 shipped to users, and it is not protection.
 
 ## Completed foundation
@@ -160,7 +159,7 @@ Details and limits are in [scan engine integration](engine-integration.en.md).
 - The desktop's result screen shows coverage, finding, and action separately and names files that
   were not fully examined.
 
-### Added by stage 3 so far (development only)
+### Added by stage 3 (development only)
 
 - A signature store with an updater: official signatures are fetched by `freshclam`, verified by the
   scanner on a copy, and put in place in one step; the previous ones are kept.
@@ -212,7 +211,6 @@ and removed from the product build script afterward.
 
 ## Work in progress
 
-- Stage 3: the merge.
 - Stages 4–8, up to quarantine, have not started; their order and completion
   gates are in the [roadmap](roadmap.en.md).
 - A privileged-service-owned persistent release state that protects the package digest
