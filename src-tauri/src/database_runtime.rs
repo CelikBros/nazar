@@ -1,7 +1,7 @@
 use nazar_threat_db::{
     DatabaseReleaseSummary, PackageVerifier, StoreError, ThreatDatabaseStore, VerifiedDatabase,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     env,
     fs::{self, File},
@@ -50,7 +50,7 @@ pub enum DatabaseStateDto {
     Error,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum DatabaseTrustModeDto {
     DevelopmentDemo,
@@ -318,6 +318,23 @@ pub fn signature_update_root(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(channel_root)
 }
 
+/// Holds the records of past scans and their setting. They name files of this user, so where a
+/// directory has its own rights nobody else may enter. On Windows it lies in the part of the
+/// user's profile that a company network does not copy to a server.
+pub fn scan_history_root(app: &AppHandle) -> Result<PathBuf, String> {
+    let history_root = data_root(app.path().app_local_data_dir())?.join("scan-history");
+    ensure_safe_directory(&history_root, "scan history root")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&history_root, fs::Permissions::from_mode(0o700))
+            .map_err(|error| format!("scan history root could not be made private: {error}"))?;
+    }
+    let channel_root = history_root.join(database_store_namespace());
+    ensure_safe_directory(&channel_root, "scan history channel")?;
+    Ok(channel_root)
+}
+
 pub fn development_fixture_cache_root(app: &AppHandle) -> Result<PathBuf, String> {
     if let Some(smoke_root) = smoke_data_root()? {
         let cache_root = smoke_root.join("cache");
@@ -336,15 +353,17 @@ pub fn development_fixture_cache_root(app: &AppHandle) -> Result<PathBuf, String
 }
 
 fn application_data_root(app: &AppHandle) -> Result<PathBuf, String> {
+    data_root(app.path().app_data_dir())
+}
+
+fn data_root(platform_directory: tauri::Result<PathBuf>) -> Result<PathBuf, String> {
     if let Some(smoke_root) = smoke_data_root()? {
         let data_root = smoke_root.join("data");
         ensure_safe_directory(&data_root, "isolated smoke data directory")?;
         return Ok(data_root);
     }
 
-    let app_data_root = app
-        .path()
-        .app_data_dir()
+    let app_data_root = platform_directory
         .map_err(|error| format!("application data directory is unavailable: {error}"))?;
     fs::create_dir_all(&app_data_root)
         .map_err(|error| format!("application data directory could not be prepared: {error}"))?;
@@ -524,7 +543,7 @@ fn read_selected_package(path: &Path) -> Result<Vec<u8>, StoreErrorText> {
 }
 
 #[cfg(windows)]
-fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
+pub fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
 
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
@@ -533,7 +552,7 @@ fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
 }
 
 #[cfg(not(windows))]
-fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
+pub fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 

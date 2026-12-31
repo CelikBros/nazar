@@ -6,7 +6,7 @@ use nazar_protocol::{
     EngineStatus, ErrorCode, HealthResponse, MAX_SCAN_DURATION_MS, OverallCoverage,
     ResponseEnvelope, ScanProgressResponse, ScanReportResponse, SignatureHealth,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -27,6 +27,7 @@ use crate::database_runtime::{
     DatabaseTrustModeDto, database_store_root, database_trust_mode, signature_update_root,
     trusted_database_package_sha256, trusted_database_public_key_hex,
 };
+use crate::scan_history::{HistoryOutcome, HistoryTicket, ScanHistory};
 use crate::signature_updates::{SignatureCheckAnswer, SignatureCheckResult};
 
 const AGENT_SIDECAR_NAME: &str = "nazar-agent-sidecar";
@@ -46,12 +47,17 @@ const AGENT_READY_WAIT: Duration = Duration::from_millis(50);
 const ENGINE_CHECK_WAIT: Duration = Duration::from_secs(30);
 const ENGINE_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 
+/// How long the status of a scan that has ended waits for its record. It is normally there within
+/// milliseconds; the result is shown without it when the disk takes longer.
+const HISTORY_WAIT: Duration = Duration::from_secs(2);
+
 static SCAN_COUNTER: AtomicU64 = AtomicU64::new(1);
 static AGENT_GENERATION_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Default)]
 pub struct AgentRuntime {
     state: Arc<Mutex<RuntimeState>>,
+    history: Option<ScanHistory>,
 }
 
 #[derive(Debug, Default)]
@@ -83,6 +89,8 @@ struct ScanJob {
     cancel_ipc_in_flight: u32,
     operation_closeout_pending: bool,
     operation_dispatched: bool,
+    /// Learns the one end of this scan. Absent when nothing can be written down.
+    history: Option<Arc<HistoryTicket>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -575,8 +583,8 @@ pub enum AgentStateDto {
     Unavailable,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScanCommandResult {
     pub state: ScanCommandState,
     pub selected_path: Option<String>,
@@ -589,7 +597,7 @@ pub struct ScanCommandResult {
     pub development_fixture: bool,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ScanCommandState {
     Completed,
@@ -622,6 +630,11 @@ pub struct ScanStatusDto {
     pub progress: Option<ScanProgressResponse>,
     pub result: Option<ScanCommandResult>,
     pub error: Option<String>,
+    /// The record of this scan in the history, while there is one.
+    pub history_id: Option<String>,
+    /// Absent until the scan has ended, and after that only while its record is still being
+    /// written.
+    pub history: Option<HistoryOutcome>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -638,6 +651,13 @@ pub enum ScanStatusState {
 }
 
 impl AgentRuntime {
+    pub fn with_history(history: ScanHistory) -> Self {
+        Self {
+            state: Arc::default(),
+            history: Some(history),
+        }
+    }
+
     pub fn start(&self, app: &AppHandle) -> Result<(), String> {
         self.ensure_started(app).map(|_| ())
     }
@@ -672,6 +692,11 @@ impl AgentRuntime {
         let process = {
             let mut state = self.state.lock().expect("Agent runtime lock poisoned");
             state.shutting_down = true;
+            // The Agent is stopped below, and that is no end of a scan that still runs: its record
+            // stays without one and shows that the program ended first.
+            for job in state.scans.values_mut().filter(|job| job.is_active()) {
+                job.history = None;
+            }
             if let Some(block) = &state.recovery_block {
                 return Err(block.message());
             }
@@ -945,7 +970,7 @@ impl AgentRuntime {
                 Err(error) => {
                     let _ = deadline_sender.send(ScanDeadlineEvent::Completed(Instant::now()));
                     let _ = join_scan_deadline_watchdog(&deadline_watchdog);
-                    self.remove_scan(&scan_id);
+                    self.remove_failed_scan(&scan_id, error.clone());
                     return Err(error);
                 }
             },
@@ -1150,8 +1175,9 @@ impl AgentRuntime {
         if let Err(error) = worker {
             let _ = deadline_sender.send(ScanDeadlineEvent::Completed(Instant::now()));
             let _ = join_scan_deadline_watchdog(&deadline_watchdog);
-            self.remove_scan(&scan_id);
-            return Err(format!("scan worker could not be started: {error}"));
+            let message = format!("scan worker could not be started: {error}");
+            self.remove_failed_scan(&scan_id, message.clone());
+            return Err(message);
         }
 
         Ok(ScanStartResult {
@@ -1195,6 +1221,11 @@ impl AgentRuntime {
                 return Err("a desktop scan is already active".to_owned());
             }
             state.scans.clear();
+            // Only the guided harmless test starts without a verified Agent.
+            let history = self
+                .history
+                .as_ref()
+                .and_then(|history| history.begin(selected_path.clone(), expected_agent.is_none()));
             state.scans.insert(
                 scan_id.clone(),
                 ScanJob {
@@ -1207,6 +1238,7 @@ impl AgentRuntime {
                     cancel_ipc_in_flight: 0,
                     operation_closeout_pending: false,
                     operation_dispatched: false,
+                    history,
                 },
             );
             if finishing_database_update {
@@ -1222,12 +1254,24 @@ impl AgentRuntime {
     }
 
     pub fn scan_status(&self, scan_id: &str) -> Result<ScanStatusDto, String> {
-        let state = self.state.lock().expect("Agent runtime lock poisoned");
-        state
-            .scans
-            .get(scan_id)
-            .map(|scan| scan.status(scan_id))
-            .ok_or_else(|| "scan is no longer available".to_owned())
+        let (mut present, ticket) = {
+            let state = self.state.lock().expect("Agent runtime lock poisoned");
+            state
+                .scans
+                .get(scan_id)
+                .map(|scan| (scan.status(scan_id), scan.history.clone()))
+                .ok_or_else(|| "scan is no longer available".to_owned())?
+        };
+        let has_ended = present.result.is_some() || present.error.is_some();
+        if has_ended
+            && present.history.is_none()
+            && let Some(ticket) = ticket
+        {
+            ticket.wait(HISTORY_WAIT);
+            present.history = ticket.outcome();
+            present.history_id = ticket.id();
+        }
+        Ok(present)
     }
 
     pub fn cancel_scan(&self, scan_id: &str) -> Result<bool, String> {
@@ -1416,12 +1460,12 @@ impl AgentRuntime {
         }
     }
 
-    fn remove_scan(&self, scan_id: &str) {
-        self.state
-            .lock()
-            .expect("Agent runtime lock poisoned")
-            .scans
-            .remove(scan_id);
+    /// The interface learns the error from the start itself, so it needs no status any more.
+    fn remove_failed_scan(&self, scan_id: &str, error: String) {
+        let mut state = self.state.lock().expect("Agent runtime lock poisoned");
+        if let Some(mut job) = state.scans.remove(scan_id) {
+            job.commit_terminal(ScanJobState::Failed(error));
+        }
     }
 }
 
@@ -1463,6 +1507,13 @@ impl ScanJob {
         } else {
             candidate
         };
+        // The only place where a scan ends, so the history learns every end once and as it is.
+        if let Some(history) = &self.history {
+            history.end(match &self.state {
+                ScanJobState::Finished(result) => Some(result.clone()),
+                _ => None,
+            });
+        }
         true
     }
 
@@ -1564,6 +1615,12 @@ impl ScanJob {
             selected_path: self.selected_path.clone(),
             state,
             progress: self.progress.clone(),
+            history: match &self.history {
+                _ if self.is_active() => None,
+                Some(history) => history.outcome(),
+                None => Some(HistoryOutcome::NotSaved),
+            },
+            history_id: self.history.as_ref().and_then(|history| history.id()),
             result,
             error,
         }
@@ -2242,6 +2299,7 @@ mod tests {
             cancel_ipc_in_flight: 0,
             operation_closeout_pending: false,
             operation_dispatched,
+            history: None,
         }
     }
 
@@ -4569,5 +4627,301 @@ mod tests {
             .shutdown()
             .expect_err("known kill failure must keep shutdown fail-closed");
         assert!(error.contains("synthetic Agent kill failure"));
+    }
+
+    mod history {
+        use super::*;
+        use crate::agent_runtime::{
+            ScanCommandResult, ScanStatusDto, database_trust_mode, mark_scan_semantic_timeout,
+        };
+        use crate::scan_history::{
+            HistoryOutcome, ScanHistory, ScanHistoryEntry, ScanHistoryState,
+            tests::{TestFolder, told},
+        };
+
+        const ID: &str = "ui-scan-history";
+        const PATH: &str = "C:\\fixture.txt";
+        const AGENT: AgentInstance = AgentInstance {
+            pid: 1_201,
+            generation: 201,
+        };
+
+        /// A scan that the Agent works on.
+        fn running_scan(history: &ScanHistory) -> AgentRuntime {
+            let runtime = AgentRuntime::with_history(history.clone());
+            runtime.state.lock().unwrap().process = Some(AgentProcess {
+                client: test_client(AGENT.pid),
+                control: Some(Box::new(RecordingProcessControl {
+                    terminated: Arc::new(AtomicBool::new(false)),
+                    failure: None,
+                })),
+                instance: AGENT,
+            });
+            runtime
+                .reserve_scan(ID.to_owned(), PATH.to_owned(), None, Some(AGENT))
+                .unwrap();
+            set_state(&runtime, ScanJobState::Running);
+            runtime
+        }
+
+        fn set_state(runtime: &AgentRuntime, state: ScanJobState) {
+            let mut runtime = runtime.state.lock().unwrap();
+            let job = runtime.scans.get_mut(ID).unwrap();
+            job.state = state;
+            job.operation_dispatched = true;
+        }
+
+        fn settle(runtime: &AgentRuntime, state: ScanJobState) {
+            let _ = settle_scan_worker_outcome(&runtime.state, ID, AGENT, state, false);
+        }
+
+        /// The record says what the status says, and there is only this one.
+        fn recorded(history: &ScanHistory, status: &ScanStatusDto) -> ScanHistoryEntry {
+            assert_eq!(status.history, Some(HistoryOutcome::Saved));
+            let id = status.history_id.as_deref().expect("a saved scan has one");
+            let mut entries = history.entries();
+            assert_eq!(entries.len(), 1);
+            let entry = entries.remove(0);
+            assert_eq!(entry.id, id);
+            assert_eq!(history.result(id), status.result);
+            entry
+        }
+
+        #[test]
+        fn every_end_of_a_scan_is_recorded_once_and_as_the_interface_sees_it() {
+            let answer = |code| AgentResponse::Error(ErrorResponse { code });
+            let resolved = |response| {
+                resolve_agent_scan_response(
+                    ResponseEnvelope {
+                        protocol_version: PROTOCOL_VERSION,
+                        request_id: ID.to_owned(),
+                        response,
+                    },
+                    PATH.to_owned(),
+                    Some(&verified_scan_identity()),
+                )
+                .next_state
+            };
+            type End<'a> = Box<dyn Fn(&AgentRuntime) + 'a>;
+            let ends: [(&str, End, ScanHistoryState); 11] = [
+                (
+                    "completed",
+                    Box::new(|runtime| {
+                        settle(
+                            runtime,
+                            resolved(AgentResponse::ScanCompleted(matching_scan_report())),
+                        );
+                    }),
+                    ScanHistoryState::Completed,
+                ),
+                (
+                    "cancelled by the Agent",
+                    Box::new(|runtime| settle(runtime, resolved(answer(ErrorCode::ScanCancelled)))),
+                    ScanHistoryState::CancelledByUser,
+                ),
+                (
+                    "completed too late for a cancellation",
+                    Box::new(|runtime| {
+                        set_state(runtime, ScanJobState::CancellationRequested);
+                        settle(
+                            runtime,
+                            resolved(AgentResponse::ScanCompleted(matching_scan_report())),
+                        );
+                    }),
+                    ScanHistoryState::CancelledByUser,
+                ),
+                (
+                    "cancelled before the start",
+                    Box::new(|runtime| {
+                        set_state(runtime, ScanJobState::Queued);
+                        assert!(runtime.cancel_scan(ID).unwrap());
+                    }),
+                    ScanHistoryState::CancelledByUser,
+                ),
+                (
+                    "cancelled, and the Agent does not answer",
+                    Box::new(|runtime| assert!(runtime.cancel_scan(ID).unwrap())),
+                    ScanHistoryState::CancelledByUser,
+                ),
+                (
+                    "timed out in the Agent",
+                    Box::new(|runtime| settle(runtime, resolved(answer(ErrorCode::ScanTimedOut)))),
+                    ScanHistoryState::TimedOut,
+                ),
+                (
+                    "watchdog",
+                    Box::new(|runtime| expire_scan_and_stop_agent(&runtime.state, ID, PATH)),
+                    ScanHistoryState::TimedOut,
+                ),
+                (
+                    "watchdog before the Agent has closed the scan",
+                    Box::new(|runtime| mark_scan_semantic_timeout(&runtime.state, ID, PATH)),
+                    ScanHistoryState::TimedOut,
+                ),
+                (
+                    "rejected",
+                    Box::new(|runtime| settle(runtime, resolved(answer(ErrorCode::InvalidPath)))),
+                    ScanHistoryState::AgentRejected,
+                ),
+                (
+                    "a report of another database",
+                    Box::new(|runtime| {
+                        let mut report = matching_scan_report();
+                        report.signature_count += 1;
+                        settle(runtime, resolved(AgentResponse::ScanCompleted(report)));
+                    }),
+                    ScanHistoryState::Failed,
+                ),
+                (
+                    "broken connection",
+                    Box::new(|runtime| {
+                        settle(runtime, ScanJobState::Failed("broken pipe".to_owned()));
+                    }),
+                    ScanHistoryState::Failed,
+                ),
+            ];
+            for (case, end, state) in ends {
+                let folder = TestFolder::new();
+                let history = folder.window();
+                let runtime = running_scan(&history);
+                assert_eq!(runtime.scan_status(ID).unwrap().history, None, "{case}");
+                end(&runtime);
+                let status = runtime.scan_status(ID).unwrap();
+                let entry = recorded(&history, &status);
+                assert_eq!(entry.state, state, "{case}");
+                assert_eq!(entry.selected_path.as_deref(), Some(PATH));
+                assert!(!entry.development_fixture);
+                assert_eq!(
+                    serde_json::to_value(entry.state).unwrap(),
+                    serde_json::to_value(status.state).unwrap()
+                );
+
+                // Whatever comes later changes neither the status nor the record.
+                settle(
+                    &runtime,
+                    ScanJobState::Finished(told(ScanCommandState::Completed)),
+                );
+                expire_scan_and_stop_agent(&runtime.state, ID, PATH);
+                history.settle(Duration::from_secs(60));
+                let later = runtime.scan_status(ID).unwrap();
+                assert_eq!(later.state, status.state, "{case}");
+                assert_eq!(recorded(&history, &later).state, state, "{case}");
+            }
+        }
+
+        #[test]
+        fn the_guided_harmless_test_is_marked_whatever_its_end() {
+            for completed in [true, false] {
+                let folder = TestFolder::new();
+                let history = folder.window();
+                let runtime = AgentRuntime::with_history(history.clone());
+                runtime
+                    .reserve_scan(ID.to_owned(), PATH.to_owned(), None, None)
+                    .unwrap();
+                if completed {
+                    let result = scan_command_result(
+                        completed_response(ID, matching_scan_report()),
+                        PATH.to_owned(),
+                        None,
+                    )
+                    .unwrap();
+                    let mut state = runtime.state.lock().unwrap();
+                    let job = state.scans.get_mut(ID).unwrap();
+                    job.commit_terminal(ScanJobState::Finished(result));
+                } else {
+                    runtime.cancel_scan(ID).unwrap();
+                }
+                let entry = recorded(&history, &runtime.scan_status(ID).unwrap());
+                assert!(entry.development_fixture);
+                assert_eq!(
+                    entry.database_trust_mode,
+                    completed.then(database_trust_mode)
+                );
+            }
+        }
+
+        #[test]
+        fn a_scan_that_could_not_be_started_is_recorded_as_failed() {
+            let folder = TestFolder::new();
+            let history = folder.window();
+            let runtime = AgentRuntime::with_history(history.clone());
+            runtime
+                .reserve_scan(ID.to_owned(), PATH.to_owned(), None, None)
+                .unwrap();
+            runtime.remove_failed_scan(ID, "no Agent".to_owned());
+            history.settle(Duration::from_secs(60));
+            assert!(runtime.scan_status(ID).is_err());
+            assert_eq!(history.entries()[0].state, ScanHistoryState::Failed);
+
+            // A refused start is no scan.
+            let runtime = running_scan(&history);
+            assert!(
+                runtime
+                    .reserve_scan("second".to_owned(), PATH.to_owned(), None, None)
+                    .is_err()
+            );
+            history.settle(Duration::from_secs(60));
+            assert_eq!(history.entries().len(), 2);
+        }
+
+        #[test]
+        fn closing_the_window_leaves_a_running_scan_without_an_end() {
+            let folder = TestFolder::new();
+            let history = folder.window();
+            let runtime = running_scan(&history);
+            runtime.shutdown().unwrap();
+            settle(&runtime, ScanJobState::Failed("broken pipe".to_owned()));
+            history.settle(Duration::from_secs(60));
+            // Its program lives until the end of this test; then it is interrupted.
+            assert_eq!(history.entries()[0].state, ScanHistoryState::Running);
+        }
+
+        /// The place of the folder is asked for by the writing thread, so it can stand for a disk
+        /// that does not answer.
+        #[test]
+        fn a_disk_that_hangs_delays_neither_a_cancellation_nor_the_state_of_the_scan() {
+            let folder = TestFolder::new();
+            let path = folder.0.clone();
+            let (disk, waiting) = mpsc::channel::<()>();
+            let waiting = Mutex::new(waiting);
+            let history = ScanHistory::default();
+            history.open_at(move || {
+                let _ = waiting.lock().unwrap().recv();
+                Ok(path.clone())
+            });
+            let runtime = running_scan(&history);
+            set_state(&runtime, ScanJobState::Queued);
+            let started = Instant::now();
+            assert!(runtime.cancel_scan(ID).unwrap());
+            assert!(started.elapsed() < Duration::from_secs(1));
+            let status = runtime.scan_status(ID).unwrap();
+            assert!(started.elapsed() < Duration::from_secs(10));
+            assert_eq!(status.state, ScanStatusState::CancelledByUser);
+            // Not known yet, so nothing is claimed.
+            assert_eq!((status.history, status.history_id), (None, None));
+
+            drop(disk);
+            history.settle(Duration::from_secs(60));
+            let status = runtime.scan_status(ID).unwrap();
+            assert_eq!(
+                recorded(&history, &status).state,
+                ScanHistoryState::CancelledByUser
+            );
+        }
+
+        #[test]
+        fn a_scan_result_does_not_depend_on_its_record() {
+            let history = ScanHistory::default();
+            history.open_at(|| Err("no place".to_owned()));
+            let runtime = running_scan(&history);
+            let result: ScanCommandResult = told(ScanCommandState::Completed);
+            settle(&runtime, ScanJobState::Finished(result.clone()));
+            let status = runtime.scan_status(ID).unwrap();
+            assert_eq!(status.state, ScanStatusState::Completed);
+            assert_eq!(status.result, Some(result));
+            let shown = serde_json::to_value(&status).unwrap();
+            assert_eq!(shown["history"], "not_saved");
+            assert!(shown["historyId"].is_null());
+        }
     }
 }

@@ -2,6 +2,8 @@ mod agent_runtime;
 mod dashboard;
 mod database_runtime;
 mod development_fixture;
+mod report_export;
+mod scan_history;
 mod signature_updates;
 
 use agent_runtime::{
@@ -15,8 +17,10 @@ use database_runtime::{
 };
 use development_fixture::{DATABASE_PACKAGE, materialize_sample_file};
 use nazar_protocol::ContentEngineState;
+use scan_history::ScanHistory;
 use serde::Serialize;
 use signature_updates::SignatureUpdateRuntime;
+use std::time::Duration;
 use tauri::Manager;
 
 #[derive(Debug, Serialize)]
@@ -217,8 +221,9 @@ async fn pick_folder_and_start_scan(
     )
 }
 
+/// Not on the main thread: once the scan has ended it waits a moment for its record.
 #[tauri::command]
-fn get_scan_status(
+async fn get_scan_status(
     scan_id: String,
     agent_runtime: tauri::State<'_, AgentRuntime>,
 ) -> Result<ScanStatusDto, String> {
@@ -396,10 +401,12 @@ pub fn run() {
         (context, data_directory)
     };
 
+    let scan_history = ScanHistory::default();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
-        .manage(AgentRuntime::default())
+        .manage(AgentRuntime::with_history(scan_history.clone()))
+        .manage(scan_history)
         .manage(DatabaseRuntime::default())
         .manage(SignatureUpdateRuntime::new(
             development_fixture::is_available(),
@@ -419,6 +426,7 @@ pub fn run() {
                     .build()?;
             }
 
+            app.state::<ScanHistory>().open(app.handle());
             let runtime = app.state::<AgentRuntime>();
             if let Err(error) = runtime.start(app.handle()) {
                 runtime.record_start_error(error);
@@ -441,7 +449,13 @@ pub fn run() {
             signature_updates::set_signature_update_consent,
             signature_updates::set_automatic_signature_checks,
             signature_updates::check_signatures_now,
-            signature_updates::cancel_signature_update
+            signature_updates::cancel_signature_update,
+            scan_history::get_scan_history,
+            scan_history::get_scan_record,
+            scan_history::delete_scan_record,
+            scan_history::delete_scan_history,
+            scan_history::set_scan_history_saving,
+            report_export::save_report_text
         ])
         .build(context)
         .expect("error while building tauri application");
@@ -461,11 +475,15 @@ pub fn run() {
     });
 }
 
+/// The end of a scan may be on its way to the disk when the window is closed.
+const LAST_RECORD_WAIT: Duration = Duration::from_secs(3);
+
 fn shutdown_agent(app: &tauri::AppHandle) {
     let runtime = app.state::<AgentRuntime>();
     if let Err(error) = runtime.shutdown() {
         eprintln!("{error}");
     }
+    app.state::<ScanHistory>().settle(LAST_RECORD_WAIT);
 }
 
 #[cfg(test)]
