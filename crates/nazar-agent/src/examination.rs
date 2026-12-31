@@ -5,7 +5,9 @@
 //! A file starts as `examined` and every observation can only make it worse. Whatever has no
 //! proof of examination ends as `not_examined`.
 
-use crate::content_engine::{Availability, ContentEngine, check_control, identity_response};
+use crate::content_engine::{
+    Availability, ContentEngine, ScanHold, check_control, identity_response,
+};
 use crate::{DatabaseIdentity, display_path, hash_engine_report};
 use nazar_core::{
     CancellationToken, ExtraStreams, FileStamp, ScanIssueCode as WalkerIssue, ScanReport,
@@ -47,6 +49,7 @@ pub(crate) struct Examination<'a> {
     pub(crate) request_id: &'a str,
     pub(crate) database: &'a DatabaseIdentity,
     pub(crate) content_engine: &'a ContentEngine,
+    pub(crate) hold: &'a ScanHold,
     pub(crate) cancellation: &'a CancellationToken,
     pub(crate) deadline: Instant,
     pub(crate) max_reported_entries: usize,
@@ -157,12 +160,15 @@ impl Examination<'_> {
             id: EngineId::Clamav,
             program_version: None,
             signature_sources: Vec::new(),
+            signature_generation: None,
+            signatures_built_at: None,
             status,
         };
-        let engine: Arc<dyn ScanEngine> = match self
-            .content_engine
-            .wait_until_checked(self.cancellation, self.deadline)?
-        {
+        let engine: Arc<dyn ScanEngine> = match self.content_engine.wait_until_checked(
+            self.hold,
+            self.cancellation,
+            self.deadline,
+        )? {
             Availability::NotConfigured => {
                 return Ok((without_run(EngineStatus::NotConfigured), false));
             }
@@ -197,13 +203,18 @@ impl Examination<'_> {
         }
         let status = engine_status(&run, &outcomes);
         self.log_run(&run, status);
+        if matches!(&run.status, RunStatus::Incomplete(reason) if reason.signatures_unusable()) {
+            self.content_engine.load_failed(self.hold);
+        }
         let report = match run.identity {
             Some(identity) => {
-                let identity = identity_response(&identity);
+                let identity = identity_response(&identity, self.hold.generation());
                 EngineReport {
                     id: identity.id,
                     program_version: Some(identity.program_version),
                     signature_sources: identity.signature_sources,
+                    signature_generation: identity.signature_generation,
+                    signatures_built_at: identity.signatures_built_at,
                     status,
                 }
             }

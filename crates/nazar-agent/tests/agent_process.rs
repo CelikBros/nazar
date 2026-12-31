@@ -6,14 +6,18 @@
 //! Gerçek ClamAV taramaları yalnız iki ayar verilmişse çalışır; bütün örnekler zararsızdır.
 
 use common::{Agent, MARKED, RealEngine};
-use nazar_engine::clamav::{ENGINE_DIR_SETTING, SIGNATURE_DIR_SETTING, TEMP_DIR_SETTING};
+use nazar_engine::clamav::{
+    ENGINE_DIR_SETTING, SIGNATURE_DIR_SETTING, STORE_DIR_SETTING, TEMP_DIR_SETTING,
+};
 use nazar_protocol::{
-    ContentEngineState, CoverageCounts, CoverageIssueCode, CoverageSource, EngineId, EngineStatus,
-    OverallCoverage,
+    AgentResponse, ContentEngineState, CoverageCounts, CoverageIssueCode, CoverageSource,
+    END_WITH_INPUT_ARGUMENT, EngineId, EngineStatus, ErrorCode, OverallCoverage, SignatureActivity,
+    SignatureUpdates,
 };
 use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 use zips::{item, parts, zip};
 
@@ -31,6 +35,42 @@ fn without_settings_the_engine_is_not_configured() {
     let agent = Agent::start(&[]);
     assert_eq!(agent.first_health.state, ContentEngineState::NotConfigured);
     assert_eq!(agent.log(), "");
+}
+
+/// The desktop holds the other end; the system closes it however the desktop ends.
+#[test]
+fn the_program_ends_with_its_input_only_when_told_to() {
+    let start = |watch: &[&str]| {
+        let endpoint = format!("nazar-input-test-{}-{}", std::process::id(), watch.len());
+        std::process::Command::new(env!("CARGO_BIN_EXE_nazar-agent"))
+            .args(watch)
+            .args(["serve", &endpoint, &"a".repeat(64)])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let mut watching = start(&[END_WITH_INPUT_ARGUMENT]);
+    let mut other = start(&[]);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(watching.try_wait().unwrap().is_none());
+    drop((watching.stdin.take(), other.stdin.take()));
+    let limit = Instant::now() + Duration::from_secs(5);
+    let ended = loop {
+        let ended = watching.try_wait().unwrap();
+        if ended.is_some() || Instant::now() > limit {
+            break ended;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let still_there = other.try_wait().unwrap().is_none();
+    for mut agent in [watching, other] {
+        let _ = agent.kill();
+        let _ = agent.wait();
+    }
+    assert!(ended.is_some_and(|status| status.success()), "{ended:?}");
+    assert!(still_there);
 }
 
 #[test]
@@ -65,6 +105,98 @@ fn incomplete_or_invalid_settings_are_unavailable_and_named_without_their_value(
         assert!(log.contains(named) || cfg!(not(windows)), "{log}");
         assert!(!log.contains("secret-place"), "{log}");
     }
+}
+
+/// The desktop names a store in every development build, also without an engine.
+#[test]
+fn a_store_alone_configures_nothing_and_is_not_made() {
+    let root = tempfile::tempdir().unwrap();
+    let store = root.path().join("nazar-secret-place");
+    let agent = Agent::start(&[(STORE_DIR_SETTING, store.clone().into())]);
+    let health = agent.health();
+    assert_eq!(
+        health.content_engine.state,
+        ContentEngineState::NotConfigured
+    );
+    assert_eq!(
+        health.signatures.updates,
+        SignatureUpdates::EngineNotConfigured
+    );
+    assert_eq!(update_error(&agent), ErrorCode::SignatureUpdateUnavailable);
+    assert_eq!(agent.log(), "");
+    assert!(!store.exists());
+
+    // With an engine that cannot be used the reason is the engine; no path reaches the log.
+    let missing: OsString = root.path().join("nazar-secret-engine").into();
+    let agent = Agent::start(&[
+        (ENGINE_DIR_SETTING, missing),
+        (STORE_DIR_SETTING, store.into()),
+        (TEMP_DIR_SETTING, root.path().into()),
+    ]);
+    assert_eq!(
+        agent.checked_health().state,
+        ContentEngineState::Unavailable
+    );
+    assert_eq!(
+        agent.health().signatures.updates,
+        SignatureUpdates::EngineUnavailable
+    );
+    assert_eq!(update_error(&agent), ErrorCode::SignatureUpdateUnavailable);
+    let log = agent.log();
+    assert!(!log.contains("secret"), "{log}");
+}
+
+fn update_error(agent: &Agent) -> ErrorCode {
+    match agent.client.start_signature_update(true).unwrap().response {
+        AgentResponse::Error(error) => error.code,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_folder_of_the_developer_comes_before_the_store() {
+    let Some(real) = RealEngine::new() else {
+        return;
+    };
+    let store = real.root.path().join("store");
+    let settings = |signatures: OsString| {
+        [
+            (ENGINE_DIR_SETTING, real.engine_dir.clone()),
+            (SIGNATURE_DIR_SETTING, signatures),
+            (STORE_DIR_SETTING, store.clone().into()),
+            (TEMP_DIR_SETTING, real.root.path().join("temp").into()),
+        ]
+    };
+    let agent = Agent::start(&settings(real.root.path().join("signatures").into()));
+    let engine = agent.checked_health();
+    assert_eq!(engine.state, ContentEngineState::Ready);
+    assert_eq!(engine.identity.unwrap().signature_generation, None);
+    assert_eq!(
+        agent.health().signatures.updates,
+        SignatureUpdates::DeveloperFolder
+    );
+    assert_eq!(update_error(&agent), ErrorCode::SignatureUpdateUnavailable);
+    assert!(!store.exists());
+    drop(agent);
+
+    // An empty setting counts as none.
+    let agent = Agent::start(&settings(OsString::new()));
+    assert_eq!(
+        agent.checked_health().state,
+        ContentEngineState::NoSignatures
+    );
+    let signatures = agent.health().signatures;
+    assert_eq!(signatures.activity, SignatureActivity::Idle);
+    let updater = Path::new(&real.engine_dir).join("freshclam.exe").exists();
+    assert_eq!(
+        signatures.updates,
+        if updater {
+            SignatureUpdates::Available
+        } else {
+            SignatureUpdates::UpdaterMissing
+        }
+    );
+    assert!(store.exists());
 }
 
 #[test]

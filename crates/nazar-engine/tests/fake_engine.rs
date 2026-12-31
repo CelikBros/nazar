@@ -34,8 +34,7 @@ fn fake_program() -> PathBuf {
 
 impl Lab {
     fn new(scenario: &str) -> Self {
-        // Unix: beside the program, where programs may be started. Windows: in the user's own folder,
-        // because the engine needs a directory over which the user has full control.
+        // Unix: beside the program, where programs may be started. Windows: in the user's own folder.
         #[cfg(unix)]
         let root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         #[cfg(not(unix))]
@@ -428,4 +427,30 @@ fn the_memory_cap_ends_a_greedy_engine() {
         lab.scan().0.status,
         RunStatus::Incomplete(IncompleteReason::EngineFailed(EngineFailure::ExitCode(_)))
     ));
+}
+
+/// A new folder below `C:\` or on another drive usually lets the user change things, but not give
+/// a level to what is in it.
+#[cfg(windows)]
+#[test]
+fn a_temporary_folder_that_only_allows_changes_is_enough() {
+    let lab = Lab::new("probe");
+    let user = format!("{}:(OI)(CI)M", std::env::var("USERNAME").unwrap());
+    let rights = std::process::Command::new("icacls")
+        .arg(&lab.config.temp_dir)
+        .args(["/inheritance:r", "/grant:r", &user])
+        .output()
+        .unwrap();
+    assert!(rights.status.success(), "{rights:?}");
+
+    let (report, results) = lab.scan();
+    assert_eq!(report.status, RunStatus::Complete);
+    // The confinement is the one of every other run.
+    assert_eq!(
+        results[0].outcomes,
+        vec![FileOutcome::Finding {
+            rule_name: "probe[]".to_owned(),
+            inner_path: None,
+        }]
+    );
 }

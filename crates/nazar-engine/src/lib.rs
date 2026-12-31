@@ -150,6 +150,17 @@ pub enum IncompleteReason {
     NoResult { files: usize },
 }
 
+impl IncompleteReason {
+    /// The signatures themselves are to blame. Everything that can have another reason, such as a
+    /// crash, a memory limit or a file that could not be read at this moment, is not counted.
+    pub fn signatures_unusable(&self) -> bool {
+        matches!(
+            self,
+            Self::EngineFailed(EngineFailure::SignaturesNotLoaded | EngineFailure::NoSignatures)
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum UnavailableCause {
     #[error("engine directory / motor dizini")]
@@ -174,6 +185,9 @@ pub enum EngineFailure {
     ProcessLost,
     #[error("end summary missing / bitiş özeti yok")]
     SummaryMissing,
+    /// The engine said that a signature file is damaged and examined nothing.
+    #[error("signatures cannot be loaded / imzalar yüklenemiyor")]
+    SignaturesNotLoaded,
     /// The engine answers "OK" for everything when it has loaded no signature.
     #[error("no signature loaded / hiç imza yüklenmedi")]
     NoSignatures,

@@ -157,6 +157,31 @@ const CLAMAV_1_5_5_WINDOWS_X64: &[(&str, &str, bool)] = &[
     ),
 ];
 
+/// The program that downloads signatures; the scanner neither needs nor expects it.
+const UPDATER_PROGRAM: (&str, &str) = (
+    "freshclam.exe",
+    "63092fb85ab8dbc685d77448d50480f2b27af01a83e5b4c9da689c0f85eef5c1",
+);
+
+/// What the updater loads beside its program, with the hashes from the list above.
+const UPDATER_FILES: &[&str] = &[
+    "libfreshclam.dll",
+    "libcurl.dll",
+    "nghttp2.dll",
+    "libclamav.dll",
+    "libssl-3-x64.dll",
+    "libcrypto-3-x64.dll",
+    "libclammspack.dll",
+    "libbz2.dll",
+    "pcre2-8.dll",
+    "libxml2.dll",
+    "json-c.dll",
+    "pthreadVC3.dll",
+    // Without it Windows would load a copy of its own.
+    "vcruntime140.dll",
+    "certs/clamav.crt",
+];
+
 impl EngineManifest {
     /// The manifest pinned for this platform, if there is one yet.
     pub fn pinned() -> Option<Self> {
@@ -175,6 +200,23 @@ impl EngineManifest {
                 })
                 .collect(),
         })
+    }
+
+    /// The files of the updater for the same version. Those that only the scanner uses may be
+    /// absent but not different, because the updater lies in the same directory.
+    pub fn pinned_updater() -> Option<Self> {
+        let mut manifest = Self::pinned()?;
+        for file in &mut manifest.files {
+            file.required = UPDATER_FILES.contains(&file.path.as_str());
+        }
+        let (program, sha256) = UPDATER_PROGRAM;
+        manifest.program = program.to_owned();
+        manifest.files.push(ManifestFile {
+            path: program.to_owned(),
+            sha256: sha256.to_owned(),
+            required: true,
+        });
+        Some(manifest)
     }
 
     pub(super) fn lists_certificates(&self) -> bool {
@@ -275,5 +317,30 @@ pub(super) fn sha256_of(
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
             Err(error) => return Ok(Err(error)),
         }
+    }
+}
+
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_updater_group_is_complete_and_changes_nothing_for_the_scanner() {
+        let updater = EngineManifest::pinned_updater().unwrap();
+        let required: Vec<_> = updater.files.iter().filter(|file| file.required).collect();
+        assert_eq!(required.len(), 15);
+        assert!(required.iter().any(|file| file.path == updater.program));
+        let scanner = EngineManifest::pinned().unwrap();
+        assert_eq!(updater.version, scanner.version);
+        assert!(
+            scanner
+                .files
+                .iter()
+                .all(|file| file.path != updater.program)
+        );
+        assert_eq!(
+            scanner.files.iter().filter(|file| file.required).count(),
+            12
+        );
     }
 }

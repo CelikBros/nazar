@@ -2,6 +2,7 @@ mod agent_runtime;
 mod dashboard;
 mod database_runtime;
 mod development_fixture;
+mod signature_updates;
 
 use agent_runtime::{
     AgentRuntime, AgentStateDto, AgentStatusDto, ScanStartResult, ScanStatusDto,
@@ -15,6 +16,7 @@ use database_runtime::{
 use development_fixture::{DATABASE_PACKAGE, materialize_sample_file};
 use nazar_protocol::ContentEngineState;
 use serde::Serialize;
+use signature_updates::SignatureUpdateRuntime;
 use tauri::Manager;
 
 #[derive(Debug, Serialize)]
@@ -38,6 +40,9 @@ fn ensure_general_scan_allowed(
             "the content engine is still being checked / içerik motoru hâlâ denetleniyor"
         }
         _ if trust_mode != DatabaseTrustModeDto::DevelopmentDemo => return Ok(()),
+        Some(ContentEngineState::NoSignatures) => {
+            "the content engine has no signatures yet / içerik motorunun henüz imzası yok"
+        }
         Some(ContentEngineState::Unavailable) => {
             "the content engine is unavailable / içerik motoru kullanılamıyor"
         }
@@ -396,6 +401,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AgentRuntime::default())
         .manage(DatabaseRuntime::default())
+        .manage(SignatureUpdateRuntime::new(
+            development_fixture::is_available(),
+        ))
         .setup(move |app| {
             #[cfg(all(target_os = "windows", feature = "desktop-smoke"))]
             {
@@ -415,6 +423,7 @@ pub fn run() {
             if let Err(error) = runtime.start(app.handle()) {
                 runtime.record_start_error(error);
             }
+            signature_updates::watch(app.handle().clone())?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -427,7 +436,12 @@ pub fn run() {
             get_scan_status,
             cancel_active_scan,
             pick_database_package_and_activate,
-            start_development_fixture_scan
+            start_development_fixture_scan,
+            signature_updates::get_signature_update_status,
+            signature_updates::set_signature_update_consent,
+            signature_updates::set_automatic_signature_checks,
+            signature_updates::check_signatures_now,
+            signature_updates::cancel_signature_update
         ])
         .build(context)
         .expect("error while building tauri application");
@@ -496,6 +510,7 @@ mod tests {
             database_package_sha256: Some("ab".repeat(32)),
             signature_count: 42,
             content_engine: Some(engine(ContentEngineState::NotConfigured)),
+            signatures: None,
             process_id: Some(42),
             last_error: None,
         }
@@ -503,16 +518,18 @@ mod tests {
 
     #[test]
     fn general_scan_permission_follows_the_content_engine_state() {
-        use ContentEngineState::{Checking, NotConfigured, Ready, Unavailable};
+        use ContentEngineState::{Checking, NoSignatures, NotConfigured, Ready, Unavailable};
         use DatabaseTrustModeDto::{DevelopmentDemo, Preview, Stable};
 
         for (trust_mode, state, allowed) in [
             (DevelopmentDemo, Some(Ready), true),
             (DevelopmentDemo, Some(NotConfigured), false),
             (DevelopmentDemo, Some(Checking), false),
+            (DevelopmentDemo, Some(NoSignatures), false),
             (DevelopmentDemo, Some(Unavailable), false),
             (DevelopmentDemo, None, false),
             (Preview, Some(NotConfigured), true),
+            (Preview, Some(NoSignatures), true),
             (Preview, Some(Unavailable), true),
             (Preview, Some(Checking), false),
             (Stable, Some(NotConfigured), true),

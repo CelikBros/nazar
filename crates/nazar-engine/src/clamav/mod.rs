@@ -13,9 +13,11 @@
 //! - Without `--allmatch` a detection hides a notice about encrypted content or a limit in the
 //!   same file; with it both are printed.
 
+mod database;
 mod manifest;
 mod parser;
 mod process;
+pub mod updates;
 
 pub use manifest::{EngineManifest, ManifestFile};
 
@@ -25,7 +27,7 @@ use crate::{
 };
 use nazar_core::{CancellationToken, FileStamp};
 use parser::OutputParser;
-use process::{EngineProcess, LaunchSpec};
+use process::{EngineProcess, LaunchSpec, Rights};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -41,6 +43,8 @@ pub const ENGINE_ID: &str = "clamav";
 pub const ENGINE_DIR_SETTING: &str = "NAZAR_CLAMAV_ENGINE_DIR";
 pub const SIGNATURE_DIR_SETTING: &str = "NAZAR_CLAMAV_DB_DIR";
 pub const TEMP_DIR_SETTING: &str = "NAZAR_CLAMAV_TEMP_DIR";
+/// The signature store that updates fill; not used while [`SIGNATURE_DIR_SETTING`] is given.
+pub const STORE_DIR_SETTING: &str = "NAZAR_CLAMAV_STORE_DIR";
 
 /// The scanner reads the list in pieces of 1024 bytes; this leaves room for the line end.
 const MAX_PATH_BYTES: usize = 1_000;
@@ -96,9 +100,8 @@ impl Default for ClamAvLimits {
 pub struct ClamAvConfig {
     pub engine_dir: PathBuf,
     pub signature_dir: PathBuf,
-    /// Existing private directory; every run makes and removes its own directory in it.
-    /// On Windows the user needs full control of it, as below the user's own profile; a folder
-    /// that merely allows changes, such as a new one below `C:\`, is refused as unavailable.
+    /// Existing private directory; every run makes and removes its own directory in it. The user
+    /// must be allowed to make directories there; a run's own one gets its rights from us.
     pub temp_dir: PathBuf,
     pub manifest: EngineManifest,
     pub limits: ClamAvLimits,
@@ -113,12 +116,7 @@ impl ClamAvConfig {
     fn from_settings(
         read: impl Fn(&'static str) -> Option<OsString>,
     ) -> Result<Self, ClamAvConfigError> {
-        let directory = |name| {
-            read(name)
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-                .ok_or(ClamAvConfigError::MissingSetting { name })
-        };
+        let directory = |name| directory_setting(&read, name);
         Ok(Self {
             engine_dir: directory(ENGINE_DIR_SETTING)?,
             signature_dir: directory(SIGNATURE_DIR_SETTING)?,
@@ -127,6 +125,16 @@ impl ClamAvConfig {
             limits: ClamAvLimits::default(),
         })
     }
+}
+
+fn directory_setting(
+    read: impl Fn(&'static str) -> Option<OsString>,
+    name: &'static str,
+) -> Result<PathBuf, ClamAvConfigError> {
+    read(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .ok_or(ClamAvConfigError::MissingSetting { name })
 }
 
 /// Stops work when the caller cancels or the deadline passes.
@@ -240,7 +248,7 @@ impl ClamAvEngine {
         Ok(())
     }
 
-    fn scan_arguments(&self, run: &RunDir) -> Vec<OsString> {
+    fn scan_arguments(&self, run: &RunDir, extra_rules: Option<&Path>) -> Vec<OsString> {
         let limits = &self.config.limits;
         let with_path = |option: &str, path: &Path| {
             let mut argument = OsString::from(option);
@@ -269,6 +277,9 @@ impl ClamAvEngine {
                 "--cvdcertsdir=",
                 &self.config.engine_dir.join("certs"),
             ));
+        }
+        if let Some(rules) = extra_rules {
+            arguments.push(with_path("--database=", rules));
         }
         arguments
     }
@@ -299,64 +310,23 @@ impl ClamAvEngine {
         control: &Control,
         on_output: &mut dyn FnMut(&[u8]),
     ) -> Result<ProcessEnd, IncompleteReason> {
-        control.check()?;
-        let program = self.config.engine_dir.join(&self.config.manifest.program);
-        let (mut process, output) = EngineProcess::start(&LaunchSpec {
-            program: &program,
-            arguments: &arguments,
-            working_dir: run.root(),
-            memory_cap: self.config.limits.memory_cap,
-        })
-        .map_err(|_| IncompleteReason::EngineUnavailable(UnavailableCause::StartFailed))?;
-        let chunks = read_in_background(output)
-            .map_err(|_| IncompleteReason::EngineUnavailable(UnavailableCause::StartFailed))?;
-        let lost = |_| IncompleteReason::EngineFailed(EngineFailure::ProcessLost);
-
-        let mut output_ended = false;
-        loop {
-            if let Err(reason) = control.check() {
-                // A process that ended by itself just before is judged by what it said.
-                let exit_code = process.try_wait().map_err(lost)?;
-                if exit_code.is_none() {
-                    process.kill();
-                }
-                drain(&chunks, on_output);
-                return Ok(match exit_code {
-                    Some(code) => ProcessEnd {
-                        stopped: None,
-                        exit_code: code,
-                    },
-                    None => ProcessEnd {
-                        stopped: Some(reason),
-                        exit_code: None,
-                    },
-                });
-            }
-            if output_ended {
-                thread::sleep(POLL_INTERVAL);
-            } else {
-                match chunks.recv_timeout(POLL_INTERVAL) {
-                    Ok(chunk) => {
-                        on_output(&chunk);
-                        continue;
-                    }
-                    Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => output_ended = true,
-                }
-            }
-            if let Some(exit_code) = process.try_wait().map_err(lost)? {
-                drain(&chunks, on_output);
-                return Ok(ProcessEnd {
-                    stopped: None,
-                    exit_code,
-                });
-            }
-        }
+        run_program(
+            &LaunchSpec {
+                program: &self.config.engine_dir.join(&self.config.manifest.program),
+                arguments: &arguments,
+                working_dir: run.root(),
+                memory_cap: self.config.limits.memory_cap,
+                rights: Rights::Scanner,
+            },
+            control,
+            on_output,
+        )
     }
 
     fn scan_files(
         &self,
         request: &ScanRequest,
+        extra_rules: Option<&Path>,
         control: &Control,
         run: &RunDir,
         identity: &mut Option<EngineIdentity>,
@@ -370,12 +340,14 @@ impl ClamAvEngine {
         let listed = write_file_list(&request.files, &run.list(), control, progress)?;
 
         let mut parser = OutputParser::new(listed);
-        let end = self.run_process(self.scan_arguments(run), run, control, &mut |bytes| {
+        let arguments = self.scan_arguments(run, extra_rules);
+        let end = self.run_process(arguments, run, control, &mut |bytes| {
             parser.feed(bytes, &mut |result| progress.deliver(result));
         });
         let missing = parser.finish(&mut |result| progress.deliver(result));
         progress.unrecognised_lines = parser.unrecognised();
         progress.findings_cut = parser.findings_cut();
+        progress.signatures_loaded = parser.signatures_loaded();
         let end = end?;
         if end.stopped.is_none() && !self.engine_files().is_ok_and(|after| after == before) {
             // It is not known which signatures were used.
@@ -388,6 +360,60 @@ impl ClamAvEngine {
             &self.config.manifest.version,
             missing.len(),
         ))
+    }
+
+    /// `extra_rules` is one more signature file for this run only. Also returns how many
+    /// signatures the engine says it has loaded.
+    fn scan_with(
+        &self,
+        request: &ScanRequest,
+        extra_rules: Option<&Path>,
+        on_result: &mut dyn FnMut(FileResult),
+    ) -> (RunReport, Option<u64>) {
+        let started = Instant::now();
+        let control = Control {
+            deadline: request.deadline,
+            cancellation: request.cancellation.clone(),
+        };
+        let mut progress = Progress {
+            delivered: vec![false; request.files.len()],
+            unrecognised_lines: 0,
+            findings_cut: false,
+            signatures_loaded: None,
+            on_result,
+        };
+        let mut identity = None;
+        let mut temp_cleanup_failed = false;
+
+        let status = control
+            .check()
+            .and_then(|()| RunDir::create(&self.config.temp_dir))
+            .and_then(|run| {
+                let status = self.scan_files(
+                    request,
+                    extra_rules,
+                    &control,
+                    &run,
+                    &mut identity,
+                    &mut progress,
+                );
+                temp_cleanup_failed = !run.remove();
+                status
+            })
+            .unwrap_or_else(RunStatus::Incomplete);
+
+        let files_without_result = progress.deliver_missing();
+        let report = RunReport {
+            identity,
+            status,
+            files_requested: request.files.len(),
+            files_without_result,
+            unrecognised_lines: progress.unrecognised_lines,
+            findings_cut: progress.findings_cut,
+            duration: started.elapsed(),
+            temp_cleanup_failed,
+        };
+        (report, progress.signatures_loaded)
     }
 }
 
@@ -408,40 +434,68 @@ impl ScanEngine for ClamAvEngine {
     }
 
     fn scan(&self, request: &ScanRequest, on_result: &mut dyn FnMut(FileResult)) -> RunReport {
-        let started = Instant::now();
-        let control = Control {
-            deadline: request.deadline,
-            cancellation: request.cancellation.clone(),
-        };
-        let mut progress = Progress {
-            delivered: vec![false; request.files.len()],
-            unrecognised_lines: 0,
-            findings_cut: false,
-            on_result,
-        };
-        let mut identity = None;
-        let mut temp_cleanup_failed = false;
+        self.scan_with(request, None, on_result).0
+    }
+}
 
-        let status = control
-            .check()
-            .and_then(|()| RunDir::create(&self.config.temp_dir))
-            .and_then(|run| {
-                let status = self.scan_files(request, &control, &run, &mut identity, &mut progress);
-                temp_cleanup_failed = !run.remove();
-                status
-            })
-            .unwrap_or_else(RunStatus::Incomplete);
+/// Ends every scanner and updater of this process at once and lets no new one start. Only for a
+/// process that is about to end itself: on Windows and Linux the system does the same, elsewhere
+/// nobody else does.
+pub fn end_all_programs() {
+    process::end_all();
+}
 
-        let files_without_result = progress.deliver_missing();
-        RunReport {
-            identity,
-            status,
-            files_requested: request.files.len(),
-            files_without_result,
-            unrecognised_lines: progress.unrecognised_lines,
-            findings_cut: progress.findings_cut,
-            duration: started.elapsed(),
-            temp_cleanup_failed,
+/// Runs a program to its end or stops it when `control` says so.
+fn run_program(
+    spec: &LaunchSpec<'_>,
+    control: &Control,
+    on_output: &mut dyn FnMut(&[u8]),
+) -> Result<ProcessEnd, IncompleteReason> {
+    control.check()?;
+    let (mut process, output) = EngineProcess::start(spec)
+        .map_err(|_| IncompleteReason::EngineUnavailable(UnavailableCause::StartFailed))?;
+    let chunks = read_in_background(output)
+        .map_err(|_| IncompleteReason::EngineUnavailable(UnavailableCause::StartFailed))?;
+    let lost = |_| IncompleteReason::EngineFailed(EngineFailure::ProcessLost);
+
+    let mut output_ended = false;
+    loop {
+        if let Err(reason) = control.check() {
+            // A process that ended by itself just before is judged by what it said.
+            let exit_code = process.try_wait().map_err(lost)?;
+            if exit_code.is_none() {
+                process.kill();
+            }
+            drain(&chunks, on_output);
+            return Ok(match exit_code {
+                Some(code) => ProcessEnd {
+                    stopped: None,
+                    exit_code: code,
+                },
+                None => ProcessEnd {
+                    stopped: Some(reason),
+                    exit_code: None,
+                },
+            });
+        }
+        if output_ended {
+            thread::sleep(POLL_INTERVAL);
+        } else {
+            match chunks.recv_timeout(POLL_INTERVAL) {
+                Ok(chunk) => {
+                    on_output(&chunk);
+                    continue;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => output_ended = true,
+            }
+        }
+        if let Some(exit_code) = process.try_wait().map_err(lost)? {
+            drain(&chunks, on_output);
+            return Ok(ProcessEnd {
+                stopped: None,
+                exit_code,
+            });
         }
     }
 }
@@ -456,6 +510,7 @@ struct Progress<'a> {
     delivered: Vec<bool>,
     unrecognised_lines: u64,
     findings_cut: bool,
+    signatures_loaded: Option<u64>,
     on_result: &'a mut dyn FnMut(FileResult),
 }
 
@@ -492,7 +547,8 @@ struct RunDir {
     directory: TempDir,
 }
 
-const RUN_PREFIX: &str = "run-";
+/// Nobody else names a directory like this: an empty one is a run that was killed at its start.
+const RUN_PREFIX: &str = "nazar-run-";
 const RUN_LOCK: &str = "nazar-run.lock";
 /// Written under the lock: a directory without exactly this is not certainly ours.
 const RUN_MARK: &[u8] = b"Nazar engine run / Nazar motor calismasi\n";
@@ -500,21 +556,31 @@ const RUN_MARK: &[u8] = b"Nazar engine run / Nazar motor calismasi\n";
 impl RunDir {
     fn create(parent: &Path) -> Result<Self, IncompleteReason> {
         let unavailable = |_| IncompleteReason::EngineUnavailable(UnavailableCause::TempDirectory);
-        let directory = tempfile::Builder::new()
-            .prefix(RUN_PREFIX)
-            .tempdir_in(parent)
+        // Another Agent that starts just now may take the still empty directory for a leftover.
+        let run = (0..3)
+            .find_map(|_| match Self::create_marked(parent) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound && parent.is_dir() => None,
+                result => Some(result),
+            })
+            .unwrap_or_else(|| Err(io::ErrorKind::NotFound.into()))
             .map_err(unavailable)?;
-        let mut lock = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(directory.path().join(RUN_LOCK))
-            .map_err(unavailable)?;
-        lock.try_lock().map_err(|error| unavailable(error.into()))?;
-        lock.write_all(RUN_MARK).map_err(unavailable)?;
-        let run = Self { lock, directory };
         fs::create_dir(run.scratch()).map_err(unavailable)?;
         process::allow_engine_writes(&run.scratch()).map_err(unavailable)?;
         Ok(run)
+    }
+
+    fn create_marked(parent: &Path) -> io::Result<Self> {
+        let directory = tempfile::Builder::new()
+            .prefix(RUN_PREFIX)
+            .tempdir_in(parent)?;
+        process::keep_for_this_user(directory.path())?;
+        let mut lock = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(directory.path().join(RUN_LOCK))?;
+        lock.try_lock()?;
+        lock.write_all(RUN_MARK)?;
+        Ok(Self { lock, directory })
     }
 
     fn root(&self) -> &Path {
@@ -539,7 +605,21 @@ impl RunDir {
 /// a few times.
 fn remove_run_directory(path: &Path) -> bool {
     for _ in 0..20 {
-        match fs::remove_dir_all(path) {
+        // The lock file goes last: without it a later start would not know what remained as ours.
+        let emptied = fs::read_dir(path).and_then(|mut entries| {
+            entries.try_for_each(|entry| {
+                let entry = entry?;
+                match entry.file_type()?.is_dir() {
+                    _ if entry.file_name() == RUN_LOCK => Ok(()),
+                    true => fs::remove_dir_all(entry.path()),
+                    // On Windows a link to a directory is removed like a directory.
+                    false => {
+                        fs::remove_file(entry.path()).or_else(|_| fs::remove_dir(entry.path()))
+                    }
+                }
+            })
+        });
+        match emptied.and_then(|()| fs::remove_dir_all(path)) {
             Ok(()) => return true,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
             Err(_) => thread::sleep(Duration::from_millis(100)),
@@ -558,8 +638,14 @@ fn remove_leftovers(parent: &Path) -> bool {
     let mut removed = true;
     for entry in entries.flatten() {
         let ours = entry.file_name().to_string_lossy().starts_with(RUN_PREFIX);
-        if ours && is_abandoned_run(&entry.path()) {
+        if !ours {
+            continue;
+        }
+        if is_abandoned_run(&entry.path()) {
             removed &= remove_run_directory(&entry.path());
+        } else if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            // Only an empty one goes.
+            let _ = fs::remove_dir(entry.path());
         }
     }
     removed
@@ -703,7 +789,9 @@ fn read_signatures(
         let identity = if name.ends_with(".cvd") || name.ends_with(".cld") {
             format!(
                 "version:{}",
-                database_version(&mut file).ok_or_else(unavailable)?
+                database::read_header(&mut file)
+                    .ok_or_else(unavailable)?
+                    .version
             )
         } else {
             let digest = manifest::sha256_of(&mut file, control)?.map_err(|_| unavailable())?;
@@ -717,18 +805,6 @@ fn read_signatures(
     }
     signatures.sort_by(|left, right| left.name.cmp(&right.name));
     Ok((signatures, guards))
-}
-
-/// Reads the version from the header `ClamAV-VDB:DATE:VERSION:...`. The scanner itself checks
-/// the signature of the file when it loads it.
-fn database_version(file: &mut File) -> Option<u32> {
-    let mut header = Vec::with_capacity(512);
-    file.take(512).read_to_end(&mut header).ok()?;
-    let mut fields = header.split(|byte| *byte == b':');
-    if fields.next()? != b"ClamAV-VDB" {
-        return None;
-    }
-    std::str::from_utf8(fields.nth(1)?).ok()?.parse().ok()
 }
 
 fn read_in_background(mut output: File) -> io::Result<Receiver<Vec<u8>>> {
@@ -779,6 +855,9 @@ mod tests {
 
     /// What a killed Agent leaves behind: everything but the lock.
     fn abandon(run: RunDir) -> PathBuf {
+        // On Unix a program that another test starts just now holds a copy of the open file for a
+        // moment, and closing alone would leave the lock with it.
+        run.lock.unlock().unwrap();
         drop(run.lock);
         run.directory.keep()
     }
@@ -816,28 +895,64 @@ mod tests {
         let living = RunDir::create(&parent).unwrap();
 
         // Looks like a run, but is not certainly one.
-        let unmarked = parent.join("run-abcdef");
+        let unmarked = parent.join(format!("{RUN_PREFIX}abcdef"));
         fs::create_dir(&unmarked).unwrap();
-        let other_mark = parent.join("run-ghijkl");
+        fs::write(unmarked.join("user.txt"), b"user").unwrap();
+        let other_mark = parent.join(format!("{RUN_PREFIX}ghijkl"));
         fs::create_dir(&other_mark).unwrap();
         fs::write(other_mark.join(RUN_LOCK), b"something else").unwrap();
+        let other_empty = parent.join("run-mine");
+        fs::create_dir(&other_empty).unwrap();
+        // The Agent was killed before it had written the mark.
+        let unborn = parent.join(format!("{RUN_PREFIX}mnopqr"));
+        fs::create_dir(&unborn).unwrap();
         let other_name = parent.join("mine");
         fs::create_dir(&other_name).unwrap();
         fs::write(other_name.join(RUN_LOCK), RUN_MARK).unwrap();
-        let file = parent.join("run-file");
+        let file = parent.join(format!("{RUN_PREFIX}file"));
         fs::write(&file, RUN_MARK).unwrap();
-        let link = parent.join("run-link");
+        let link = parent.join(format!("{RUN_PREFIX}link"));
         link_directory(&outside, &link);
 
         assert!(remove_leftovers(&parent));
         assert!(!abandoned.exists());
-        for kept in [living.root(), &unmarked, &other_mark, &other_name, &file] {
+        assert!(!unborn.exists());
+        for kept in [
+            living.root(),
+            &unmarked,
+            &other_mark,
+            &other_empty,
+            &other_name,
+            &file,
+        ] {
             assert!(kept.exists(), "{kept:?}");
         }
         assert!(fs::symlink_metadata(&link).is_ok());
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 2);
         assert!(living.remove());
         assert!(remove_leftovers(&root.path().join("missing")));
+    }
+
+    /// Another program holds a file; the directory must still be known as ours afterwards.
+    #[cfg(windows)]
+    #[test]
+    fn a_removal_that_got_stuck_is_finished_later() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let parent = tempfile::tempdir().unwrap();
+        let run = RunDir::create(parent.path()).unwrap();
+        let extracted = run.scratch().join("extracted");
+        fs::write(&extracted, b"content").unwrap();
+        // Without sharing.
+        let holder = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&extracted)
+            .unwrap();
+        let path = run.root().to_owned();
+        assert!(!run.remove());
+        drop(holder);
+        assert!(remove_leftovers(parent.path()));
+        assert!(!path.exists());
     }
 
     #[test]

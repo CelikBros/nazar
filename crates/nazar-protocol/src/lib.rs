@@ -2,12 +2,17 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Write};
 use thiserror::Error;
 
-pub const PROTOCOL_VERSION: u16 = 6;
+pub const PROTOCOL_VERSION: u16 = 7;
+/// First argument of an Agent that ends as soon as its standard input does. The desktop alone
+/// holds the other end, so this happens when the desktop ends in any way.
+pub const END_WITH_INPUT_ARGUMENT: &str = "--end-with-input";
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_REQUEST_ID_BYTES: usize = 64;
 pub const SESSION_TOKEN_HEX_BYTES: usize = 64;
 pub const MAX_PATH_BYTES: usize = 32_768;
 pub const MAX_SCAN_DURATION_MS: u64 = 15 * 60 * 1_000;
+/// `main`, `daily` and `bytecode`.
+pub const MAX_SIGNATURE_DATABASES: usize = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +29,8 @@ pub enum AgentRequest {
     Health,
     ScanPath(ScanPathRequest),
     CancelScan(CancelScanRequest),
+    StartSignatureUpdate(StartSignatureUpdateRequest),
+    CancelSignatureUpdate,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -32,6 +39,16 @@ pub struct ScanPathRequest {
     pub scan_id: String,
     pub path: String,
     pub max_duration_ms: u64,
+    /// The signature generation that health named. The Agent uses exactly this one or answers
+    /// `signature_generation_gone`. Without it the scan takes what is active at its start.
+    pub expected_signature_generation: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StartSignatureUpdateRequest {
+    /// The person has agreed that the update server is contacted. The Agent refuses `false`.
+    pub agreed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -55,7 +72,25 @@ pub enum AgentResponse {
     ScanProgress(ScanProgressResponse),
     ScanCompleted(ScanReportResponse),
     CancellationRequested(CancellationResponse),
+    SignatureUpdateStarted(SignatureUpdateStartedResponse),
+    SignatureUpdateCancellation(SignatureUpdateCancellationResponse),
     Error(ErrorResponse),
+}
+
+/// The update goes on after this answer; health tells its phase and its result.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureUpdateStartedResponse {
+    /// Number of the update in this Agent session, see [`SignatureUpdateResult::run`].
+    pub run: u64,
+    /// The update with this number was running before; no other one was started.
+    pub already_running: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureUpdateCancellationResponse {
+    pub was_active: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -87,6 +122,7 @@ pub struct HealthResponse {
     pub database_package_sha256: Option<String>,
     pub signature_count: u64,
     pub content_engine: ContentEngineHealth,
+    pub signatures: SignatureHealth,
 }
 
 /// The engine that examines file content, next to the exact-hash engine.
@@ -104,6 +140,8 @@ pub enum ContentEngineState {
     NotConfigured,
     Checking,
     Ready,
+    /// The program files are in order, but there are no signatures yet.
+    NoSignatures,
     Unavailable,
 }
 
@@ -113,6 +151,188 @@ pub struct ContentEngineIdentity {
     pub id: EngineId,
     pub program_version: String,
     pub signature_sources: Vec<SignatureSourceResponse>,
+    /// Absent when the signatures come from a developer's own folder.
+    pub signature_generation: Option<u64>,
+    /// When the newest database of the generation was built, in seconds since 1970.
+    pub signatures_built_at: Option<u64>,
+}
+
+/// Signatures that updates bring. Every time is in seconds since 1970, every reason is a code.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureHealth {
+    pub updates: SignatureUpdates,
+    pub activity: SignatureActivity,
+    /// The active generation; the content engine takes it into use right after an update.
+    pub generation: Option<u64>,
+    /// At most [`MAX_SIGNATURE_DATABASES`].
+    pub databases: Vec<SignatureDatabaseResponse>,
+    /// When it was last proved that nothing newer was offered.
+    pub last_proven_check: Option<u64>,
+    /// When an update last brought a new generation.
+    pub last_success: Option<u64>,
+    pub last_failure: Option<SignatureFailureResponse>,
+    /// The update server is not asked before this time.
+    pub wait_until: Option<u64>,
+    pub clock_problem: Option<SignatureClockProblem>,
+    pub notices: Vec<SignatureStoreNotice>,
+    /// The last update that ended in this Agent session.
+    pub last_result: Option<SignatureUpdateResult>,
+    /// A scan of this Agent session could not load the generation; this came of it.
+    pub went_back: Option<SignatureWayBack>,
+}
+
+impl SignatureHealth {
+    /// Nothing is known about signatures but why they cannot be updated.
+    pub fn without_store(updates: SignatureUpdates) -> Self {
+        Self {
+            updates,
+            activity: SignatureActivity::Idle,
+            generation: None,
+            databases: Vec::new(),
+            last_proven_check: None,
+            last_success: None,
+            last_failure: None,
+            wait_until: None,
+            clock_problem: None,
+            notices: Vec::new(),
+            last_result: None,
+            went_back: None,
+        }
+    }
+}
+
+/// Whether updates are possible, or why not.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureUpdates {
+    Available,
+    /// The store and the program files are still being checked.
+    Checking,
+    EngineNotConfigured,
+    EngineUnavailable,
+    /// The signatures come from a folder of the developer's own.
+    DeveloperFolder,
+    /// The files of the updater are missing or altered; scans work without them.
+    UpdaterMissing,
+    StoreUnavailable,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureActivity {
+    Idle,
+    Checking,
+    Downloading,
+    WaitingForScan,
+    Verifying,
+    Activating,
+    GoingBack,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureDatabaseName {
+    Main,
+    Daily,
+    Bytecode,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureDatabaseResponse {
+    pub name: SignatureDatabaseName,
+    pub version: u32,
+    pub built_at: u64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureFailureResponse {
+    pub code: SignatureFailureCode,
+    pub at: u64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureFailureCode {
+    Offline,
+    ConnectionFailed,
+    ServerRefused,
+    ServerError,
+    PatchUnavailable,
+    DamagedData,
+    LowerVersion,
+    RefusedGeneration,
+    NotEnoughSpace,
+    Cancelled,
+    TimedOut,
+    UpdaterNotTrusted,
+    ScannerFailed,
+    Busy,
+    StoreFailed,
+    Unknown,
+}
+
+/// Times and ages are not to be trusted.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureClockProblem {
+    BeforeBuildDate,
+    RanBackwards,
+}
+
+/// What the store had to repair or could not do in this Agent session.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureStoreNotice {
+    FellBack,
+    StateLost,
+    StateNotSaved,
+    LeftoversRemain,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureUpdateResult {
+    /// The number the start was answered with.
+    pub run: u64,
+    pub outcome: SignatureUpdateOutcome,
+    /// Present only with outcome `failed`.
+    pub failure: Option<SignatureFailureCode>,
+    pub at: u64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureUpdateOutcome {
+    Updated,
+    /// Updated, but the server had announced a still newer version than it delivered.
+    UpdatedNotNewest,
+    AlreadyCurrent,
+    /// Nothing was asked, see [`SignatureHealth::wait_until`].
+    Waiting,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureWayBack {
+    pub outcome: SignatureWayBackOutcome,
+    pub at: u64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureWayBackOutcome {
+    /// The previous generation was proved and is used again; the failed one is refused.
+    Previous,
+    /// The failed generation is refused and there is no other one.
+    NoneLeft,
+    /// There is no other generation and the scanner can use this one after all.
+    Kept,
+    /// Nothing could be proved, so nothing was changed.
+    Failed,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -161,6 +381,9 @@ pub struct EngineReport {
     /// Absent when the engine did not prove which version it is.
     pub program_version: Option<String>,
     pub signature_sources: Vec<SignatureSourceResponse>,
+    /// As in [`ContentEngineIdentity`]; absent with an engine that has no generations.
+    pub signature_generation: Option<u64>,
+    pub signatures_built_at: Option<u64>,
     pub status: EngineStatus,
 }
 
@@ -286,6 +509,10 @@ pub enum ErrorCode {
     ScanFailed,
     ScanLimitExceeded,
     ScanTimedOut,
+    /// The expected signature generation is not there any more; health names the present one.
+    SignatureGenerationGone,
+    SignatureUpdateNotAgreed,
+    SignatureUpdateUnavailable,
 }
 
 #[derive(Debug, Error)]
@@ -381,8 +608,9 @@ mod tests {
         CoverageSource, EngineId, EngineReport, EngineStatus, ErrorCode, ErrorResponse,
         FindingResponse, HealthResponse, MAX_FRAME_BYTES, MAX_SCAN_DURATION_MS, OverallCoverage,
         PROTOCOL_VERSION, ProtocolError, RequestEnvelope, ResponseEnvelope, ScanPathRequest,
-        ScanProgressResponse, ScanReportResponse, SignatureSourceResponse, decode_request,
-        read_frame, write_frame,
+        ScanProgressResponse, ScanReportResponse, SignatureActivity, SignatureDatabaseName,
+        SignatureDatabaseResponse, SignatureFailureCode, SignatureFailureResponse, SignatureHealth,
+        SignatureSourceResponse, SignatureUpdates, decode_request, read_frame, write_frame,
     };
     use std::io::{BufReader, Cursor};
 
@@ -422,12 +650,13 @@ mod tests {
                 scan_id: "scan-1".to_owned(),
                 path: "fixture.bin".to_owned(),
                 max_duration_ms: MAX_SCAN_DURATION_MS,
+                expected_signature_generation: Some(7),
             }),
         };
         let mut bytes = Vec::new();
         write_frame(&mut bytes, &request).expect("scan request should serialize");
         let json = std::str::from_utf8(&bytes).expect("request should be UTF-8");
-        assert!(json.contains(r#""maxDurationMs":900000"#));
+        assert!(json.contains(r#""maxDurationMs":900000,"expectedSignatureGeneration":7"#));
 
         let decoded = decode_request(&bytes).expect("scan request should decode");
         assert_eq!(decoded, request);
@@ -469,7 +698,7 @@ mod tests {
     }
 
     #[test]
-    fn progress_and_completed_responses_preserve_the_v6_scan_contract() {
+    fn progress_and_completed_responses_preserve_the_v7_scan_contract() {
         let response = ResponseEnvelope {
             protocol_version: PROTOCOL_VERSION,
             request_id: "scan-1".to_owned(),
@@ -533,16 +762,64 @@ mod tests {
                         id: EngineId::Clamav,
                         program_version: "1.5.5".to_owned(),
                         signature_sources: vec![signature_source()],
+                        signature_generation: Some(7),
+                        signatures_built_at: Some(1_798_611_904),
                     }),
+                },
+                signatures: SignatureHealth {
+                    activity: SignatureActivity::WaitingForScan,
+                    generation: Some(7),
+                    databases: vec![SignatureDatabaseResponse {
+                        name: SignatureDatabaseName::Daily,
+                        version: 28_226,
+                        built_at: 1_798_611_904,
+                    }],
+                    last_failure: Some(SignatureFailureResponse {
+                        code: SignatureFailureCode::NotEnoughSpace,
+                        at: 1_798_611_905,
+                    }),
+                    ..SignatureHealth::without_store(SignatureUpdates::Available)
                 },
             }),
         };
         let mut bytes = Vec::new();
         write_frame(&mut bytes, &response).expect("health should serialize");
         let json = std::str::from_utf8(&bytes).expect("response should be UTF-8");
-        assert!(json.contains(r#""contentEngine":{"state":"ready","identity":{"id":"clamav""#));
+        for expected in [
+            r#""contentEngine":{"state":"ready","identity":{"id":"clamav""#,
+            r#""signatures":{"updates":"available","activity":"waiting_for_scan","generation":7"#,
+            r#""databases":[{"name":"daily","version":28226,"builtAt":1798611904}]"#,
+            r#""lastFailure":{"code":"not_enough_space","at":1798611905}"#,
+        ] {
+            assert!(json.contains(expected), "{expected} is missing in {json}");
+        }
         let decoded: ResponseEnvelope = serde_json::from_slice(&bytes).expect("should decode");
         assert_eq!(decoded, response);
+    }
+
+    #[test]
+    fn an_update_request_must_say_whether_the_person_agreed() {
+        let decode = |request: &str| {
+            decode_request(
+                format!(
+                    r#"{{"protocolVersion":7,"requestId":"a","sessionToken":"b","request":{request}}}"#
+                )
+                .as_bytes(),
+            )
+        };
+        let start = r#"{"type":"start_signature_update","payload":{"agreed":true}}"#;
+        assert!(matches!(
+            decode(start).expect("should decode").request,
+            AgentRequest::StartSignatureUpdate(request) if request.agreed
+        ));
+        for refused in [
+            r#"{"type":"start_signature_update"}"#,
+            r#"{"type":"start_signature_update","payload":{}}"#,
+            r#"{"type":"start_signature_update","payload":{"agreed":"yes"}}"#,
+        ] {
+            assert!(decode(refused).is_err(), "{refused}");
+        }
+        assert!(decode(r#"{"type":"cancel_signature_update"}"#).is_ok());
     }
 
     #[test]
@@ -586,12 +863,16 @@ mod tests {
                         id: EngineId::NazarHash,
                         program_version: Some("0.1.0".to_owned()),
                         signature_sources: Vec::new(),
+                        signature_generation: None,
+                        signatures_built_at: None,
                         status: EngineStatus::Ran,
                     },
                     EngineReport {
                         id: EngineId::Clamav,
                         program_version: Some("1.5.5".to_owned()),
                         signature_sources: vec![signature_source()],
+                        signature_generation: Some(7),
+                        signatures_built_at: Some(1_798_611_904),
                         status: EngineStatus::Ran,
                     },
                 ],

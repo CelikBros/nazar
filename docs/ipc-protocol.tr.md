@@ -36,24 +36,32 @@ Bu model kullanıcı yetkili Agent içindir. Gelecekteki ayrıcalıklı sistem s
 kurulum sırasında izin verilen kullanıcı SID'lerini ayrı bir servis politikasıyla
 tanımlamadan bu kanalı yeniden kullanmaz.
 
-## Protokol sürümü 6
+## Protokol sürümü 7
 
 - `health`: Agent, protokol, platform ve etkin veritabanı durumunu verir. Doğrulanmış
   etkin paket; sürüm, imza sayısı, `releaseSequence` ve kesin `.etdb` baytlarının
   SHA-256 digest'iyle tanımlanır. Boş geliştirme veritabanı yayın sırası veya paket
   digest'i bildirmez. `contentEngine`, dosya içeriğini inceleyen motoru bildirir: `state`
-  değeri `not_configured`, `checking`, `ready` veya `unavailable` olur; `identity` (motor
-  kimliği, program sürümü, imza kaynakları) yalnız `ready` durumunda bulunur.
+  değeri `not_configured`, `checking`, `ready`, `no_signatures` (motor yerinde, ancak henüz imza
+  yok) veya `unavailable` olur; `identity` (motor kimliği, program sürümü, imza kaynakları,
+  `signatureGeneration`, `signaturesBuiltAt`) yalnız `ready` durumunda bulunur. `signatures`,
+  [imza güncellemeleri](#imza-güncellemeleri) başlığında anlatılır.
 - `scan_path`: Sınırlı dosya veya dizin taraması başlatır, aynı doğrulanmış bağlantıda
   sıfır veya daha fazla `scan_progress` yanıtı üretir; ardından tamamlanma raporu veya
   kapalı bir hata kodu döndürür. Tamamlanan rapor o taramada kullanılan değişmez Agent
   oturumu veritabanı özetini taşır: `databaseVersion`, `signatureCount`,
   `databaseReleaseSequence` ve `databasePackageSha256`. İstek ayrıca `maxDurationMs`
   taşır; Agent yalnız 1 ile 900.000 arasındaki değerleri kabul eder ve istemcinin kendi
-  15 dakikalık üst sınırını yükseltmesine izin vermez.
+  15 dakikalık üst sınırını yükseltmesine izin vermez. `expectedSignatureGeneration` verilirse
+  Agent tam o kuşakla tarar veya `signature_generation_gone` yanıtını verir.
 - `cancel_scan`: Ayrı bir IPC bağlantısından etkin taramanın iptal anahtarını tetikler.
+- `start_signature_update`: Güncellemeyi başlatır ve hemen `signature_update_started` yanıtını
+  verir: Agent'ın başlangıcından beri artan `run` sayısı ve `alreadyRunning`. `agreed: true`
+  yoksa başka hiçbir şeye bakılmadan `signature_update_not_agreed` ile reddedilir.
+- `cancel_signature_update`: Süren güncellemeyi kısa süre içinde bitirir; `wasActive`, süren bir
+  güncelleme olup olmadığını söyler.
 
-Sürüm 5 dahil başka bir protokol sürümüyle gelen istek `unsupported_protocol` yanıtı alır.
+Sürüm 6 dahil başka bir protokol sürümüyle gelen istek `unsupported_protocol` yanıtı alır.
 
 ### Tarama raporu
 
@@ -62,7 +70,8 @@ gizlemez. Rapor; hedef, veritabanı kimliği ve `filesSeen`, `filesScanned`, `by
 sayaçlarının yanında şunları taşır:
 
 - `engines[]`: `id` (`nazar-hash` veya `clamav`), `programVersion`, `signatureSources[]`
-  (`name`, `identity`) ve `status`: `ran`, `not_configured`, `unavailable`, `failed` veya
+  (`name`, `identity`), `signatureGeneration`, `signaturesBuiltAt` (en yeni yapım tarihi) ve
+  `status`: `ran`, `not_configured`, `unavailable`, `failed` veya
   `timed_out`. Düzgün biten ve yalnız tek tek dosyalar için hata bildiren motorun durumu
   `ran` olur; o dosyalar incelenmemiş sayılır.
 - `coverageCounts`: sınıf başına dosya sayısı. Toplam `filesSeen` değerine eşittir. En iyiden
@@ -106,13 +115,52 @@ denetiminin yaptığını anlatır; `overallCoverage` `incomplete` olur.
 
 ### İçerik motoru
 
-Agent, mutlak dizinleri `NAZAR_CLAMAV_ENGINE_DIR`, `NAZAR_CLAMAV_DB_DIR` ve
-`NAZAR_CLAMAV_TEMP_DIR` ortam değişkenlerinden okur. Hiçbiri yoksa motor `not_configured`;
+Agent, mutlak dizinleri ortam değişkenlerinden okur; bunlar
+[yapılandırma](engine-integration.tr.md#yapılandırma) başlığında listelenir. Hiçbiri yoksa veya yalnız
+imza deposu verilmişse motor `not_configured`;
 yalnız bir kısmı varsa veya biri geçersizse `unavailable` olur ve Agent günlüğü ayarın adını
 değeri olmadan yazar. Program dosyaları başlangıçtan sonra arka planda doğrulanır; bu yüzden
 `health` hemen yanıtlanır. Bu denetim sürerken istenen tarama kendi süre bütçesi içinde
 bekler ve her tarama motoru yeniden doğrular. `health` başlangıç sonrası denetimi, rapor ise
 taramanın kendisini anlatır.
+
+### İmza güncellemeleri
+
+Güncellemenin ilerlemesi ve sonucu `health` yanıtından okunur, başlatan bağlantıya gönderilmez.
+Masaüstü sağlık bilgisini zaten sorar; güncelleme dakikalarca sürebilir ve bağlantının kapanmasıyla
+bitmemelidir. Bütün zamanlar 1970'ten beri geçen saniyedir. Yalnız sayılar ve kapalı kodlar vardır:
+serbest metin, yol, adres veya kimlik bulunmaz. Değeri olmayan alan `null` olur.
+
+| `signatures` alanı | İçerik |
+|---|---|
+| `updates` | `available` veya neden yapılamadığı: `checking`, `engine_not_configured`, `engine_unavailable`, `developer_folder`, `updater_missing`, `store_unavailable` |
+| `activity` | `idle`, `checking`, `downloading`, `waiting_for_scan`, `verifying`, `activating`, `going_back` |
+| `generation`, `databases[]` | Etkin kuşak ve `main`, `daily`, `bytecode` için `version` ile `builtAt`; en çok üç tane |
+| `lastProvenCheck` | Kullanılan imzalardan daha yenisinin sunulmadığı en son ne zaman kanıtlandı |
+| `lastSuccess` | Bir güncelleme en son ne zaman yeni imza getirdi |
+| `lastFailure` | `code` ve `at` |
+| `waitUntil` | Sunucuya bu zamandan önce sorulmaz; her yanıtta yeniden hesaplanır |
+| `clockProblem` | Yanıt anındaki saate göre `before_build_date` veya `ran_backwards` |
+| `notices[]` | `fell_back`, `state_lost`, `state_not_saved`, `leftovers_remain` |
+| `lastResult` | Agent başladığından beri biten son güncelleme: `run`, `outcome` (`updated`, `updated_not_newest`, `already_current`, `waiting`, `failed`), `failure`, `at` |
+| `wentBack` | Bir tarama kuşağı yükleyemedi: `outcome` (`previous`, `none_left`, `kept`, `failed`) ve `at` |
+
+Başarısızlık kodları: `offline`, `connection_failed`, `server_refused`, `server_error`,
+`patch_unavailable`, `damaged_data`, `lower_version`, `refused_generation`, `not_enough_space`,
+`cancelled`, `timed_out`, `updater_not_trusted`, `scanner_failed`, `busy`, `store_failed` ve
+`unknown`.
+
+Güncelleme sürerken gelen ikinci başlatma isteği, süren güncellemenin `run` değeriyle yanıtlanır.
+Güncelleme `available` değilse başlatma isteği `signature_update_unavailable`, Agent önceki imzalara
+dönerken gelirse `agent_busy` yanıtını alır.
+
+**Sağlık bilgisi ve tarama.** Masaüstü, raporu taramayı ayırırken gördüğü motor kimliğine bağlar;
+arada bir güncelleme başka imzaları yerine koyabilir. Bu yüzden masaüstü gördüğü kuşağı da gönderir.
+O kuşak artık yoksa Agent hemen `signature_generation_gone` yanıtını verir ve motora arka planda bakar;
+bu sürede `contentEngine.state` değeri `checking` olur. Masaüstü bu bitene kadar, en çok 30 saniye, sağlık
+bilgisini okur ve bir kez daha ister; bunu aynı süre
+bütçesi içinde ve yalnız imzalardan başka hiçbir şey değişmemişse yapar. Kimliğe uymayan rapor yine
+reddedilir ve arada verilen iptal kaybolmaz.
 
 Agent günlük satırları ve hata yanıtları taranan dosyaların yollarını içermez.
 

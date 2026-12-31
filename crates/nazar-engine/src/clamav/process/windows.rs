@@ -1,4 +1,4 @@
-use super::LaunchSpec;
+use super::{LaunchSpec, Rights};
 use std::ffi::{OsStr, OsString, c_void};
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -15,11 +15,14 @@ use windows_sys::Win32::Security::Authorization::{
     SetNamedSecurityInfoW,
 };
 use windows_sys::Win32::Security::{
-    ACL, CreateWellKnownSid, DuplicateTokenEx, GetSecurityDescriptorSacl,
-    LABEL_SECURITY_INFORMATION, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, SecurityAnonymous,
-    SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE,
-    TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenIntegrityLevel, TokenPrimary, WinLowLabelSid,
+    ACL, CreateRestrictedToken, CreateWellKnownSid, DACL_SECURITY_INFORMATION,
+    DISABLE_MAX_PRIVILEGE, DuplicateTokenEx, GetSecurityDescriptorDacl, GetSecurityDescriptorSacl,
+    LABEL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_MAX_SID_SIZE,
+    SID_AND_ATTRIBUTES, SecurityAnonymous, SetTokenInformation, TOKEN_ADJUST_DEFAULT,
+    TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenIntegrityLevel,
+    TokenPrimary, WELL_KNOWN_SID_TYPE, WinLowLabelSid, WinMediumLabelSid,
 };
+use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows_sys::Win32::System::JobObjects::{
     CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
@@ -51,7 +54,10 @@ pub(crate) struct EngineProcess {
 impl EngineProcess {
     pub(crate) fn start(spec: &LaunchSpec<'_>) -> io::Result<(Self, File)> {
         let job = create_job(spec.memory_cap)?;
-        let token = low_integrity_token()?;
+        let token = match spec.rights {
+            Rights::Scanner => low_integrity_token()?,
+            Rights::Updater => updater_token()?,
+        };
         let (output, child_output) = create_output_pipe()?;
         let null_device = OpenOptions::new().read(true).write(true).open("NUL")?;
         make_inheritable(raw(&child_output))?;
@@ -74,7 +80,7 @@ impl EngineProcess {
 
         let program = wide(spec.program.as_os_str())?;
         let mut command_line = command_line(spec.program.as_os_str(), spec.arguments)?;
-        let environment = environment_block()?;
+        let environment = environment_block(spec.rights)?;
         let working_dir = wide(spec.working_dir.as_os_str())?;
         // SAFETY: plain data, filled in by the call below.
         let mut created: PROCESS_INFORMATION = unsafe { zeroed() };
@@ -134,16 +140,37 @@ impl Drop for EngineProcess {
     }
 }
 
+/// Every program is in a job that ends with the Agent.
+pub(crate) fn end_all() {}
+
+/// Full control for the owner, the system and administrators, for nobody else, whatever the
+/// directory above allows. Without this the user may lack the right that
+/// [`allow_engine_writes`] needs. Only for an empty directory that we have just made: its owner
+/// may always set this.
+pub(crate) fn keep_for_this_user(directory: &Path) -> io::Result<()> {
+    set_security(
+        directory,
+        "D:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)",
+        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+    )
+}
+
 /// Lets a low-integrity process write into `directory`; everything else of the user stays
 /// readable but not writable for it.
 pub(crate) fn allow_engine_writes(directory: &Path) -> io::Result<()> {
-    let label = wide(OsStr::new("S:(ML;OICI;NW;;;LW)"))?;
+    set_security(directory, "S:(ML;OICI;NW;;;LW)", LABEL_SECURITY_INFORMATION)
+}
+
+/// `rights` holds one list, of the kind that `kind` names.
+fn set_security(directory: &Path, rights: &str, kind: u32) -> io::Result<()> {
+    let is_label = kind == LABEL_SECURITY_INFORMATION;
+    let rights = wide(OsStr::new(rights))?;
     let path = wide(directory.as_os_str())?;
     let mut descriptor = null_mut();
-    // SAFETY: `label` is a terminated string; the descriptor is freed below.
+    // SAFETY: `rights` is a terminated string; the descriptor is freed below.
     check(unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            label.as_ptr(),
+            rights.as_ptr(),
             SDDL_REVISION_1,
             &mut descriptor,
             null_mut(),
@@ -151,25 +178,24 @@ pub(crate) fn allow_engine_writes(directory: &Path) -> io::Result<()> {
     })?;
     let mut present = 0;
     let mut defaulted = 0;
-    let mut label_list: *mut ACL = null_mut();
-    // SAFETY: the descriptor was just made by the system; `label_list` points into it and is used
+    let mut list: *mut ACL = null_mut();
+    let read = if is_label {
+        GetSecurityDescriptorSacl
+    } else {
+        GetSecurityDescriptorDacl
+    };
+    // SAFETY: the descriptor was just made by the system; `list` points into it and is used
     // only before it is freed.
     let result = unsafe {
-        check(GetSecurityDescriptorSacl(
-            descriptor,
-            &mut present,
-            &mut label_list,
-            &mut defaulted,
-        ))
-        .and_then(|()| {
+        check(read(descriptor, &mut present, &mut list, &mut defaulted)).and_then(|()| {
             match SetNamedSecurityInfoW(
                 path.as_ptr(),
                 SE_FILE_OBJECT,
-                LABEL_SECURITY_INFORMATION,
+                kind,
                 null_mut(),
                 null_mut(),
-                null(),
-                label_list,
+                if is_label { null() } else { list },
+                if is_label { list } else { null() },
             ) {
                 0 => Ok(()),
                 code => Err(io::Error::from_raw_os_error(code.cast_signed())),
@@ -179,6 +205,15 @@ pub(crate) fn allow_engine_writes(directory: &Path) -> io::Result<()> {
     // SAFETY: allocated by the conversion call above and not used afterwards.
     unsafe { LocalFree(descriptor) };
     result
+}
+
+/// What this user may still write on the volume of `directory`.
+pub(crate) fn free_space(directory: &Path) -> io::Result<u64> {
+    let path = wide(directory.as_os_str())?;
+    let mut available = 0_u64;
+    // SAFETY: `path` is a terminated string and `available` a valid place for the answer.
+    check(unsafe { GetDiskFreeSpaceExW(path.as_ptr(), &mut available, null_mut(), null_mut()) })?;
+    Ok(available)
 }
 
 fn raw(handle: &OwnedHandle) -> HANDLE {
@@ -221,21 +256,31 @@ fn create_job(memory_cap: u64) -> io::Result<OwnedHandle> {
     Ok(job)
 }
 
-/// A copy of our own token whose integrity level is "low".
-fn low_integrity_token() -> io::Result<OwnedHandle> {
-    let access = TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT;
+const TOKEN_ACCESS: u32 =
+    TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT;
+
+fn own_token() -> io::Result<OwnedHandle> {
     let mut own: HANDLE = null_mut();
     // SAFETY: the pseudo handle needs no closing; `own` receives a new handle on success.
-    let own = unsafe {
-        check(OpenProcessToken(GetCurrentProcess(), access, &mut own))?;
-        OwnedHandle::from_raw_handle(own)
-    };
+    unsafe {
+        check(OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_ACCESS,
+            &mut own,
+        ))?;
+        Ok(OwnedHandle::from_raw_handle(own))
+    }
+}
+
+/// A copy of our own token whose integrity level is "low".
+fn low_integrity_token() -> io::Result<OwnedHandle> {
+    let own = own_token()?;
     let mut copy: HANDLE = null_mut();
     // SAFETY: `own` is an open token; `copy` receives a new handle on success.
     let copy = unsafe {
         check(DuplicateTokenEx(
             raw(&own),
-            access,
+            TOKEN_ACCESS,
             null(),
             SecurityAnonymous,
             TokenPrimary,
@@ -243,17 +288,41 @@ fn low_integrity_token() -> io::Result<OwnedHandle> {
         ))?;
         OwnedHandle::from_raw_handle(copy)
     };
+    set_integrity(&copy, WinLowLabelSid)?;
+    Ok(copy)
+}
 
+/// Our own token without the privileges that can be removed, at "medium" integrity even when the
+/// Agent itself stands higher.
+fn updater_token() -> io::Result<OwnedHandle> {
+    let own = own_token()?;
+    let mut restricted: HANDLE = null_mut();
+    // SAFETY: `own` is an open token, every list is empty, and `restricted` receives a new handle
+    // on success.
+    let restricted = unsafe {
+        check(CreateRestrictedToken(
+            raw(&own),
+            DISABLE_MAX_PRIVILEGE,
+            0,
+            null(),
+            0,
+            null(),
+            0,
+            null(),
+            &mut restricted,
+        ))?;
+        OwnedHandle::from_raw_handle(restricted)
+    };
+    set_integrity(&restricted, WinMediumLabelSid)?;
+    Ok(restricted)
+}
+
+fn set_integrity(token: &OwnedHandle, level: WELL_KNOWN_SID_TYPE) -> io::Result<()> {
     let mut sid = [0_u32; (SECURITY_MAX_SID_SIZE as usize).div_ceil(4)];
     let mut sid_size = size_of_val(&sid) as u32;
     // SAFETY: the buffer is aligned and as large as any SID can be.
     check(unsafe {
-        CreateWellKnownSid(
-            WinLowLabelSid,
-            null_mut(),
-            sid.as_mut_ptr().cast(),
-            &mut sid_size,
-        )
+        CreateWellKnownSid(level, null_mut(), sid.as_mut_ptr().cast(), &mut sid_size)
     })?;
     let label = TOKEN_MANDATORY_LABEL {
         Label: SID_AND_ATTRIBUTES {
@@ -264,13 +333,12 @@ fn low_integrity_token() -> io::Result<OwnedHandle> {
     // SAFETY: `label` and the SID it points to are alive during the call.
     check(unsafe {
         SetTokenInformation(
-            raw(&copy),
+            raw(token),
             TokenIntegrityLevel,
             (&raw const label).cast(),
             size_of_val(&label) as u32 + sid_size,
         )
-    })?;
-    Ok(copy)
+    })
 }
 
 /// Returns our reading end and the child's writing end.
@@ -352,8 +420,9 @@ fn wide(text: &OsStr) -> io::Result<Vec<u16>> {
     Ok(units)
 }
 
-/// The only variable a Windows program needs to start; everything of ours stays out.
-fn environment_block() -> io::Result<Vec<u16>> {
+/// The only variable a Windows program needs to start; everything of ours stays out. The updater
+/// is also told to read no OpenSSL settings: it would take them from a directory for all programs.
+fn environment_block(rights: Rights) -> io::Result<Vec<u16>> {
     let mut buffer = [0_u16; 512];
     // SAFETY: the pointer and length describe `buffer`.
     let length =
@@ -363,7 +432,11 @@ fn environment_block() -> io::Result<Vec<u16>> {
     }
     let mut entry = OsString::from("SystemRoot=");
     entry.push(OsString::from_wide(&buffer[..length]));
-    let mut block = wide(&entry)?;
+    let mut block = match rights {
+        Rights::Scanner => Vec::new(),
+        Rights::Updater => wide(OsStr::new("OPENSSL_CONF=NUL"))?,
+    };
+    block.extend(wide(&entry)?);
     block.push(0);
     Ok(block)
 }
@@ -403,6 +476,49 @@ fn command_line(program: &OsStr, arguments: &[OsString]) -> io::Result<Vec<u16>>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::Security::{
+        GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenPrivileges,
+    };
+
+    /// The answer to a question about a token, in units that give the needed alignment.
+    fn ask(token: &OwnedHandle, class: i32) -> Vec<usize> {
+        let mut answer = vec![0_usize; 1_024];
+        let mut length = 0;
+        // SAFETY: the pointer and the size describe `answer`.
+        check(unsafe {
+            GetTokenInformation(
+                raw(token),
+                class,
+                answer.as_mut_ptr().cast(),
+                size_of_val(answer.as_slice()) as u32,
+                &mut length,
+            )
+        })
+        .unwrap();
+        answer
+    }
+
+    fn integrity(token: &OwnedHandle) -> u32 {
+        let answer = ask(token, TokenIntegrityLevel);
+        // SAFETY: the system has written this structure there, and the SID it points to is in the
+        // same buffer.
+        unsafe {
+            let sid = (*answer.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+            let last = u32::from(*GetSidSubAuthorityCount(sid)) - 1;
+            *GetSidSubAuthority(sid, last)
+        }
+    }
+
+    #[test]
+    fn the_updater_has_medium_integrity_and_only_the_privilege_that_cannot_be_removed() {
+        let token = updater_token().unwrap();
+        assert_eq!(integrity(&token), 0x2000);
+        let privileges = ask(&token, TokenPrivileges);
+        // SAFETY: the answer starts with the number of privileges.
+        let count = unsafe { *privileges.as_ptr().cast::<u32>() };
+        assert!(count <= 1, "{count}");
+        assert_eq!(integrity(&low_integrity_token().unwrap()), 0x1000);
+    }
 
     #[test]
     fn quotes_arguments() {

@@ -377,6 +377,66 @@ button:focus-visible, summary:focus-visible, p:focus-visible {
 .signature-sources li { color: var(--text-muted); }
 .signature-sources span { color: var(--text); }
 
+/* An action inside a line of text */
+.text-action {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--size-small);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.text-action:hover { color: var(--text); }
+.component-list__more { display: flex; justify-content: space-between; gap: var(--space-3); }
+.component-list__more .text-action { flex: 0 0 auto; }
+.engine-list .text-action { display: block; margin-top: 2px; color: var(--text-muted); }
+
+/* The place for signatures */
+.signatures__state { display: flex; gap: 10px; }
+.signatures .pane__body > .muted { margin-top: 2px; padding-left: 28px; }
+.signatures__progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  margin-top: var(--space-3);
+}
+.signatures__progress > div { flex: 1 1 auto; min-width: 0; }
+.signatures__progress .secondary-action { flex: 0 0 auto; }
+.signatures__messages > p { margin-top: var(--space-3); }
+.signatures__facts { margin-top: var(--space-3); border-top: 1px solid var(--border); }
+.signatures__facts > div, .asking-window__facts > div {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border);
+}
+.signatures__facts dt, .asking-window__facts dt { color: var(--text-muted); }
+.signatures__facts dd { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.signatures__switch { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); margin-top: var(--space-3); }
+.signatures__switch input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
+.signatures__switch input:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.signatures__switch p { flex: 1 0 100%; padding-left: 22px; }
+.signatures .diagnostic-details { margin-top: var(--space-3); }
+.signatures__actions { align-items: center; gap: var(--space-3); }
+.signatures__actions button { flex: 0 0 auto; }
+.signatures__withdraw { margin-left: auto; }
+
+/* Our own window over the page */
+.asking-window {
+  width: min(600px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  color: var(--text);
+}
+.asking-window:not([open]) { display: none; }
+.asking-window::backdrop { background: var(--backdrop); }
+.asking-window .pane__body > * + * { margin-top: var(--space-3); }
+.asking-window__facts > div { grid-template-columns: 124px minmax(0, 1fr); padding: 7px 0; }
+.asking-window__facts > div:first-child { border-top: 1px solid var(--border); }
+.asking-window .pane__footer { gap: var(--space-2); }
+
 /* Home: the state across the top, two panes side by side below it */
 .page--home {
   display: grid;
@@ -536,6 +596,10 @@ button:focus-visible, summary:focus-visible, p:focus-visible {
 
 /* Product areas: a pane as tall as its content, never taller than the window */
 .page--area { display: grid; align-content: start; grid-template-rows: fit-content(100%); overflow: hidden; }
+/* Security: the signatures keep their height, the catalogue scrolls when there is no room */
+.page--security { display: flex; flex-direction: column; gap: var(--space-3); }
+.page--security > .pane { flex: 0 1 auto; min-height: 150px; }
+.page--security > .signatures { flex-shrink: 0; min-height: 0; max-height: calc(100% - 162px); }
 .area-module-grid { margin-top: var(--space-3); border-top: 1px solid var(--border); }
 .area-module-grid__label {
   padding: 6px 0;

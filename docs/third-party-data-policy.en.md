@@ -2,19 +2,19 @@
 
 [Türkçe](third-party-data-policy.tr.md)
 
-**Decision of 30 December 2026 — conditional on the outcome of stage 1.** There is no
-third-party engine in the product today. Running ClamAV as a separate, low-privilege
-program beside Nazar will be evaluated in stage 1 of the [roadmap](roadmap.en.md); the
-engine is not linked into Nazar. After the experiment's written report, the project owner
-decides "continue" or "stop". This decision replaces the rule "Nazar does not use
+**Decision of 30 December 2026.** ClamAV runs as a separate, low-privilege program beside
+Nazar; the engine is not linked into Nazar. Stage 1 of the [roadmap](roadmap.en.md)
+evaluated this, and after its written report the project owner decided "continue" on the same
+day. So far this exists in development builds only, and no third-party engine is shipped to
+users. This decision replaces the rule "Nazar does not use
 third-party engines as its product engine".
 
 - **Independence:** Engines are attached so that they can be replaced; if ClamAV becomes
   unavailable, the product must stand. Nazar's own signed database (`.etdb`) and data
   pipeline continue as the second, independent line.
-- **Signatures:** Nazar does not redistribute ClamAV signatures. If stage 1 passes,
-  signatures are fetched on the user's device from the official source; whether the terms
-  allow this is read in stage 1.
+- **Signatures:** Nazar does not redistribute ClamAV signatures. They are fetched on the
+  user's device from the official source with the official program `freshclam`, and only after
+  the person has agreed; see [signature updates](engine-integration.en.md#signature-updates).
 
 For the `.etdb` line, hashes, rules, metadata, and classifications from suitable sources
 are inputs to our own validation and compilation pipeline. The acceptance requirements and
@@ -50,9 +50,8 @@ No record enters the release database without these fields:
 - ClamAV remains `review_required`/`pending`: no ClamAV database record enters a release
   until explicit commercial-use, derived-indicator, original-data redistribution, and
   derived-data redistribution rights for the selected material and distribution model
-  are documented and approved. No ClamAV engine runs in the product today; running it as a
-  separate program is being evaluated in stage 1 of the [roadmap](roadmap.en.md), and
-  Nazar does not redistribute ClamAV signatures.
+  are documented and approved. The ClamAV engine runs as a separate program in development
+  builds only, and Nazar does not redistribute ClamAV signatures.
 - A public YARA rule is not automatically redistributable; the license and attribution
   obligations of every repository and rule override are tracked separately.
 - Data with unclear licensing or no reliable revocation path cannot enter a release package.

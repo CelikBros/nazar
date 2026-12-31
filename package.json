@@ -13,6 +13,7 @@
     "test:interface-contract": "node scripts/check-interface-contract.mjs",
     "test:result-pagination": "node --test scripts/result-pagination.test.mjs",
     "test:scan-headline": "node --test scripts/scan-headline.test.mjs",
+    "test:signature-view": "node --test scripts/signature-view.test.mjs",
     "test:rust": "node scripts/test-rust-workspace.mjs",
     "build:tauri": "npm run prepare:agent:release && tsc && vite build",
     "desktop:standalone": "tauri build --no-bundle",

@@ -17,7 +17,8 @@
 - Every data package and metadata field downloaded from the network.
 - Third-party rules, hashes, classifications, and file-type labels.
 - File and network events received from the operating system.
-- Every output line and exit code of an external scan engine.
+- Every output line and exit code of an external scan engine and of the signature updater.
+- Every signature file the updater has downloaded, until the scanner has verified it.
 
 ## Primary threats and controls
 
@@ -38,6 +39,9 @@
 | Content hides where neither Nazar nor the engine looks | Names that Windows would change, NTFS data streams, data between ZIP entries, and archives inside other files are reported as gaps |
 | A file is exchanged during the scan and its size and time are restored | Comparison of the change time and file identity after the engine run |
 | A hostile file name forges a result line of the engine | Names inside archives are never requested; a line counts only if it matches exactly one listed path; paths with line breaks are not handed over; one unknown line makes the run incomplete |
+| A signature update is damaged, cut short, or interrupted | Work on a copy, verification by the scanner itself, and a switch in one step; the previous generation is kept |
+| A server delivers older or incomplete signatures, or the updater claims success wrongly | Versions compared before and after and with the highest ever active; only the expected files; exit code 0 alone proves nothing |
+| The updater is replaced, taken over, or runs on | Pinned files, no privileges, Job object, memory and time limits; on Windows it ends with the Agent |
 
 ## External scan engine
 
@@ -61,8 +65,37 @@ that can fail or be taken over. How the controls work is described in
   `Zone.Identifier` stream, or an archive inside another file whose header was altered.
 - On Windows a program can also restore the change time of a file it has exchanged in place; this
   is not noticed.
-- On Linux and macOS the engine outlives an Agent that is killed, and a file name containing `": "`
-  can make a result line ambiguous. Both are to be settled before the engine is used there.
+- On macOS the engine outlives an Agent that is killed, and on Linux and macOS a file name containing
+  `": "` can make a result line ambiguous. Both are to be settled before the engine is used there.
+
+## Signature updater
+
+In development builds the Agent can start the official program `freshclam` to download signatures. How it
+works is described in [scan engine integration](engine-integration.en.md). It is
+the first program of Nazar that needs the network, and it has more rights than the scanner:
+
+- Without the person's consent nothing contacts the network. The desktop's own code decides this, not the
+  web page, and the Agent refuses a request that does not say that the person has agreed. The consent is in
+  a file of the user; another program of the same user can change it, or start the updater itself.
+- On Windows it runs under the user's account at medium integrity, without the privileges that can be
+  removed. At the scanner's low level HTTPS does not work. The system does not limit where it writes, so
+  an updater that has been taken over could change the user's files. What it downloads is examined by
+  the scanner at low integrity before it is used.
+- If the Agent runs as an administrator, the updater keeps the membership in the administrators' group.
+  The Agent is not meant to run in this way.
+- It trusts every root certificate in the Windows store, also those that other programs have added. Such
+  a program can read the connection. It cannot forge databases, because these are signed by their publisher.
+- It leaves the device with: a DNS query, the IP address, and its version, operating system, architecture,
+  a random identifier that stays the same, and the date of the signatures present
+  (`If-Modified-Since`). No file names, hashes, or results. If the server redirects it, the other address
+  learns the same.
+- Consent that is withdrawn in one window stops an update that runs in another window up to a minute later.
+- The store belongs to the user. Its checksums and its highest versions do not protect against a process
+  of the same user that changes them deliberately. The limits of the next section apply here, too.
+- A server that keeps claiming an old version to be the newest can hold updates back unnoticed; only the
+  build date shows it.
+- On Linux and macOS it would have the rights of the Agent, and on macOS it would outlive an Agent that is
+  killed. There is no pinned manifest for these systems, so it cannot be used there yet.
 
 ## Rollback-protection boundary
 

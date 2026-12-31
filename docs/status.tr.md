@@ -2,22 +2,23 @@
 
 [English](status.en.md)
 
-Son güncelleme: 30 Aralık 2026
+Son güncelleme: 31 Aralık 2026
 
 ## Yön kararı
 
 Projenin yönü 30 Aralık 2026'da kararlaştırıldı; amaç, aşamalar ve riskler
 [yol haritasındadır](roadmap.tr.md). Ürünün dışında yapılan ClamAV deneyi (1. aşama) aynı gün
-tamamlandı ve proje sahibi devam kararı verdi. Motorun bağlanması (2. aşama) sürmektedir; şimdiye
-kadar ekledikleri aşağıda listelenmiştir. ClamAV ile ilgili her şey yalnız geliştirme içindir:
-hiçbir parçası kullanıcılara dağıtılmaz ve koruma değildir.
+tamamlandı ve proje sahibi devam kararı verdi. Motorun bağlanması (2. aşama) da aynı gün
+tamamlanıp ana dala birleştirildi. İmza güncellemeleri (3. aşama) 31 Aralık'ta
+tamamlandı. İkisinin ekledikleri aşağıda listelenmiştir. ClamAV ile ilgili her
+şey yalnız geliştirme içindir: hiçbir parçası kullanıcılara dağıtılmaz ve koruma değildir.
 
 ## Tamamlanan temel
 
 - M0 mimari, tehdit modeli, yol haritası ve üçüncü taraf veri politikası.
 - Rust workspace ve `core`, `protocol`, `agent`, `threat-db` crate sınırları.
 - 64 KiB sınırlı, oturum anahtarlı, işlem süreleri sınırlanmış ve açık
-  `scan_timed_out` sonucu bulunan sürümlü yerel IPC v6.
+  `scan_timed_out` sonucu bulunan sürümlü yerel IPC v7.
 - Agent sağlık, dosya/dizin tarama ve etkin taramayı iptal komutları.
 - Akış halinde SHA-256; dosya boyutu, dosya sayısı, dizin derinliği, monotonik toplam
   süre ve reparse point/symlink kontrolleri.
@@ -64,7 +65,7 @@ hiçbir parçası kullanıcılara dağıtılmaz ve koruma değildir.
   Agent iptal akışı.
 - Görülen dosya, taranan dosya ve taranan bayt için hız sınırlandırılmış canlı sayaçlar; bilinmeyen dizin toplamı için yanıltıcı yüzde gösterilmez.
 - Masaüstü arayüzünden imzalı `.etdb` paketi seçme, doğrulama, yerel store'a aktive etme ve Agent'ı aktif veritabanıyla yeniden başlatma akışı.
-- IPC protokolü v6 Agent sağlık yanıtı; sürüm ve imza sayısına ek olarak etkin paketin
+- IPC protokolü v7 Agent sağlık yanıtı; sürüm ve imza sayısına ek olarak etkin paketin
   `releaseSequence` değerini ve kesin paket SHA-256 kimliğini bildirir. Tamamlanan her
   tarama raporu aynı değişmez Agent-oturumu veritabanı özetini taşır; böylece sonuç
   kökeni tarama öncesinde frontend tarafından alınmış bir durum kopyasına dayanmaz.
@@ -135,7 +136,7 @@ hiçbir parçası kullanıcılara dağıtılmaz ve koruma değildir.
 - Gömülü production arayüzünü kullanan, Vite'tan bağımsız standalone masaüstü derleme komutu.
 - Biçim, sidecar hazırlama, Rust testleri, Clippy ve arayüz derlemesi için Windows, Linux ve macOS sürekli entegrasyon işleri.
 
-### 2. aşamanın şimdiye kadar ekledikleri (yalnız geliştirme)
+### 2. aşamanın ekledikleri (yalnız geliştirme)
 
 Ayrıntılar ve sınırlar [tarama motorunun bağlanması](engine-integration.tr.md) belgesindedir.
 
@@ -152,13 +153,32 @@ Ayrıntılar ve sınırlar [tarama motorunun bağlanması](engine-integration.tr
   değişen imza dosyaları ve bir dosya için saklanandan fazla bulgu. Listelenemeyen bir alt klasör
   artık taramayı bitirmez, eksik sayılır. Agent, zorla kapatılan bir Agent'ın bıraktığı çalışma
   dizinlerini de siler.
-- Kapsamı, bulguyu ve eylemi ayrı tutan IPC v6 raporu: beş kapsam sınıfı, yalnız Agent'ın
+- Kapsamı, bulguyu ve eylemi ayrı tutan IPC raporu: beş kapsam sınıfı, yalnız Agent'ın
   hesapladığı genel düzey ve her zaman boş olan eylem listesi.
 - Kesin hash motorunu, kapsam denetleyicisini ve isteğe bağlı içerik motorunu birlikte yöneten
   Agent; tarama sırasında değişen dosyaları da yakalar. Motor yapılandırılmamışsa genel kapsam en
   iyi durumda `unverified` olur.
-- Masaüstü yeni raporu kabul eder, ancak yalnız asgari biçimde gösterir: `no_known_gap` dışındaki
-  her şey eksik olarak görünür.
+- Masaüstünün sonuç ekranı kapsamı, bulguyu ve eylemi ayrı ayrı gösterir; tam incelenemeyen dosyaları
+  adıyla bildirir.
+
+### 3. aşamanın ekledikleri (yalnız geliştirme)
+
+- Güncelleyicisi olan bir imza deposu: resmî imzaları `freshclam` getirir, tarayıcı bir kopya üzerinde
+  doğrular ve imzalar tek adımda yerine konur; öncekiler saklanır.
+- Agent depoyla tarar, istek üzerine onu günceller, durumu ve sonucu IPC v7 ile bildirir ve motor imzaları
+  yükleyemezse geri döner. Güncelleme taramayı hiç bekletmez.
+- Onayı ve zamanlamayı masaüstü tutar. Ekranları Türkçe ve İngilizce olarak onayı sorar, imzaların
+  tarihini, yaşını ve durumunu gösterir; güncellemeyi başlatır, iptal eder ve kapatır.
+- Ana sayfa yedi günden eski imzalar için uyarır; tarama sonucu, kullandığı imzaların tarihini yazar. Eski
+  imzalar taramayı hiç engellemez.
+- Bilerek bozulan ve yine de çalışanlar: güncellemenin her adımında zorla kapatılan Agent; bağlantıyı
+  kesen, susan, reddeden, başka yere yönlendiren veya hiç bitirmeyen sunucular; elle değiştirilen imza
+  dosyaları; yanlış saat; aynı depoda iki Agent ve art arda yirmi güncelleme. Agent, tarayıcısı ve
+  güncelleyicisi, zorla kapatılan masaüstüyle birlikte sona erer.
+- Testler aynı makinedeki bir sunucuyu kullanır; ekranlar yerine konmuş yanıtlarla denetlendi.
+- 31 Aralık 2026'da Windows'ta resmî sunucudan ilk güncelleme pencereden başlatıldı: onay, indirme,
+  tarayıcıyla doğrulama ve geçiş yaklaşık yarım dakika sürdü; zararsız örnek ardından bu imzalarla
+  tarandı. Resmî sunucudan yalnız değişen bölümün indirilmesi henüz denenmedi.
 
 ## Doğrulanan davranış
 
@@ -176,15 +196,15 @@ kanıtlar; gerçek malware kapsamını veya uç nokta korumasını kanıtlamaz.
 Temmuz 2026'daki tam doğrulama koşusu geçmiştir: Rust ve Tauri testleri, uyarıları hata sayan
 workspace Clippy, production arayüz build'i, arayüz sözleşmesi, paketli GUI smoke testi,
 PostgreSQL 18.4 migration/entegrasyon paketi, zararsız edinim CLI fixture'ı ve `npm audit`
-(bildirilen sıfır güvenlik açığı). O gün yazılan test sayıları artık güncel değildir; çünkü 2.
-aşama yeni testler eklemiştir.
+(bildirilen sıfır güvenlik açığı). O gün yazılan test sayıları artık güncel değildir; çünkü 2. ve
+3. aşamalar yeni testler eklemiştir.
 
 30 Aralık 2026'da yeni crate'lerin ve Agent'ın testleri Windows'ta GNU araç zinciriyle, sürekli
 entegrasyonda ise Linux ve macOS üzerinde geçti. Gerçek ClamAV ile yapılan testler yalnız motorun
 bulunduğu yerde çalışır: bir Windows geliştirme makinesinde geçtiler, sürekli entegrasyonda
 çalışmazlar. Kendi zararsız imzalarımızı ve dosyalarımızı kullanırlar; zararlı yazılım tespitini
 değil, eksiklerin ve arızaların bildirildiğini kanıtlarlar. Yukarıda anlatılan paketli GUI smoke
-testi IPC v6 raporuyla henüz doğrulanmadı.
+testi 31 Aralık 2026'da aynı makinede IPC v7 ile, içerik motoru olmadan geçti.
 
 Yerel Windows GNU Tauri test executable'ı üretilmiş Common Controls
 v6 kaynağının açıkça bağlanmasını gerektirir; bu yalnız test koşusuna uygulanmış ve
@@ -192,8 +212,7 @@ sonrasında ürün build scriptinden kaldırılmıştır.
 
 ## Devam eden iş
 
-- 2. aşama: yeni raporun masaüstü sonuç ekranı; kapsamı, bulguyu ve eylemi ayrı ayrı gösterecek.
-- İmza güncellemelerinden karantinaya kadar 3–8. aşamalar başlamadı; sıraları ve tamamlanma
+- Karantinaya kadar 4–8. aşamalar başlamadı; sıraları ve tamamlanma
   kapıları [yol haritasındadır](roadmap.tr.md).
 - Uçtan uca taşınan paket digest kimliğini koruyan, ayrıcalıklı servise ait kalıcı yayın
   durumu; kullanıcıya ait mevcut preview store tam bir anti-rollback güven sınırı

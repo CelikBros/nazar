@@ -3,7 +3,9 @@
 
 #![allow(dead_code)]
 
-use nazar_engine::clamav::{ENGINE_DIR_SETTING, SIGNATURE_DIR_SETTING, TEMP_DIR_SETTING};
+use nazar_engine::clamav::{
+    ENGINE_DIR_SETTING, SIGNATURE_DIR_SETTING, STORE_DIR_SETTING, TEMP_DIR_SETTING,
+};
 use nazar_ipc_client::AgentClient;
 use nazar_protocol::{
     AgentResponse, ContentEngineHealth, ContentEngineState, HealthResponse, MAX_SCAN_DURATION_MS,
@@ -55,7 +57,12 @@ impl Agent {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
-        for name in [ENGINE_DIR_SETTING, SIGNATURE_DIR_SETTING, TEMP_DIR_SETTING] {
+        for name in [
+            ENGINE_DIR_SETTING,
+            SIGNATURE_DIR_SETTING,
+            STORE_DIR_SETTING,
+            TEMP_DIR_SETTING,
+        ] {
             command.env_remove(name);
         }
         command.envs(settings.iter().map(|(name, value)| (name, value)));
@@ -115,6 +122,7 @@ impl Agent {
                 scan_id.to_owned(),
                 path.to_str().unwrap().to_owned(),
                 u64::try_from(limit.as_millis()).unwrap(),
+                None,
                 on_progress,
             )
             .unwrap()

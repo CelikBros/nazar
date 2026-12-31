@@ -2,21 +2,22 @@
 
 [Türkçe](status.tr.md)
 
-Last updated: 30 December 2026
+Last updated: 31 December 2026
 
 ## Direction decision
 
 The project's direction was decided on 30 December 2026; the purpose, stages, and risks
 are in the [roadmap](roadmap.en.md). Stage 1, the ClamAV experiment outside the product, was
 completed on the same day, and the project owner decided to continue. Stage 2, attaching the
-engine, is in progress; what it has added so far is listed below. Everything related to ClamAV
-exists for development only: nothing of it is shipped to users, and it is not protection.
+engine, was completed and merged on the same day as well. Stage 3, signature updates, was
+completed on 31 December. What both have added is listed below. Everything related to ClamAV exists for development only: nothing of it is
+shipped to users, and it is not protection.
 
 ## Completed foundation
 
 - M0 architecture, threat model, roadmap, and third-party data policy.
 - Rust workspace and `core`, `protocol`, `agent`, and `threat-db` crate boundaries.
-- Versioned local IPC v6 with a 64 KiB bound, session-token authentication, bounded
+- Versioned local IPC v7 with a 64 KiB bound, session-token authentication, bounded
   operations, and an explicit `scan_timed_out` result.
 - Agent health, file/directory scan, and active-scan cancellation commands.
 - Streaming SHA-256 plus file-size, file-count, directory-depth, monotonic total-duration,
@@ -63,7 +64,7 @@ exists for development only: nothing of it is shipped to users, and it is not pr
   states, with polling and a user-requested Agent cancellation flow.
 - Rate-limited live scan counters for files seen, files scanned, and scanned bytes; no misleading percentage is shown for unknown directory totals.
 - Desktop selection, verification, local-store activation of a signed `.etdb` package, followed by Agent restart with the active database.
-- IPC protocol v6 Agent health reports the active package `releaseSequence` and exact
+- IPC protocol v7 Agent health reports the active package `releaseSequence` and exact
   package SHA-256 identity in addition to its version and signature count. Every
   completed scan report carries the same immutable Agent-session database snapshot, so
   result provenance does not depend on a pre-scan frontend status snapshot.
@@ -134,7 +135,7 @@ exists for development only: nothing of it is shipped to users, and it is not pr
 - A Vite-independent standalone desktop build command using the embedded production frontend.
 - Windows, Linux, and macOS continuous-integration jobs for formatting, sidecar preparation, Rust tests, Clippy, and the frontend build.
 
-### Added by stage 2 so far (development only)
+### Added by stage 2 (development only)
 
 Details and limits are in [scan engine integration](engine-integration.en.md).
 
@@ -150,13 +151,33 @@ Details and limits are in [scan engine integration](engine-integration.en.md).
   empty or change during the run, and more findings than are kept for a file. A subfolder that
   cannot be listed is now a gap instead of the end of the scan, and the Agent removes run
   directories that a killed Agent left behind.
-- An IPC v6 report that keeps coverage, finding, and action apart: five coverage classes, an
+- An IPC report that keeps coverage, finding, and action apart: five coverage classes, an
   overall level computed only by the Agent, and an action list that is always empty.
 - Agent orchestration of the exact-hash engine, the coverage inspector, and the optional content
   engine, including detection of files that change during the scan. Without a configured engine
   the overall coverage is `unverified` at best.
-- The desktop accepts the new report but shows it only in a minimal form: anything other than
-  `no_known_gap` appears as incomplete.
+- The desktop's result screen shows coverage, finding, and action separately and names files that
+  were not fully examined.
+
+### Added by stage 3 (development only)
+
+- A signature store with an updater: official signatures are fetched by `freshclam`, verified by the
+  scanner on a copy, and put in place in one step; the previous ones are kept.
+- The Agent scans with the store, updates it on request, reports state and result over IPC v7, and
+  goes back when the engine cannot load the signatures. Updates never hold up a scan.
+- The desktop keeps the consent and the schedule. Its screens ask for the consent, show the date, age,
+  and state of the signatures, and start, cancel, and switch off updates in Turkish and English.
+- The home page warns about signatures older than seven days, and a scan result names the date of the
+  signatures it used. Old signatures never block a scan.
+- What was broken on purpose and still works: an Agent killed in every phase of an update, servers that
+  cut, stall, refuse, redirect, or never end, signature files changed by hand, a wrong clock, two Agents
+  on one store, and twenty updates in a row. The Agent, its scanner, and its updater end with a desktop
+  that was killed.
+- The tests use a server on the same machine and the screens were checked with substituted answers.
+- On 31 December 2026 a first update from the official server was started from the window on Windows:
+  consent, download, proof with the scanner, and activation took about half a minute, and a scan of the
+  harmless sample then ran with those signatures. Fetching only a changed part from the official server
+  has not been tried yet.
 
 ## Verified behavior
 
@@ -175,14 +196,14 @@ The complete verification run of July 2026 passed: the Rust and Tauri tests, wor
 with warnings denied, the frontend production build, the interface contract, the packaged GUI
 smoke test, the PostgreSQL 18.4 migration/integration suite, the harmless acquisition CLI
 fixture, and `npm audit` (zero reported vulnerabilities). The test counts recorded then are no
-longer current, because stage 2 has added tests.
+longer current, because stages 2 and 3 have added tests.
 
 On 30 December 2026 the tests of the new crates and of the Agent passed on Windows with the GNU
 toolchain and in continuous integration on Linux and macOS. The tests with the real ClamAV run
 only where the engine is present: they passed on a Windows development machine and do not run in
 continuous integration. They use harmless signatures and files of our own and prove the reporting
 of gaps and failures, not the detection of malware. The packaged GUI smoke test described above
-has not yet been confirmed with the IPC v6 report.
+passed with IPC v7 on 31 December 2026 on the same machine, without a content engine.
 
 The local Windows GNU Tauri test executable needs the generated
 Common Controls v6 resource linked explicitly; this was applied only to the test run
@@ -190,9 +211,7 @@ and removed from the product build script afterward.
 
 ## Work in progress
 
-- Stage 2: the desktop result screen for the new report, which will show coverage, finding, and
-  action separately.
-- Stages 3–8, from signature updates to quarantine, have not started; their order and completion
+- Stages 4–8, up to quarantine, have not started; their order and completion
   gates are in the [roadmap](roadmap.en.md).
 - A privileged-service-owned persistent release state that protects the package digest
   identity now carried end to end; the current user-owned preview store is not a

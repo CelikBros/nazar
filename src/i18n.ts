@@ -395,6 +395,211 @@ const tr = {
   errorScanLimitExceeded: "Tarama kaynak sınırını aştı",
   errorScanTimedOut: "Tarama toplam süre sınırını aştı",
   errorUnknown: "Tarama başlatılamadı",
+  sigTitle: "ClamAV imzaları",
+  sigWhat:
+    "İmza, bilinen bir zararlı dosyayı tanıtan kayıttır; ClamAV taradığınız dosyaları bu kayıtlarla karşılaştırır.",
+  sigOpen: "İmza güncellemeleri",
+  sigDated: "{date} tarihli",
+  sigAgeToday: "1 günden yeni",
+  sigAgeOne: "1 günlük",
+  sigAgeMany: "{count} günlük",
+  sigAge: "{age}",
+  sigAgeSentence: "İmzalar {age}.",
+  sigLineNone: "Yok",
+  sigLineUpdating: "Güncelleniyor",
+  sigLineAgeUnknown: "Yaşı bilinmiyor",
+  sigLineFailed: "son güncelleme denemesi başarısız",
+  sigStateLoading: "İmzaların durumu soruluyor.",
+  sigStateNone: "Henüz imza yok; dosya ve klasör taraması bu yüzden kapalı.",
+  sigStateNotKept: "İmzalar güncel tutulmuyor: indirme izni yok.",
+  sigStateNoDate: "İmzaların tarihi bilinmiyor.",
+  sigStateNewest: "İmzalar {age}; son denetimde sunucuda daha yenisi yoktu.",
+  sigStateOld: "İmzalar eski: {age}. Yeni çıkan tehditler tanınmayabilir.",
+  sigStateOldNewest: "İmzalar eski: {age}; ancak son denetimde sunucuda daha yenisi yoktu.",
+  sigHomeNeededTitle: "Tarama için ClamAV imzaları gerekiyor",
+  sigHomeNoneTitle: "Tarama yapılamıyor: ClamAV imzaları yok",
+  sigHomePreparingTitle: "ClamAV imzaları hazırlanıyor",
+  sigHomeNotKeptTitle: "ClamAV imzaları güncel tutulmuyor",
+  sigHomeClockTitle: "Bilgisayarın saati yanlış görünüyor",
+  sigHomeOldTitle: "ClamAV imzaları eski: {age}",
+  sigNothingWithoutConsent: "Nazar izniniz olmadan imza indirmez.",
+  sigConsentOutdated: "İzin metni değişti; imza indirmek için yeniden izniniz gerekiyor.",
+  sigConsentMismatch:
+    "Nazar'ın program parçaları birbirine uymuyor; bu yüzden izin istenemiyor ve hiçbir şey indirilmiyor. Nazar'ı yeniden kurun.",
+  sigOpensByItself: "Bitince tarama kendiliğinden açılır.",
+  sigScanStillPossible: "Tarama yapabilirsiniz.",
+  sigMayDownload: "İmzaları şimdi indirebilirsiniz.",
+  sigOldRisk: "Yeni çıkan tehditler tanınmayabilir; tarama yine yapabilirsiniz.",
+  sigOldButNewest: "Son denetimde sunucuda daha yenisi yoktu; bir şey yapmanız gerekmez.",
+  sigUpdateAdvice: "İmzaları şimdi güncelleyin.",
+  homeScanIncomplete:
+    "Bazı içeriğe bakılamadı; o dosyalar için “temiz” denemez. Nedenleri tarama ekranında.",
+  sigAskDownload: "İmzaları indir…",
+  sigAskUpdates: "Güncellemeye izin ver…",
+  sigUpdateNow: "Şimdi güncelle",
+  sigCancel: "İptal",
+  sigCancelling: "İptal ediliyor",
+  sigAutomatic: "Nazar açıkken günde bir kez kendiliğinden denetle",
+  sigAutomaticOff: "Kapalı; imzalar yalnız siz “Şimdi güncelle” deyince denetlenir.",
+  sigWithdraw: "İzni geri al…",
+  sigFactDate: "İmzaların tarihi",
+  sigFactVersions: "Veritabanları",
+  sigFactCheck: "Son denetim",
+  sigFactAttempt: "Son deneme",
+  sigCheckNever: "Henüz yok",
+  sigCheckedNothingNewer: "{time} · daha yenisi yoktu",
+  sigDatabaseMain: "ana",
+  sigDatabaseDaily: "günlük",
+  sigDatabaseBytecode: "bytecode",
+  sigDatabaseVersion: "{name}: sürüm {version}",
+  sigFactGeneration: "Kuşak",
+  sigFactCodes: "Kodlar",
+  sigFactSuccess: "Son yeni imzalar",
+  sigKept: "Eldeki imzalar kullanılmaya devam ediyor.",
+  sigMayWork:
+    "Çalışmaya ve taramaya devam edebilirsiniz. Nazar'ı kapatırsanız güncelleme durur, eldeki imzalar bozulmaz.",
+  sigMayWorkNoScan:
+    "Çalışmaya devam edebilirsiniz; tarama, imzalar hazır olunca açılır. Nazar'ı kapatırsanız güncelleme durur.",
+  sigNothingToDo: "Bir şey yapmanız gerekmez.",
+  sigRetryAuto:
+    "Nazar açıkken kendisi yeniden dener; “Şimdi güncelle” ile siz de deneyebilirsiniz.",
+  sigRetryManual: "Yeniden denemek için “Şimdi güncelle”yi seçin.",
+  sigMustWait: "Sunucu ya da Nazar ara verdi; en erken yeniden deneme: {time}.",
+  sigCheckedRecently: "Az önce denetlendi, daha yenisi yoktu; en erken yeni denetim: {time}.",
+  sigUpdatesAvailable: "İmzalar güncellenebilir.",
+  sigUpdatesChecking: "Motor ve imzalar denetleniyor; bitince güncelleme açılır.",
+  sigUpdatesEngineNotConfigured: "ClamAV motoru bu bilgisayarda ayarlanmamış; imza kullanılmıyor.",
+  sigUpdatesEngineUnavailable:
+    "ClamAV motoru kullanılamadığı için imzalar güncellenemiyor. Önce ana sayfada motoru yeniden denetleyin.",
+  sigUpdatesDeveloperFolder:
+    "İmzalar geliştiricinin kendi klasöründen geliyor; Nazar bu klasörü güncellemez.",
+  sigUpdatesUpdaterMissing:
+    "İmzalar güncellenemiyor: ClamAV'ın güncelleme programı eksik ya da değiştirilmiş. ClamAV dosyalarını yeniden kurup Nazar'ı yeniden açın.",
+  sigUpdatesStoreUnavailable:
+    "İmzaların saklandığı klasör açılamıyor. Diski ve klasör izinlerini kontrol edip Nazar'ı yeniden açın.",
+  sigStepIdle: "Şu an süren bir güncelleme yok.",
+  sigStepChecking: "Güncelleme hazırlanıyor.",
+  sigStepDownloading: "Sunucuya yeni imzalar soruluyor; varsa indiriliyor.",
+  sigStepWaitingForScan: "Yeni imzalar indi; denenmeleri için süren taramanın bitmesi bekleniyor.",
+  sigStepVerifying: "Yeni imzalar kullanılmadan önce tarama motoruyla deneniyor.",
+  sigStepActivating: "Yeni imzalar kullanıma alınıyor.",
+  sigStepGoingBack: "Motor eldeki imzaları yükleyemedi; önceki imzalara dönülüyor.",
+  sigOutcomeUpdated: "Yeni imzalar indirildi, denendi ve kullanılıyor.",
+  sigOutcomeUpdatedNotNewest:
+    "Yeni imzalar kullanılıyor; ancak sunucu, verdiğinden daha yenisini duyurmuştu. Bir şey yapmanız gerekmez.",
+  sigOutcomeAlreadyCurrent: "Denetlendi; sunucuda daha yenisi yok.",
+  sigOutcomeWaiting: "Sunucuya sorulmadı, çünkü bekleme süresi dolmadı.",
+  sigOutcomeFailed: "Güncelleme başarısız oldu.",
+  sigFailureOffline:
+    "Güncelleme başarısız: internete ya da güncelleme sunucusuna ulaşılamadı. İnternet bağlantınızı kontrol edin.",
+  sigFailureConnectionFailed:
+    "Güncelleme başarısız: sunucuyla bağlantı kurulamadı ya da yarıda koptu. Bu sürerse internet bağlantınızı ve güvenlik duvarınızı kontrol edin.",
+  sigFailureServerRefused:
+    "Güncelleme başarısız: sunucu isteği şimdilik geri çevirdi. Bir şey yapmanız gerekmez.",
+  sigFailureServerError:
+    "Güncelleme başarısız: sunucu beklenmeyen bir yanıt verdi. Bir şey yapmanız gerekmez.",
+  sigFailurePatchUnavailable:
+    "Güncelleme başarısız: sunucu, duyurduğu yeni bölümü henüz vermiyor. Bir şey yapmanız gerekmez.",
+  sigFailureDamagedData:
+    "Güncelleme başarısız: indirilen veri bozuktu ya da doğrulanamadı, bu yüzden kullanılmadı. Bir şey yapmanız gerekmez.",
+  sigFailureLowerVersion:
+    "Güncelleme başarısız: sunucu daha eski imzalar verdi; bunlar kullanılmadı. Bir şey yapmanız gerekmez.",
+  sigFailureRefusedGeneration:
+    "Sunucudaki imzalar motorda çalışmadığı için kullanılmıyor; daha yenisi çıkınca güncellenir. Bir şey yapmanız gerekmez.",
+  sigFailureNotEnoughSpace:
+    "Güncelleme başarısız: diskte yeterli boş yer yok. En az 1 GB yer açın.",
+  sigFailureCancelled: "Güncelleme iptal edildi; hiçbir şey değişmedi.",
+  sigFailureTimedOut:
+    "Güncelleme başarısız: süre sınırında bitmedi ve durduruldu. İnternet bağlantınız yavaşsa daha sonra deneyin.",
+  sigFailureUpdaterNotTrusted:
+    "Güncelleme başlatılmadı: ClamAV'ın güncelleme programı eksik ya da değiştirilmiş. ClamAV dosyalarını yeniden kurun.",
+  sigFailureScannerFailed:
+    "Güncelleme başarısız: yeni imzalar motorla denenemedi, bu yüzden kullanılmadı. Çok bellek kullanan programları kapatıp yeniden deneyin.",
+  sigFailureBusy:
+    "Güncelleme başlamadı: başka bir Nazar aynı anda güncelliyor. Onun bitmesini bekleyin.",
+  sigFailureStoreFailed:
+    "Güncelleme başarısız: imzalar bu bilgisayarda okunamadı ya da kaydedilemedi. Diski ve klasör izinlerini kontrol edin.",
+  sigFailureUnknown:
+    "Güncellemenin sonucu bilinmiyor; yeni imza kullanıma alınmadı. Sürerse teknik ayrıntılardaki kodu bildirin.",
+  sigClockBeforeBuildDate:
+    "Bilgisayarın saati imzaların tarihinden geride; bu yüzden kaç günlük oldukları söylenemiyor. Tarih ve saat ayarını kontrol edin.",
+  sigClockRanBackwards:
+    "Bilgisayarın saati geri alınmış görünüyor; bu yüzden imzaların kaç günlük olduğu söylenemiyor. Tarih ve saat ayarını kontrol edin.",
+  sigNoticeFellBack:
+    "Kullanılan imzalar eksik ya da bozuktu; Nazar elindeki sağlam imzalara geçti. Bir şey yapmanız gerekmez.",
+  sigNoticeStateLost:
+    "Önceki güncellemelerin kayıtları okunamadı; son denetimin zamanı bilinmiyor. Bir şey yapmanız gerekmez.",
+  sigNoticeStateNotSaved:
+    "Güncelleme kaydı diske yazılamadı; Nazar yeniden açılınca son denetim eksik görünebilir. Diskteki boş yeri kontrol edin.",
+  sigNoticeLeftoversRemain:
+    "Eski bir güncellemenin geçici dosyaları silinemedi. Yalnız yer kaplarlar; bir şey yapmanız gerekmez.",
+  sigWentBackPrevious:
+    "Motor yeni imzaları yükleyemedi. Nazar önceki imzalara döndü ve onları kullanıyor; bir şey yapmanız gerekmez.",
+  sigWentBackNoneLeft:
+    "Motor eldeki imzaları yükleyemedi ve dönülecek başka imza yok. İmzaların yeniden indirilmesi gerekiyor.",
+  sigWentBackKept:
+    "Bir taramada imzalar yüklenemedi; sonraki denemede çalıştılar ve kullanılıyorlar. O taramayı yineleyin.",
+  sigWentBackFailed:
+    "Bir taramada imzalar yüklenemedi; önceki imzalara dönülebildiği de doğrulanamadı, hiçbir şey değişmedi. Taramayı yineleyin.",
+  sigAnswerStarted: "Güncelleme başladı.",
+  sigAnswerAlreadyRunning: "Bir güncelleme zaten sürüyor.",
+  sigAnswerNotAgreed: "Geçerli bir izin olmadığı için hiçbir şey indirilmedi.",
+  sigAnswerUpdatesUnavailable: "Güncelleme başlamadı; imzalar şu an güncellenemiyor.",
+  sigAnswerAgentBusy:
+    "Güncelleme başlamadı: tarama hizmeti imzalarla ilgili başka bir iş yapıyor. Birazdan yeniden deneyin.",
+  sigNotAvailable: "Nazar'ın bu sürümünde imza güncellemesi yok.",
+  sigErrorSettingsUnavailable:
+    "Güncelleme ayarları okunamadı; izin verilip verilmediği bilinmiyor. Nazar'ı kapatıp yeniden açın.",
+  sigErrorSettingsNotSaved: "Ayar kaydedilemedi ve değişmedi. Diskteki boş yeri kontrol edin.",
+  sigErrorAgentUnavailable: "Tarama hizmeti yanıt vermiyor; imzaların durumu şu an bilinmiyor.",
+  sigErrorConsentNotSaved:
+    "İzin kaydedilemedi; hiçbir şey indirilmedi. Diskteki boş yeri kontrol edip yeniden deneyin.",
+  sigErrorWithdrawalNotSaved:
+    "İzin geri alındı, ancak bu diske kaydedilemedi. Nazar yeniden açılınca eski izin geçerli görünebilir; o zaman yeniden geri alın.",
+  sigErrorWithdrawalNotConfirmed:
+    "İzin geri alındı; ancak süren güncellemenin durduğu doğrulanamadı. Emin olmak için Nazar'ı kapatın.",
+  sigErrorAutomaticOffNotSaved:
+    "Günlük denetim şimdi kapalı, ancak bu diske kaydedilemedi. Nazar yeniden açılınca yine açık olabilir.",
+  sigErrorCancelNotConfirmed:
+    "Güncellemenin durduğu doğrulanamadı. Emin olmak için Nazar'ı kapatın.",
+  sigErrorCheckNotConfirmed:
+    "Tarama hizmeti yanıt vermedi; güncellemenin başladığı doğrulanamadı. Yeniden deneyin.",
+  sigErrorUnknown: "İşlem tamamlanamadı; nedeni bilinmiyor.",
+  sigWithdrawn: "İzin geri alındı; Nazar artık imza indirmez. Eldeki imzalar duruyor.",
+  engineStateNoSignatures: "İmza yok",
+  sigScanBlocked:
+    "Dosya ve klasör taraması kapalı: ClamAV'ın zararlı dosyaları tanıması için gereken imzalar henüz yok.",
+  sigReportDate: "İmzaların tarihi",
+  sigReportOld:
+    "Bu taramada kullanılan imzalar eskiydi: {age}. Yeni çıkan tehditler tanınmamış olabilir.",
+  sigReportClock:
+    "Tarama sırasında bilgisayarın saati imzaların tarihinden gerideydi; imzaların kaç günlük olduğu bilinmiyor.",
+  errorSignatureGenerationGone:
+    "Tarama başlamadı, çünkü imzalar o sırada değişti. Taramayı yeniden başlatın.",
+  consentTitle: "ClamAV imzaları indirilsin mi?",
+  consentChanged: "Bu metin değişti; önceki izniniz artık geçerli değil. Lütfen yeniden okuyun.",
+  consentWhat: "Ne indirilir",
+  consentWhatText:
+    "ClamAV'ın bilinen zararlı dosyaları tanımasını sağlayan kayıtlar (imzalar), resmî ClamAV sunucusundan: database.clamav.net. İlk indirme yaklaşık 113 MB'tır. Sonra çoğunlukla yalnız değişen bölüm iner (ölçülen bir günlük değişiklik yaklaşık 10 KB idi); bu olmazsa günlük veritabanı bütün olarak iner (yaklaşık 23 MB).",
+  consentLearns: "Sunucu ne öğrenir",
+  consentLearnsText:
+    "IP adresinizi, işletim sisteminizi, işlemci türünüzü, ClamAV sürümünü, eldeki imzaların tarihini ve bu kuruluma ait, hep aynı kalan rastgele bir numarayı. Yeni imza olup olmadığı önce bir DNS sorgusuyla sorulur; bu sorguyu kullandığınız DNS hizmeti de görür.",
+  consentNotSent: "Ne gönderilmez",
+  consentNotSentText: "Dosyalarınız, dosya adlarınız ve tarama sonuçlarınız gönderilmez.",
+  consentWhen: "Ne zaman",
+  consentWhenAutomatic:
+    "Şimdi, sonra Nazar açıkken günde bir kez. Başarısız olan bir deneme en erken 4 saat sonra kendiliğinden yinelenir.",
+  consentWhenManual: "Şimdi, sonra yalnız siz istediğinizde; günlük denetim kapalı.",
+  consentStop:
+    "Günlük denetimi istediğiniz an kapatabilir, izni geri alabilirsiniz: Güvenlik sayfası, “ClamAV imzaları” bölümü.",
+  consentAgree: "İzin ver ve indir",
+  consentDecline: "Şimdi değil",
+  withdrawTitle: "Güncelleme izni geri alınsın mı?",
+  withdrawStops: "Nazar artık yeni imza sormaz ve indirmez; süren bir güncelleme iptal edilir.",
+  withdrawStays:
+    "Eldeki imzalar silinmez ve taramalar onlarla sürer. Zamanla eskirler ve yeni çıkan tehditler tanınmayabilir.",
+  withdrawConfirm: "İzni geri al",
+  withdrawKeep: "Vazgeç",
   unknownApplicationError: "Bilinmeyen uygulama hatası",
   unknownValue: "bilinmiyor",
   themeLabel: "Görünüm",
@@ -805,6 +1010,223 @@ const en: Record<keyof typeof tr, string> = {
   errorScanLimitExceeded: "The scan exceeded a resource limit",
   errorScanTimedOut: "The scan exceeded its total-duration limit",
   errorUnknown: "The scan could not start",
+  sigTitle: "ClamAV signatures",
+  sigWhat:
+    "A signature is a record that identifies a known harmful file; ClamAV compares the files you scan with these records.",
+  sigOpen: "Signature updates",
+  sigDated: "dated {date}",
+  sigAgeToday: "less than 1 day old",
+  sigAgeOne: "1 day old",
+  sigAgeMany: "{count} days old",
+  sigAge: "{age}",
+  sigAgeSentence: "The signatures are {age}.",
+  sigLineNone: "None",
+  sigLineUpdating: "Updating",
+  sigLineAgeUnknown: "Age not known",
+  sigLineFailed: "the last attempt to update failed",
+  sigStateLoading: "Asking for the state of the signatures.",
+  sigStateNone: "There are no signatures yet, so file and folder scans are off.",
+  sigStateNotKept: "The signatures are not kept up to date: there is no permission to download.",
+  sigStateNoDate: "The date of the signatures is not known.",
+  sigStateNewest: "The signatures are {age}; at the last check the server had nothing newer.",
+  sigStateOld: "The signatures are old: {age}. New threats may not be recognised.",
+  sigStateOldNewest:
+    "The signatures are old: {age}. At the last check, however, the server had nothing newer.",
+  sigHomeNeededTitle: "Scanning needs the ClamAV signatures",
+  sigHomeNoneTitle: "Scanning is not possible: there are no ClamAV signatures",
+  sigHomePreparingTitle: "The ClamAV signatures are being prepared",
+  sigHomeNotKeptTitle: "The ClamAV signatures are not kept up to date",
+  sigHomeClockTitle: "The computer's clock seems to be wrong",
+  sigHomeOldTitle: "The ClamAV signatures are old: {age}",
+  sigNothingWithoutConsent: "Nazar downloads no signatures without your permission.",
+  sigConsentOutdated:
+    "The text you agreed to has changed; downloading signatures needs your permission again.",
+  sigConsentMismatch:
+    "Nazar's program parts do not match, so permission cannot be asked for and nothing is downloaded. Install Nazar again.",
+  sigOpensByItself: "Scanning opens by itself when this ends.",
+  sigScanStillPossible: "You can scan.",
+  sigMayDownload: "You can download the signatures now.",
+  sigOldRisk: "New threats may not be recognised; you can still scan.",
+  sigOldButNewest: "At the last check the server had nothing newer; you need not do anything.",
+  sigUpdateAdvice: "Update the signatures now.",
+  homeScanIncomplete:
+    "Some content could not be examined, so those files cannot be called clean. The reasons are on the scan screen.",
+  sigAskDownload: "Download signatures…",
+  sigAskUpdates: "Allow updates…",
+  sigUpdateNow: "Update now",
+  sigCancel: "Cancel",
+  sigCancelling: "Cancelling",
+  sigAutomatic: "Check by itself once a day while Nazar is open",
+  sigAutomaticOff: "Off; the signatures are checked only when you choose “Update now”.",
+  sigWithdraw: "Withdraw permission…",
+  sigFactDate: "Date of the signatures",
+  sigFactVersions: "Databases",
+  sigFactCheck: "Last proven check",
+  sigFactAttempt: "Last attempt",
+  sigCheckNever: "None yet",
+  sigCheckedNothingNewer: "{time} · nothing newer existed",
+  sigDatabaseMain: "main",
+  sigDatabaseDaily: "daily",
+  sigDatabaseBytecode: "bytecode",
+  sigDatabaseVersion: "{name}: version {version}",
+  sigFactGeneration: "Generation",
+  sigFactCodes: "Codes",
+  sigFactSuccess: "Last new signatures",
+  sigKept: "The present signatures stay in use.",
+  sigMayWork:
+    "You can go on working and scanning. Closing Nazar stops the update and does not harm the present signatures.",
+  sigMayWorkNoScan:
+    "You can go on working; scanning opens when the signatures are ready. Closing Nazar stops the update.",
+  sigNothingToDo: "You need not do anything.",
+  sigRetryAuto: "Nazar tries again by itself while it is open; you can also try with “Update now”.",
+  sigRetryManual: "Choose “Update now” to try again.",
+  sigMustWait: "The server or Nazar is pausing updates; earliest next try: {time}.",
+  sigCheckedRecently:
+    "Checked a short while ago, nothing newer existed; earliest next check: {time}.",
+  sigUpdatesAvailable: "The signatures can be updated.",
+  sigUpdatesChecking:
+    "The engine and the signatures are being checked; updating opens when this ends.",
+  sigUpdatesEngineNotConfigured:
+    "The ClamAV engine is not set up on this computer; no signatures are used.",
+  sigUpdatesEngineUnavailable:
+    "The signatures cannot be updated because the ClamAV engine is unavailable. First check the engine again on the home page.",
+  sigUpdatesDeveloperFolder:
+    "The signatures come from the developer's own folder; Nazar does not update that folder.",
+  sigUpdatesUpdaterMissing:
+    "The signatures cannot be updated: ClamAV's update program is missing or was altered. Install the ClamAV files again and reopen Nazar.",
+  sigUpdatesStoreUnavailable:
+    "The folder that holds the signatures cannot be opened. Check the disk and the folder permissions, then reopen Nazar.",
+  sigStepIdle: "No update is running now.",
+  sigStepChecking: "The update is being prepared.",
+  sigStepDownloading:
+    "The server is asked for new signatures; if there are any, they are downloaded.",
+  sigStepWaitingForScan:
+    "New signatures have arrived; they are tested when the running scan has ended.",
+  sigStepVerifying: "The new signatures are tested with the scan engine before they are used.",
+  sigStepActivating: "The new signatures are being taken into use.",
+  sigStepGoingBack:
+    "The engine could not load the present signatures; Nazar is going back to the previous ones.",
+  sigOutcomeUpdated: "New signatures were downloaded, tested and are in use.",
+  sigOutcomeUpdatedNotNewest:
+    "New signatures are in use, but the server had announced still newer ones than it delivered. You need not do anything.",
+  sigOutcomeAlreadyCurrent: "Checked; the server has nothing newer.",
+  sigOutcomeWaiting: "The server was not asked, because the waiting time is not over.",
+  sigOutcomeFailed: "The update failed.",
+  sigFailureOffline:
+    "The update failed: the internet or the update server could not be reached. Check your internet connection.",
+  sigFailureConnectionFailed:
+    "The update failed: the connection to the server could not be made or broke off. If this goes on, check your internet connection and your firewall.",
+  sigFailureServerRefused:
+    "The update failed: the server turned the request down for now. You need not do anything.",
+  sigFailureServerError:
+    "The update failed: the server gave an unexpected answer. You need not do anything.",
+  sigFailurePatchUnavailable:
+    "The update failed: the server does not yet hand out the new part it has announced. You need not do anything.",
+  sigFailureDamagedData:
+    "The update failed: the downloaded data was damaged or could not be verified, so it was not used. You need not do anything.",
+  sigFailureLowerVersion:
+    "The update failed: the server delivered older signatures; they were not used. You need not do anything.",
+  sigFailureRefusedGeneration:
+    "The signatures on the server are not used because they did not work in the engine; the next newer ones will be taken. You need not do anything.",
+  sigFailureNotEnoughSpace:
+    "The update failed: there is not enough free disk space. Free at least 1 GB.",
+  sigFailureCancelled: "The update was cancelled; nothing was changed.",
+  sigFailureTimedOut:
+    "The update failed: it did not end within the time limit and was stopped. If your internet connection is slow, try later.",
+  sigFailureUpdaterNotTrusted:
+    "The update was not started: ClamAV's update program is missing or was altered. Install the ClamAV files again.",
+  sigFailureScannerFailed:
+    "The update failed: the new signatures could not be tested with the engine, so they were not used. Close programs that use much memory and try again.",
+  sigFailureBusy:
+    "The update did not start: another Nazar is updating at the same time. Wait until it has ended.",
+  sigFailureStoreFailed:
+    "The update failed: the signatures could not be read or saved on this computer. Check the disk and the folder permissions.",
+  sigFailureUnknown:
+    "The result of the update is not known; no new signatures were taken into use. If this goes on, report the code in the technical details.",
+  sigClockBeforeBuildDate:
+    "The computer's clock is behind the date of the signatures, so their age cannot be told. Check the date and time settings.",
+  sigClockRanBackwards:
+    "The computer's clock seems to have been set back, so the age of the signatures cannot be told. Check the date and time settings.",
+  sigNoticeFellBack:
+    "The signatures in use were missing or damaged; Nazar took the intact ones it had. You need not do anything.",
+  sigNoticeStateLost:
+    "The records of earlier updates could not be read; the time of the last check is not known. You need not do anything.",
+  sigNoticeStateNotSaved:
+    "The record of the update could not be written; after Nazar is reopened the last check may be missing. Check the free disk space.",
+  sigNoticeLeftoversRemain:
+    "Temporary files of an earlier update could not be deleted. They only take up space; you need not do anything.",
+  sigWentBackPrevious:
+    "The engine could not load the new signatures. Nazar went back to the previous ones and uses them; you need not do anything.",
+  sigWentBackNoneLeft:
+    "The engine could not load the present signatures and there are no others to go back to. They have to be downloaded again.",
+  sigWentBackKept:
+    "In one scan the signatures could not be loaded; when tested again they worked and stay in use. Repeat that scan.",
+  sigWentBackFailed:
+    "In one scan the signatures could not be loaded, and going back to the previous ones could not be verified; nothing was changed. Repeat the scan.",
+  sigAnswerStarted: "The update has started.",
+  sigAnswerAlreadyRunning: "An update is already running.",
+  sigAnswerNotAgreed: "Nothing was downloaded, because there is no valid permission.",
+  sigAnswerUpdatesUnavailable: "The update did not start; the signatures cannot be updated now.",
+  sigAnswerAgentBusy:
+    "The update did not start: the scanning service is doing other work on the signatures. Try again in a moment.",
+  sigNotAvailable: "This version of Nazar has no signature updates.",
+  sigErrorSettingsUnavailable:
+    "The update settings could not be read; whether permission was given is not known. Close and reopen Nazar.",
+  sigErrorSettingsNotSaved:
+    "The setting could not be saved and was not changed. Check the free disk space.",
+  sigErrorAgentUnavailable:
+    "The scanning service does not answer; the state of the signatures is not known now.",
+  sigErrorConsentNotSaved:
+    "The permission could not be saved; nothing was downloaded. Check the free disk space and try again.",
+  sigErrorWithdrawalNotSaved:
+    "The permission is withdrawn, but this could not be saved. After Nazar is reopened the old permission may be there again; then withdraw it once more.",
+  sigErrorWithdrawalNotConfirmed:
+    "The permission is withdrawn, but it could not be confirmed that the running update has stopped. Close Nazar to be sure.",
+  sigErrorAutomaticOffNotSaved:
+    "The daily check is off now, but this could not be saved. It may be on again after Nazar is reopened.",
+  sigErrorCancelNotConfirmed:
+    "It could not be confirmed that the update has stopped. Close Nazar to be sure.",
+  sigErrorCheckNotConfirmed:
+    "The scanning service did not answer; it could not be confirmed that the update has started. Try again.",
+  sigErrorUnknown: "The action could not be completed; the reason is not known.",
+  sigWithdrawn:
+    "The permission is withdrawn; Nazar downloads no more signatures. The present ones stay.",
+  engineStateNoSignatures: "No signatures",
+  sigScanBlocked:
+    "File and folder scans are off: the signatures ClamAV needs to recognise harmful files are not there yet.",
+  sigReportDate: "Date of the signatures",
+  sigReportOld:
+    "The signatures used in this scan were old: {age}. New threats may not have been recognised.",
+  sigReportClock:
+    "During the scan the computer's clock was behind the date of the signatures; their age is not known.",
+  errorSignatureGenerationGone:
+    "The scan did not start, because the signatures changed at that moment. Start the scan again.",
+  consentTitle: "Download the ClamAV signatures?",
+  consentChanged:
+    "This text has changed; your earlier permission no longer counts. Please read it again.",
+  consentWhat: "What is downloaded",
+  consentWhatText:
+    "The records (signatures) by which ClamAV recognises known harmful files, from the official ClamAV server: database.clamav.net. The first download is about 113 MB. Later mostly only the changed part is fetched (one day's change that was measured was about 10 KB); if that is not possible, the daily database is fetched whole (about 23 MB).",
+  consentLearns: "What the server learns",
+  consentLearnsText:
+    "Your IP address, operating system, processor type, the ClamAV version, the date of the signatures you have, and a random number of this installation that stays the same. Whether there is anything new is first asked by a DNS query, which the DNS service you use also sees.",
+  consentNotSent: "What is not sent",
+  consentNotSentText: "Your files, your file names and your scan results are not sent.",
+  consentWhen: "When",
+  consentWhenAutomatic:
+    "Now, then once a day while Nazar is open. An attempt that failed is repeated by itself after 4 hours at the earliest.",
+  consentWhenManual: "Now, then only when you ask for it; the daily check is off.",
+  consentStop:
+    "You can switch the daily check off and withdraw the permission at any time: Security page, section “ClamAV signatures”.",
+  consentAgree: "Allow and download",
+  consentDecline: "Not now",
+  withdrawTitle: "Withdraw the permission for updates?",
+  withdrawStops:
+    "Nazar no longer asks for or downloads new signatures; a running update is cancelled.",
+  withdrawStays:
+    "The present signatures are not deleted and scans go on with them. They grow old, and new threats may not be recognised.",
+  withdrawConfirm: "Withdraw permission",
+  withdrawKeep: "Keep it",
   unknownApplicationError: "Unknown application error",
   unknownValue: "unknown",
   themeLabel: "Appearance",

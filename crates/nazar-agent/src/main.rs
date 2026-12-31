@@ -1,5 +1,6 @@
-use nazar_agent::{serve, serve_with_database_store};
+use nazar_agent::{end_with_input, serve, serve_with_database_store};
 use nazar_ipc_client::AgentClient;
+use nazar_protocol::END_WITH_INPUT_ARGUMENT;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -13,7 +14,14 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let mut arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments
+        .first()
+        .is_some_and(|argument| argument == END_WITH_INPUT_ARGUMENT)
+    {
+        arguments.remove(0);
+        end_with_input()?;
+    }
     match arguments.as_slice() {
         [command, endpoint, token] if command == "serve" => {
             serve(endpoint, token.clone())?;
