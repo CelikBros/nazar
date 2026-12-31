@@ -218,7 +218,8 @@ export const coverageAdviceKeys: Record<CoverageIssueCode, TranslationKey | null
   encrypted_content: "advicePassword",
   inconsistent_archive: "adviceDoNotOpen",
   inspection_failed: "adviceAgain",
-  limit_exceeded: "adviceIfArchive",
+  // It may be an archive made to fill the disk.
+  limit_exceeded: null,
   unsupported_compression: "adviceExtract",
   unsupported_container: "adviceExtract",
   zip64_entry: "adviceExtract",

@@ -16,7 +16,6 @@ export type ReportedScan = {
   technicalError: string | null;
 };
 
-export function visibleText(text: string): string;
 export function reportText(
   scan: ReportedScan,
   options: {

@@ -155,16 +155,20 @@ test("without a content engine no file is called fully examined", () => {
   for (const engines of [
     [engine("nazar-hash")],
     [engine("nazar-hash"), engine("clamav", "not_configured")],
+    [engine("nazar-hash"), engine("clamav", "unavailable")],
   ]) {
-    const text = numbersText(
-      report({ examined: 5, notExamined: 1 }, { engines, overallCoverage: "incomplete" }),
-      "tr",
-      tr,
-    );
-    assert.equal(
-      text,
-      "5 dosya yalnız bilinen hash kayıtlarıyla karşılaştırıldı, 1 dosyaya tam bakılamadı.",
-    );
+    // The Agent puts such files into the unverified class; older ones stood in the best one.
+    for (const read of ["coverageUnverified", "examined"]) {
+      const text = numbersText(
+        report({ [read]: 5, notExamined: 1 }, { engines, overallCoverage: "incomplete" }),
+        "tr",
+        tr,
+      );
+      assert.equal(
+        text,
+        "5 dosya yalnız bilinen hash kayıtlarıyla karşılaştırıldı, 1 dosyaya tam bakılamadı.",
+      );
+    }
   }
 });
 
@@ -175,7 +179,7 @@ test("sentence, list and remark agree on whether a content engine looked at the 
     ["ran", true, false],
     ["failed", true, true],
     ["timed_out", true, true],
-    ["unavailable", true, true],
+    ["unavailable", false, true],
     ["not_configured", false, true],
     [null, false, true],
   ]) {
@@ -186,7 +190,8 @@ test("sentence, list and remark agree on whether a content engine looked at the 
     assert.equal(view.examinedText(entry({ summary }), "tr"), counted ? "3 / 3" : "–", status);
     assert.equal(/tam incelendi/.test(numbersText(full, "tr", tr)), counted, status);
     assert.equal(engineRemark(full, tr) !== null, remarked, status);
-    assert.equal(engineRemark(full, tr) === tr("coverageEngineNotConfigured"), !counted, status);
+    const notSetUp = status === null || status === "not_configured";
+    assert.equal(engineRemark(full, tr) === tr("coverageEngineNotConfigured"), notSetUp, status);
   }
 });
 
@@ -210,9 +215,24 @@ test("advice is decided for every reason, one sentence each, and not given twice
     for (const t of [tr, en]) assert.match(t(key), /^[^.]+\.$/, key);
   }
   const gap = (...codes) => ({ path: "a", reasons: codes.map((code) => ({ code, sources: [] })) });
-  assert.deepEqual(gapAdvice(gap("zip64_entry", "unsupported_compression")), ["adviceExtract"]);
-  assert.deepEqual(gapAdvice(gap("additional_streams")), []);
-  assert.deepEqual(gapAdvice(gap("a_new_code")), []);
+  const calm = report();
+  assert.deepEqual(gapAdvice(gap("zip64_entry", "unsupported_compression"), calm), ["adviceExtract"]);
+  assert.deepEqual(gapAdvice(gap("additional_streams"), calm), []);
+  assert.deepEqual(gapAdvice(gap("a_new_code"), calm), []);
+  assert.deepEqual(gapAdvice(gap("limit_exceeded"), calm), []);
+});
+
+test("nobody is told to open, extract, fetch or run a file that matched", () => {
+  const all = { path: "a", reasons: Object.keys(coverageAdviceKeys).map((code) => ({ code, sources: [] })) };
+  const say = (changes) => gapAdvice(all, report({}, changes)).map((key) => en(key)).join(" ");
+  const opening = /extract|\brun\b|get the archive/i;
+  const found = { path: "a", sha256: "", engineId: "clamav", ruleName: "Test" };
+  assert.match(say({}), opening);
+  assert.match(say({ findings: [{ ...found, path: "b" }] }), opening);
+  assert.doesNotMatch(say({ findings: [found] }), opening);
+  // The finding of this file may be among those that were left out.
+  assert.doesNotMatch(say({ findings: [{ ...found, path: "b" }], reportTruncated: true }), opening);
+  assert.match(say({ findings: [found] }), /scan again/i);
 });
 
 test("home takes the newest scan that has ended and can be read", () => {
@@ -224,6 +244,36 @@ test("home takes the newest scan that has ended and can be read", () => {
   ];
   assert.equal(view.lastEndedScan(list).id, "2");
   assert.equal(view.lastEndedScan([]), null);
+});
+
+test("a newer record that cannot be read is not passed over", () => {
+  const history = (...states) => ({
+    entries: states.map((state, index) => entry({ id: String(index), state })),
+  });
+  assert.equal(view.newerUnreadable(history("unreadable", "completed"), "1"), true);
+  assert.equal(view.newerUnreadable(history("unreadable", "running", "completed"), "2"), true);
+  assert.equal(view.newerUnreadable(history("completed", "unreadable"), "0"), false);
+  assert.equal(view.newerUnreadable(history("running", "completed"), "1"), false);
+  assert.equal(view.newerUnreadable(history("unreadable"), null), false);
+  assert.equal(view.newerUnreadable(null, "1"), false);
+});
+
+test("an opened running record is asked for again when its row is gone", () => {
+  const record = (state) => ({ entry: entry({ state }), result: null });
+  assert.equal(view.asksForRecord(null, undefined), true);
+  assert.equal(view.asksForRecord(record("running"), undefined), true);
+  assert.equal(view.asksForRecord(record("running"), "completed"), true);
+  assert.equal(view.asksForRecord(record("completed"), undefined), false);
+});
+
+test("a setting that cannot be saved is told apart for on and off", () => {
+  const key = (action) => view.historyErrorKey(action, "settings_not_saved");
+  assert.notEqual(key("saving_on"), key("saving_off"));
+  // Only switching off counts at once, and only it is undone by a restart.
+  for (const [t, restart] of [[tr, /yeniden açılınca/], [en, /restarted/]]) {
+    assert.match(t(key("saving_off")), restart);
+    assert.doesNotMatch(t(key("saving_on")), restart);
+  }
 });
 
 test("no scan is claimed only when the history could tell", () => {
@@ -251,7 +301,8 @@ test("every error of the contract and any other answer has a sentence", () => {
   const known = {
     delete: ["not_found", "in_use", "not_deleted"],
     delete_all: [],
-    saving: ["settings_not_saved"],
+    saving_off: ["settings_not_saved"],
+    saving_on: ["settings_not_saved"],
     open: ["not_found", "unreadable"],
     export: ["invalid_text", "not_saved"],
   };

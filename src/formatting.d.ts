@@ -8,3 +8,4 @@ export function formatWhen(seconds: number, now: number, language: Language): st
 export function formatBytes(bytes: number, language: Language): string;
 export function fileName(path: string): string;
 export function signatureText(message: SignatureMessage, language: Language, t: TranslateFn): string;
+export function visibleText(text: string): string;
