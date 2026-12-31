@@ -90,6 +90,21 @@ fn no_program_runs(lab: &Lab) {
     }
 }
 
+/// On macOS nothing ends the programs of an Agent that was killed itself. They are ended here, or
+/// [`no_program_runs`] would open the file of a running program for writing, and the system
+/// refuses to start it afterwards.
+#[cfg(target_os = "macos")]
+fn end_orphans(lab: &Lab) {
+    let root = lab.path("engine/").display().to_string();
+    // The random part of the name; the rest holds letters a pattern may not match.
+    let own = root.rsplit(' ').next().unwrap().to_owned();
+    until("the orphans have ended", || {
+        let found = Command::new("pkill").args(["-KILL", "-f", &own]).status();
+        // 1: there is none.
+        (found.unwrap().code() == Some(1)).then_some(())
+    });
+}
+
 #[test]
 fn the_agent_ends_with_a_killed_desktop_before_the_first_connection() {
     let lab = Lab::with_stand_ins();
@@ -168,8 +183,9 @@ fn overlapping_scans_cannot_hold_an_update_off() {
     let lab = Lab::with_stand_ins();
     let agent = lab.agent_with(&[5]);
     fs::write(lab.path("files/other.txt"), b"ordinary text").unwrap();
-    let first = lab.scan_that_waits(&agent);
+    // Before the scan: it notices every change in the engine directory, also this one.
     lab.script(&delivery(6));
+    let first = lab.scan_that_waits(&agent);
     let (run, _) = agent.start_update(true).unwrap();
     agent.wait_for(SignatureActivity::WaitingForScan);
     let second = lab.scan_that_waits_with("other.txt", &agent);
@@ -347,6 +363,8 @@ fn an_agent_killed_in_any_phase_leaves_working_signatures_and_nothing_that_grows
             let what = format!("{phase:?}, round {round}");
             lab.update_that_stays_in(phase, &agent, version + 1);
             drop(agent);
+            #[cfg(target_os = "macos")]
+            end_orphans(&lab);
             no_program_runs(&lab);
             let foreign = lab.path("store/generations").join(if phase == PHASES[2] {
                 lab.staging_number()
