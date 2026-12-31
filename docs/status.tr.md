@@ -157,8 +157,8 @@ Ayrıntılar ve sınırlar [tarama motorunun bağlanması](engine-integration.tr
 - Kesin hash motorunu, kapsam denetleyicisini ve isteğe bağlı içerik motorunu birlikte yöneten
   Agent; tarama sırasında değişen dosyaları da yakalar. Motor yapılandırılmamışsa genel kapsam en
   iyi durumda `unverified` olur.
-- Masaüstü yeni raporu kabul eder, ancak yalnız asgari biçimde gösterir: `no_known_gap` dışındaki
-  her şey eksik olarak görünür.
+- Masaüstünün sonuç ekranı kapsamı, bulguyu ve eylemi ayrı ayrı gösterir; tam incelenemeyen dosyaları
+  adıyla bildirir.
 
 ### 3. aşamanın şimdiye kadar ekledikleri (yalnız geliştirme)
 
@@ -166,8 +166,12 @@ Ayrıntılar ve sınırlar [tarama motorunun bağlanması](engine-integration.tr
   doğrular ve imzalar tek adımda yerine konur; öncekiler saklanır.
 - Agent depoyla tarar, istek üzerine onu günceller, durumu ve sonucu IPC v7 ile bildirir ve motor imzaları
   yükleyemezse geri döner. Güncelleme taramayı hiç bekletmez.
-- Onayı ve zamanlamayı masaüstü tutar. Ekranlar eksiktir; bu yüzden pencereden henüz güncelleme
-  başlatılamaz. Testler aynı makinedeki bir sunucuyu kullanır, resmî sunucuya hiç gitmez.
+- Onayı ve zamanlamayı masaüstü tutar. Ekranları Türkçe ve İngilizce olarak onayı sorar, imzaların
+  tarihini, yaşını ve durumunu gösterir; güncellemeyi başlatır, iptal eder ve kapatır.
+- Ana sayfa yedi günden eski imzalar için uyarır; tarama sonucu, kullandığı imzaların tarihini yazar. Eski
+  imzalar taramayı hiç engellemez.
+- Testler aynı makinedeki bir sunucuyu kullanır; ekranlar yerine konmuş yanıtlarla denetlendi. Pencereden
+  resmî sunucuya henüz bir güncelleme başlatılmadı.
 
 ## Doğrulanan davranış
 
@@ -201,8 +205,7 @@ sonrasında ürün build scriptinden kaldırılmıştır.
 
 ## Devam eden iş
 
-- 2. aşama: yeni raporun masaüstü sonuç ekranı; kapsamı, bulguyu ve eylemi ayrı ayrı gösterecek.
-- 3. aşama: onay ve imza güncelleme ekranları.
+- 3. aşama: pencereden başlatılan ve resmî sunucuya giden ilk güncelleme.
 - Karantinaya kadar 4–8. aşamalar başlamadı; sıraları ve tamamlanma
   kapıları [yol haritasındadır](roadmap.tr.md).
 - Uçtan uca taşınan paket digest kimliğini koruyan, ayrıcalıklı servise ait kalıcı yayın

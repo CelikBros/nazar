@@ -36,6 +36,22 @@ import {
   type ScanReport,
   type SignatureSource,
 } from "./scanReport";
+import {
+  ConsentWindow,
+  SignaturePanel,
+  WithdrawWindow,
+  formatDate,
+  signatureLineText,
+  signatureText,
+  useSignatureUpdates,
+} from "./SignaturePanel";
+import {
+  answerOrder,
+  consentOffer,
+  homeNotice,
+  reportSignatures,
+  type LastScan,
+} from "./signatureView.js";
 import nazarMarkUrl from "../assets/brand/nazar-mark.svg";
 import "./App.css";
 
@@ -50,7 +66,8 @@ type HomeStatus =
   | "offline"
   | "degraded"
   | "engine_not_configured"
-  | "engine_unavailable";
+  | "engine_unavailable"
+  | "no_signatures";
 type ReadinessState = "checking" | "ready" | "warning" | "error";
 type Tone = "ready" | "warning" | "error" | "neutral";
 type ScanUiState = "idle" | "selecting" | "queued" | "running" | "cancellation_requested";
@@ -268,6 +285,12 @@ const homeStatusContent: Record<
     titleKey: "statusEngineNotConfiguredTitle",
     descriptionKey: "developmentManualScanBoundary",
     actionLabelKey: "runHarmlessTestScan",
+  },
+  no_signatures: {
+    eyebrowKey: "engineStateNoSignatures",
+    titleKey: "sigHomeNoneTitle",
+    descriptionKey: "sigStateNone",
+    actionLabelKey: "sigOpen",
   },
   database_required: {
     eyebrowKey: "statusSetupRequired",
@@ -533,6 +556,10 @@ function App() {
   const [loadError, setLoadError] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [signatureWindow, setSignatureWindow] = useState<"consent" | "withdraw" | null>(null);
+  const agentAnswers = useRef(answerOrder());
+  const signatureTitleRef = useRef<HTMLHeadingElement>(null);
+  const signaturesWantedRef = useRef(false);
   const activeScanIdRef = useRef<string | null>(null);
   const dashboardRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -552,11 +579,15 @@ function App() {
     setScanStartedAt(scanId ? Date.now() : null);
   };
 
-  const refreshAgentStatus = () =>
-    invoke<AgentStatus>("get_agent_status")
-      .then(setAgentStatus)
+  const refreshAgentStatus = () => {
+    const number = agentAnswers.current.ask();
+    const take = (status: AgentStatus) => {
+      if (agentAnswers.current.take(number)) setAgentStatus(status);
+    };
+    return invoke<AgentStatus>("get_agent_status")
+      .then(take)
       .catch((error) =>
-        setAgentStatus({
+        take({
           state: "unavailable",
           agentVersion: null,
           protocolVersion: null,
@@ -570,6 +601,17 @@ function App() {
           lastError: formatInvokeError(error, t("unknownApplicationError")),
         }),
       );
+  };
+  const signatureUpdates = useSignatureUpdates(
+    () => void refreshAgentStatus(),
+    () => {
+      // The control that was used may be gone or out of use; the keyboard goes on at the title.
+      const used = document.activeElement;
+      if (used && used !== document.body && !used.matches(":disabled")) return;
+      const title = signatureTitleRef.current ?? homeTitleRef.current ?? scanTitleRef.current;
+      title?.focus({ preventScroll: true });
+    },
+  );
 
   const refreshDatabaseStatus = () =>
     invoke<DatabaseStatus>("get_database_status")
@@ -602,7 +644,9 @@ function App() {
     setIsRefreshing(true);
     setEngineError(null);
     try {
-      setAgentStatus(await invoke<AgentStatus>("recheck_content_engine"));
+      const status = await invoke<AgentStatus>("recheck_content_engine");
+      agentAnswers.current.discard();
+      setAgentStatus(status);
     } catch (error) {
       setEngineError(formatInvokeError(error, t("unknownApplicationError")));
     } finally {
@@ -850,6 +894,11 @@ function App() {
     dashboardRef.current?.scrollTo({ top: 0 });
     // The page element is reused between pages, so its own scroll position is reset too.
     dashboardRef.current?.firstElementChild?.scrollTo({ top: 0 });
+    if (signaturesWantedRef.current) {
+      signaturesWantedRef.current = false;
+      signatureTitleRef.current?.focus({ preventScroll: true });
+      return;
+    }
     const title =
       activePage === "home"
         ? homeTitleRef.current
@@ -948,13 +997,15 @@ function App() {
             ? "engine_checking"
             : isDevelopmentBuild && contentEngineState === "unavailable"
               ? "engine_unavailable"
-              : isDevelopmentBuild && contentEngineState !== "ready"
-                ? "engine_not_configured"
-                : engineScanReady || (!isDevelopmentBuild && agentDatabaseReady)
-                  ? "ready"
-                  : !isDevelopmentBuild && !databaseReady
-                    ? "database_required"
-                    : "degraded";
+              : isDevelopmentBuild && contentEngineState === "no_signatures"
+                ? "no_signatures"
+                : isDevelopmentBuild && contentEngineState !== "ready"
+                  ? "engine_not_configured"
+                  : engineScanReady || (!isDevelopmentBuild && agentDatabaseReady)
+                    ? "ready"
+                    : !isDevelopmentBuild && !databaseReady
+                      ? "database_required"
+                      : "degraded";
   const homeContent =
     homeStatus === "ready" && engineScanReady
       ? {
@@ -972,15 +1023,17 @@ function App() {
         ? "engineCheckingReason"
         : homeStatus === "engine_unavailable"
           ? "engineUnavailableReason"
-          : homeStatus === "engine_not_configured"
-            ? "developmentManualScanBoundary"
-            : homeStatus === "checking"
-              ? "statusCheckingHint"
-              : homeStatus === "offline"
-                ? "statusOfflineHint"
-                : homeStatus === "degraded"
-                  ? "statusDatabaseErrorHint"
-                  : "databaseRequiredForScan";
+          : homeStatus === "no_signatures"
+            ? "sigScanBlocked"
+            : homeStatus === "engine_not_configured"
+              ? "developmentManualScanBoundary"
+              : homeStatus === "checking"
+                ? "statusCheckingHint"
+                : homeStatus === "offline"
+                  ? "statusOfflineHint"
+                  : homeStatus === "degraded"
+                    ? "statusDatabaseErrorHint"
+                    : "databaseRequiredForScan";
   const scanIsActive =
     scanState === "queued" || scanState === "running" || scanState === "cancellation_requested";
   const databaseNeedsSync =
@@ -1013,7 +1066,7 @@ function App() {
       ? "ready"
       : contentEngineState === "checking" || contentEngineState === null
         ? "checking"
-        : contentEngineState === "not_configured"
+        : contentEngineState === "not_configured" || contentEngineState === "no_signatures"
           ? "warning"
           : "error";
   const contentEngineText = !agentStatus
@@ -1079,6 +1132,21 @@ function App() {
     setSidebarOpen(false);
   };
 
+  const openUpdates = () => {
+    signaturesWantedRef.current = activePage !== "security";
+    openProductArea("security");
+    signatureTitleRef.current?.focus();
+  };
+  const askConsent = () => {
+    signatureUpdates.clearFeedback();
+    setSignatureWindow("consent");
+  };
+  /** The place for signatures says why, when nothing has started. */
+  const updateSignatures = () =>
+    void signatureUpdates.checkNow().then((running) => {
+      if (!running) openUpdates();
+    });
+
   const runAreaModuleAction = (moduleId: RoadmapModuleId, phaseId: RoadmapPhaseId | null) => {
     if (moduleId === "on_demand_scan") {
       setActivePage("scan");
@@ -1097,12 +1165,51 @@ function App() {
     !scanIsDevelopmentDemo &&
     scanResult?.state === "completed" &&
     (scanResult.report?.findings.length ?? 0) > 0;
+  const lastScanState: LastScan = scanIsDevelopmentDemo
+    ? null
+    : lastScanFoundMatch
+      ? "finding"
+      : scanError || (scanResult && scanResult.state !== "cancelled_by_user" && !scanResult.report)
+        ? "no_result"
+        : scanResult?.report && scanHeadline(scanResult.report).coverage === "incomplete"
+          ? "incomplete"
+          : null;
+  const signatureView = {
+    engineBuiltAt: agentStatus?.contentEngine?.identity?.signaturesBuiltAt ?? null,
+    engineState: contentEngineState,
+    language,
+    now: Math.floor(Date.now() / 1_000),
+    t,
+    updates: signatureUpdates,
+  };
+  const signatureLine = signatureLineText(signatureView);
+  const notice =
+    scanIsActive || (homeStatus !== "ready" && homeStatus !== "no_signatures")
+      ? null
+      : homeNotice({
+          ...signatureView,
+          error: signatureUpdates.error,
+          lastScan: lastScanState,
+          scanReady: manualScanAvailable,
+          status: signatureUpdates.status,
+        });
+  const consentLabelKey: TranslationKey =
+    contentEngineState === "no_signatures" ? "sigAskDownload" : "sigAskUpdates";
+  const noticeActions: Record<
+    NonNullable<typeof notice>["action"],
+    { labelKey: TranslationKey; run: () => void }
+  > = {
+    consent: { labelKey: consentLabelKey, run: askConsent },
+    update: { labelKey: "sigUpdateNow", run: updateSignatures },
+    open_updates: { labelKey: "sigOpen", run: openUpdates },
+    open_scan: { labelKey: "openScan", run: () => setActivePage("scan") },
+  };
   // Green only says that a scan can be started; Nazar has no active protection to report.
   const homeTone: Tone =
     scanIsActive || homeStatus === "checking" || homeStatus === "engine_checking"
       ? "neutral"
-      : lastScanFoundMatch
-        ? "error"
+      : notice
+        ? notice.tone
         : manualScanAvailable
           ? "ready"
           : "warning";
@@ -1161,6 +1268,8 @@ function App() {
   const runHomeAction = () => {
     if (scanIsActive) {
       setActivePage("scan");
+    } else if (notice) {
+      noticeActions[notice.action].run();
     } else if (homeStatus === "ready") {
       setActivePage("scan");
     } else if (homeStatus === "engine_unavailable") {
@@ -1305,7 +1414,9 @@ function App() {
                         ? "alert"
                         : homeTone === "warning"
                           ? "exclamation"
-                          : "scan"
+                          : notice?.kind === "no_signatures_updating"
+                            ? "progress"
+                            : "scan"
                     }
                     size={26}
                   />
@@ -1314,18 +1425,18 @@ function App() {
                   <h1 id="protection-title" ref={homeTitleRef} tabIndex={-1}>
                     {scanIsActive
                       ? t(scanStatusKey)
-                      : lastScanFoundMatch
-                        ? lastScanTitle
+                      : notice
+                        ? notice.title
+                          ? signatureText(notice.title, language, t)
+                          : lastScanTitle
                         : t(homeContent.titleKey)}
                   </h1>
                   <p>
-                    {t(
-                      scanIsActive
-                        ? "scanMayLeave"
-                        : lastScanFoundMatch
-                          ? "verdictFinding"
-                          : homeContent.descriptionKey,
-                    )}
+                    {scanIsActive
+                      ? t("scanMayLeave")
+                      : notice
+                        ? notice.text.map((part) => signatureText(part, language, t)).join(" ")
+                        : t(homeContent.descriptionKey)}
                   </p>
                 </div>
                 <button
@@ -1353,7 +1464,11 @@ function App() {
                         ? t("viewActiveScan")
                         : isRefreshing
                           ? t("statusChecking")
-                          : t(homeContent.actionLabelKey)}
+                          : t(
+                              notice
+                                ? noticeActions[notice.action].labelKey
+                                : homeContent.actionLabelKey,
+                            )}
                 </button>
               </section>
 
@@ -1392,6 +1507,17 @@ function App() {
                           t("engineVersion", {
                             version: agentStatus.contentEngine.identity.programVersion,
                           })}
+                      </small>
+                    </li>
+                    <li data-testid="signature-line">
+                      <ToneIcon name="progress" size={18} tone={signatureLine.tone} />
+                      <span>{t("sigTitle")}</span>
+                      <strong>{signatureLine.value}</strong>
+                      <small className="component-list__more">
+                        <span>{signatureLine.detail}</span>
+                        <button className="text-action" onClick={openUpdates} type="button">
+                          {t("sigOpen")}
+                        </button>
                       </small>
                     </li>
                     <li>
@@ -1588,6 +1714,16 @@ function App() {
                       </button>
                     )}
                     {renderEngineError(engineError, t)}
+                    {homeStatus === "no_signatures" &&
+                      (consentOffer(signatureUpdates.status) === "offer" ? (
+                        <button className="prerequisite-action" onClick={askConsent} type="button">
+                          {t("sigAskDownload")}
+                        </button>
+                      ) : (
+                        <button className="prerequisite-action" onClick={openUpdates} type="button">
+                          {t("sigOpen")}
+                        </button>
+                      ))}
 
                     <section aria-labelledby="engines-now-title" className="scan-controls__part engine-list">
                       <h3 id="engines-now-title">{t("enginesNow")}</h3>
@@ -1597,6 +1733,19 @@ function App() {
                           <StatusText state={engineReadiness} testId="content-engine-state">
                             {contentEngineText}
                           </StatusText>
+                        </li>
+                        <li>
+                          <strong>{t("sigTitle")}</strong>
+                          <StatusText
+                            state={
+                              signatureLine.tone === "neutral" ? "checking" : signatureLine.tone
+                            }
+                          >
+                            {[signatureLine.value, signatureLine.detail].filter(Boolean).join(" · ")}
+                          </StatusText>
+                          <button className="text-action" onClick={openUpdates} type="button">
+                            {t("sigOpen")}
+                          </button>
                         </li>
                         <li>
                           <strong>{t("engineNazarHash")}</strong>
@@ -1772,7 +1921,12 @@ function App() {
                     )}
                     {!scanError &&
                       scanResult &&
-                      <ScanResultView result={scanResult} language={language} t={t} />}
+                      <ScanResultView
+                        language={language}
+                        result={scanResult}
+                        scannedAt={lastScanAt}
+                        t={t}
+                      />}
                   </div>
                 </section>
               </div>
@@ -1860,7 +2014,19 @@ function App() {
               </section>
             </div>
           ) : selectedProductArea ? (
-            <div className="page page--area">
+            <div className={`page page--area page--${selectedProductArea.id}`}>
+              {selectedProductArea.id === "security" && (
+                <SignaturePanel
+                  {...signatureView}
+                  onAsk={askConsent}
+                  onWithdraw={() => {
+                    signatureUpdates.clearFeedback();
+                    setSignatureWindow("withdraw");
+                  }}
+                  renderTone={(tone, size) => <ToneIcon size={size} tone={tone} />}
+                  titleRef={signatureTitleRef}
+                />
+              )}
               <section
                 aria-labelledby={`area-title-${selectedProductArea.id}`}
                 className="pane"
@@ -1968,6 +2134,22 @@ function App() {
           {formatBuildProfile(snapshot.buildProfile, t)} · {formatPlatform(snapshot.platform)}
         </span>
       </footer>
+
+      {signatureWindow === "consent" && (
+        <ConsentWindow
+          onAgreed={updateSignatures}
+          onClose={() => setSignatureWindow(null)}
+          t={t}
+          updates={signatureUpdates}
+        />
+      )}
+      {signatureWindow === "withdraw" && (
+        <WithdrawWindow
+          onClose={() => setSignatureWindow(null)}
+          t={t}
+          updates={signatureUpdates}
+        />
+      )}
     </div>
   );
 }
@@ -2145,9 +2327,12 @@ function CoverageTable({
 function ScanResultView({
   result,
   language,
+  scannedAt,
   t,
 }: {
   result: ScanCommandResult;
+  /** Milliseconds since 1970. */
+  scannedAt: number | null;
   language: Language;
   t: TranslateFn;
 }): ReactNode {
@@ -2172,8 +2357,11 @@ function ScanResultView({
     return (
       <div>
         <p className="inline-error">
-          {t("scanRejectedDescription")}
-          {result.errorCode && ` ${agentErrorLabel(result.errorCode, t)}.`}
+          {result.errorCode === "signature_generation_gone"
+            ? agentErrorLabel(result.errorCode, t)
+            : `${t("scanRejectedDescription")}${
+                result.errorCode ? ` ${agentErrorLabel(result.errorCode, t)}.` : ""
+              }`}
         </p>
         {result.errorCode && renderTechnicalError(result.errorCode, t)}
       </div>
@@ -2194,6 +2382,7 @@ function ScanResultView({
       developmentFixture={result.developmentFixture}
       language={language}
       report={result.report}
+      scannedAt={scannedAt}
       selectedPath={result.selectedPath}
       t={t}
     />
@@ -2205,6 +2394,7 @@ function CompletedScanReport({
   developmentFixture,
   language,
   report,
+  scannedAt,
   selectedPath,
   t,
 }: {
@@ -2212,6 +2402,7 @@ function CompletedScanReport({
   developmentFixture: boolean;
   language: Language;
   report: ScanReport;
+  scannedAt: number | null;
   selectedPath: string | null;
   t: TranslateFn;
 }) {
@@ -2289,6 +2480,11 @@ function CompletedScanReport({
   const headline = scanHeadline(report);
   const matchedNames = [...new Set(report.findings.map((finding) => finding.path))].map(fileName);
   const contentEngineReport = report.engines.find((engine) => engine.id === "clamav");
+  const signaturesBuiltAt = contentEngineReport?.signaturesBuiltAt ?? null;
+  const signaturesUsed = reportSignatures(
+    signaturesBuiltAt,
+    scannedAt === null ? null : Math.floor(scannedAt / 1_000),
+  );
   return (
     <div className="scan-result">
       {developmentDemoScan ? (
@@ -2339,6 +2535,15 @@ function CompletedScanReport({
         <span>{t("path")}</span>
         <code>{selectedPath ?? report.target}</code>
       </div>
+      {signaturesUsed && signaturesBuiltAt !== null && (
+        <div className="path-row" data-testid="scan-signature-date">
+          <span>{t("sigReportDate")}</span>
+          {formatDate(signaturesBuiltAt, language)}
+        </div>
+      )}
+      {signaturesUsed?.warning && (
+        <p className="inline-warning">{signatureText(signaturesUsed.warning, language, t)}</p>
+      )}
       {report.reportTruncated && <p className="inline-warning" role="status">{t("reportTruncated")}</p>}
 
       <section aria-labelledby="scan-coverage-title" className="report-part">
@@ -2688,7 +2893,7 @@ const agentErrorTranslationKeys: Record<AgentErrorCode, TranslationKey> = {
   scan_failed: "errorScanFailed",
   scan_limit_exceeded: "errorScanLimitExceeded",
   scan_timed_out: "errorScanTimedOut",
-  signature_generation_gone: "errorScanFailed",
+  signature_generation_gone: "errorSignatureGenerationGone",
 };
 
 function scanIssueLabel(code: CoverageIssueCode, t: TranslateFn): string {

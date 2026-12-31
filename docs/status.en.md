@@ -155,8 +155,8 @@ Details and limits are in [scan engine integration](engine-integration.en.md).
 - Agent orchestration of the exact-hash engine, the coverage inspector, and the optional content
   engine, including detection of files that change during the scan. Without a configured engine
   the overall coverage is `unverified` at best.
-- The desktop accepts the new report but shows it only in a minimal form: anything other than
-  `no_known_gap` appears as incomplete.
+- The desktop's result screen shows coverage, finding, and action separately and names files that
+  were not fully examined.
 
 ### Added by stage 3 so far (development only)
 
@@ -164,8 +164,12 @@ Details and limits are in [scan engine integration](engine-integration.en.md).
   scanner on a copy, and put in place in one step; the previous ones are kept.
 - The Agent scans with the store, updates it on request, reports state and result over IPC v7, and
   goes back when the engine cannot load the signatures. Updates never hold up a scan.
-- The desktop keeps the consent and the schedule. The screens are missing, so no update can be
-  started in the window yet. The tests use a server on the same machine, never the official one.
+- The desktop keeps the consent and the schedule. Its screens ask for the consent, show the date, age,
+  and state of the signatures, and start, cancel, and switch off updates in Turkish and English.
+- The home page warns about signatures older than seven days, and a scan result names the date of the
+  signatures it used. Old signatures never block a scan.
+- The tests use a server on the same machine and the screens were checked with substituted answers; an
+  update from the official server has not yet been started from the window.
 
 ## Verified behavior
 
@@ -199,9 +203,7 @@ and removed from the product build script afterward.
 
 ## Work in progress
 
-- Stage 2: the desktop result screen for the new report, which will show coverage, finding, and
-  action separately.
-- Stage 3: the screens for consent and signature updates.
+- Stage 3: a first update from the official server started from the window.
 - Stages 4–8, up to quarantine, have not started; their order and completion
   gates are in the [roadmap](roadmap.en.md).
 - A privileged-service-owned persistent release state that protects the package digest

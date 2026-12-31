@@ -181,8 +181,7 @@ is therefore reported as `unavailable`; today it can be used only on Windows.
 ## Signature updates
 
 `nazar-engine` contains the part that fetches official signatures and keeps them. The Agent runs it,
-and the desktop decides when. **There is no screen for it yet**, so nobody can give the consent an
-update needs; the screens are the next step of stage 3.
+and the desktop decides when and shows it.
 
 First principle: a damaged or half-downloaded update never breaks the working installation, and
 nothing is called current, checked, or updated without proof.
@@ -247,6 +246,25 @@ present text it does not ask the Agent, and the Agent refuses a request that doe
 has agreed. Consent and the switch for automatic checks are in a small file, `settings`, in the
 application data folder; a missing or damaged file counts as no consent. Withdrawing the consent cancels
 a running update; an Agent that does not confirm this is stopped.
+
+**Screens.** Updates have one place, the first pane of the Security page; the home and scan pages show
+the date and age of the signatures and lead there. A window of its own asks for the consent; the
+answer that changes nothing is preselected. It names the server, the sizes, and what the server
+learns. If the consent text of the page and of the program differ in version, no consent is asked for.
+Every code has words in Turkish and English and appears itself only under "Technical details". The
+page asks for the state again every 1.5 seconds while something runs and otherwise every 30 seconds;
+asking never starts a check.
+
+| Age, from the newest build date | Shown as |
+|---|---|
+| Up to 3 days | Normal |
+| More than 3 and up to 7 days | Stated, no warning |
+| More than 7 days | Home page warns and says what to do; if a check of the last 24 hours proved that there is nothing newer, no update is advised |
+| Clock earlier than the build date or a recorded time | No age; the clock is named as the problem |
+
+Age never blocks a scan or changes its verdict. A finding or an incomplete last scan comes before it on
+the home page. A result shows the date of the signatures it used and says so if they were more than
+seven days old at that time.
 
 | Check | When |
 |---|---|
@@ -336,8 +354,8 @@ and answers every update command with `not_available`.
   could forge a result line. A finding is reported for the archive as a whole.
 - **Paths** that are longer than 1,000 bytes, contain a line break, or (on Windows) are not
   valid Unicode are not handed to the engine; those files are `notExamined`.
-- **Not done yet:** consent and update screens (stage 3), result screen and history (stage 4), the same
-  flow on Ubuntu (stage 5), bundling and licence notices (stage 6).
+- **Not done yet:** history (stage 4), the same flow on Ubuntu (stage 5), bundling and licence notices
+  (stage 6).
 
 ## Tests
 

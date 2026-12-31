@@ -182,8 +182,7 @@ kullanılabilir.
 ## İmza güncellemeleri
 
 `nazar-engine`, resmî imzaları getiren ve saklayan bölümü içerir. Onu Agent çalıştırır, ne zaman
-çalışacağına masaüstü karar verir. **Bunun ekranı henüz yoktur**; bu yüzden güncelleme için gereken onayı
-şimdilik kimse veremez. Ekranlar 3. aşamanın sonraki adımıdır.
+çalışacağına masaüstü karar verir ve durumu gösterir.
 
 İlk ilke: bozuk veya yarım inmiş bir güncelleme çalışan kurulumu hiçbir zaman bozmaz; hiçbir şeye
 kanıtsız "güncel", "denetlendi" veya "güncellendi" denmez.
@@ -248,6 +247,24 @@ onay yoksa Agent'tan güncelleme istemez; Agent da kişinin onayladığını sö
 kendiliğinden denetim anahtarı, uygulama veri klasöründeki küçük `settings` dosyasındadır; eksik veya bozuk
 dosya onay yok sayılır. Onayın geri alınması süren güncellemeyi iptal eder; bunu doğrulamayan Agent
 durdurulur.
+
+**Ekranlar.** Güncellemelerin tek yeri Güvenlik sayfasının ilk bölmesidir; ana sayfa ve tarama sayfası
+imzaların tarihini ve yaşını gösterir ve oraya götürür. Onayı ayrı bir pencere sorar; hiçbir şeyi
+değiştirmeyen yanıt önceden seçilidir. Pencere sunucuyu, boyutları ve sunucunun ne öğrendiğini yazar.
+Sayfadaki ve programdaki onay metninin sürümü farklıysa onay sorulmaz. Her kodun Türkçe ve İngilizce
+karşılığı vardır; kodun kendisi yalnız "Teknik ayrıntılar" altında görünür. Sayfa durumu, bir iş
+sürerken 1,5 saniyede bir, onun dışında 30 saniyede bir yeniden sorar; sormak hiçbir denetimi başlatmaz.
+
+| Yaş (en yeni yapım tarihine göre) | Nasıl gösterilir |
+|---|---|
+| En çok 3 gün | Olağan |
+| 3 günden çok, en çok 7 gün | Yazılır, uyarı verilmez |
+| 7 günden çok | Ana sayfa uyarır ve ne yapılacağını söyler; son 24 saatteki bir denetim daha yenisinin olmadığını kanıtladıysa güncelleme önerilmez |
+| Saat, yapım tarihinden veya kayıtlı bir zamandan geride | Yaş yazılmaz; sorunun saat olduğu söylenir |
+
+Yaş taramayı hiç engellemez, sonucunu da değiştirmez. Ana sayfada bulgu ve eksik kalan son tarama ondan
+önce gelir. Tarama sonucu, kullandığı imzaların tarihini gösterir; o sırada yedi günden eskiyseler bunu
+da yazar.
 
 | Denetim | Ne zaman |
 |---|---|
@@ -337,8 +354,8 @@ komutuna `not_available` yanıtını verir.
   ad sahte sonuç satırı üretebilir. Bulgu, arşivin bütünü için bildirilir.
 - **Yollar** 1.000 bayttan uzunsa, satır sonu içeriyorsa veya (Windows'ta) geçerli Unicode değilse
   motora verilmez; o dosyalar `notExamined` olur.
-- **Henüz yapılmayanlar:** onay ve güncelleme ekranları (3. aşama), sonuç ekranı ve geçmiş (4. aşama), aynı
-  akışın Ubuntu'da çalışması (5. aşama), paketleme ve lisans bildirimleri (6. aşama).
+- **Henüz yapılmayanlar:** geçmiş (4. aşama), aynı akışın Ubuntu'da çalışması (5. aşama), paketleme ve
+  lisans bildirimleri (6. aşama).
 
 ## Testler
 

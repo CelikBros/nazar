@@ -73,6 +73,8 @@ export type ScanReport = {
     id: EngineId;
     programVersion: string | null;
     signatureSources: SignatureSource[];
+    signatureGeneration: number | null;
+    signaturesBuiltAt: number | null;
     status: EngineStatus;
   }>;
   coverageCounts: CoverageCounts;
@@ -101,7 +103,7 @@ export const engineStateKeys: Record<ContentEngineState, TranslationKey> = {
   not_configured: "engineStateNotConfigured",
   checking: "engineStateChecking",
   ready: "engineStateReady",
-  no_signatures: "engineStateNotConfigured",
+  no_signatures: "engineStateNoSignatures",
   unavailable: "engineStateUnavailable",
 };
 
