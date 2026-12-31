@@ -172,7 +172,7 @@ düzey o zaman en iyi durumda `unverified` olur.
 | Bellek | En fazla 3 GiB | Sınır yok |
 
 Adı konmuş sınırlar: motor her platformda kullanıcının kendi hesabıyla çalışır ve işletim
-sistemi onun ağ erişimini kesmez. Taramanın bir bağlantı açıp açmadığı ölçülmedi; bu 6. aşamada
+sistemi onun ağ erişimini kesmez. Taramanın bir bağlantı açıp açmadığı ölçülmedi; bu 5. aşamada
 planlanmıştır.
 
 Sabitlenmiş dosya listesi yalnız Windows x64 için vardır. Bu yüzden Linux ve macOS'ta
@@ -369,7 +369,7 @@ komutuna `not_available` yanıtını verir.
   `reportTruncated` değerini açar ve tarama `incomplete` olur.
 - **Artıklar.** Başlangıçta yalnız Agent'ın kendi kilit dosyasını taşıyan ve kilidi boşta olan çalışma
   dizinleri (`nazar-run-…`) ile Agent'ın, oluştururken zorla kapatılınca bıraktığı boş olanlar silinir. Bu kuraldan önceki derlemelerin bıraktığı dizinler kalır.
-- **Unix, 5. aşamadan önce yapılacak.** macOS'ta zorla kapatılan Agent'ın motoru çalışmayı sürdürür,
+- **Unix, 6. aşamadan önce yapılacak.** macOS'ta zorla kapatılan Agent'ın motoru çalışmayı sürdürür,
   çünkü orada onu sonlandıracak bir şey yoktur. Unix'te `": "` içeren bir dosya adı sonuç satırını
   belirsiz yapabilir; belirsiz satır tanınmayan satır sayılır ve çalışmayı eksik yapar, ancak böyle
   her adın kapsandığı incelenmedi.
@@ -377,8 +377,8 @@ komutuna `not_available` yanıtını verir.
   ad sahte sonuç satırı üretebilir. Bulgu, arşivin bütünü için bildirilir.
 - **Yollar** 1.000 bayttan uzunsa, satır sonu içeriyorsa veya (Windows'ta) geçerli Unicode değilse
   motora verilmez; o dosyalar `notExamined` olur.
-- **Henüz yapılmayanlar:** geçmiş (4. aşama), aynı akışın Ubuntu'da çalışması (5. aşama), paketleme ve
-  lisans bildirimleri (6. aşama).
+- **Henüz yapılmayanlar:** geçmiş (4. aşama), aynı akışın Ubuntu'da çalışması (6. aşama), paketleme ve
+  lisans bildirimleri (5. aşama).
 
 ## Testler
 

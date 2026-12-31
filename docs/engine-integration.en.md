@@ -173,7 +173,7 @@ overall level is then `unverified` at best.
 
 Named limits: the engine runs under the user's own account on every platform, and the
 operating system does not cut it off from the network. Whether a scan opens a connection has
-not been measured; this is planned for stage 6.
+not been measured; this is planned for stage 5.
 
 There is a pinned manifest only for Windows x64. On Linux and macOS a configured ClamAV engine
 is therefore reported as `unavailable`; today it can be used only on Windows.
@@ -370,7 +370,7 @@ and answers every update command with `not_available`.
   `reportTruncated`, and the scan is `incomplete`.
 - **Leftovers.** Only run directories (`nazar-run-…`) that carry the Agent's own lock file are removed at
   the start, and only if that lock is free, or empty ones, left by an Agent killed while it made one. Directories left by builds before this rule stay.
-- **Unix, to be done before stage 5.** On macOS an engine outlives an Agent that is killed, because
+- **Unix, to be done before stage 6.** On macOS an engine outlives an Agent that is killed, because
   nothing there ends it. A file name that contains `": "` can make a result line ambiguous there; an
   ambiguous line counts as unknown and makes the run incomplete, but whether every such name is
   covered has not been examined.
@@ -378,8 +378,8 @@ and answers every update command with `not_available`.
   could forge a result line. A finding is reported for the archive as a whole.
 - **Paths** that are longer than 1,000 bytes, contain a line break, or (on Windows) are not
   valid Unicode are not handed to the engine; those files are `notExamined`.
-- **Not done yet:** history (stage 4), the same flow on Ubuntu (stage 5), bundling and licence notices
-  (stage 6).
+- **Not done yet:** history (stage 4), the same flow on Ubuntu (stage 6), bundling and licence notices
+  (stage 5).
 
 ## Tests
 
