@@ -129,9 +129,9 @@ Every file starts in the best class, and each observation can only lower it.
 
 | `coverageCounts` field | Meaning |
 |---|---|
-| `examined` | The file was processed and no gap was noticed |
+| `examined` | The content engine processed the file and no gap was noticed |
 | `structureVerified` | ZIP archive: the structure was checked and hides nothing from the engine. The content was not verified |
-| `coverageUnverified` | It is not known whether everything was examined |
+| `coverageUnverified` | It is not known whether everything was examined, or no content engine was ready |
 | `partiallyExamined` | A part is known to have been left out |
 | `notExamined` | The file could not be read, changed, or has no engine result |
 
@@ -143,8 +143,10 @@ The Agent alone computes `overallCoverage`; a client must not show it as better 
 | `unverified` | No gap is known, but at least one file is `coverageUnverified` or no content engine is configured |
 | `incomplete` | At least one file is partially or not examined, the selection of files or the report was cut short, or a configured engine did not complete its work |
 
-Without a content engine, `examined` means only that the exact-hash engine read the file; the
-overall level is then `unverified` at best.
+When no content engine is configured, or the configured one cannot be used, only hashes are
+compared. That is no examination of the content: no file is then better than `coverageUnverified`,
+not even an archive with a sound structure. The overall level is `unverified` at best without a
+configured engine, and `incomplete` when the configured one cannot be used.
 
 ## Trust in the engine files
 

@@ -547,11 +547,23 @@ fn without_a_content_engine_coverage_is_unverified_at_best() {
     lab.file("a.bin", b"text");
     let report = lab.scan();
     assert_eq!(clamav(&report), EngineStatus::NotConfigured);
-    assert_eq!(class_of(&report), "examined");
+    assert_eq!(class_of(&report), "coverage_unverified");
+    assert!(report.coverage_issues.is_empty());
     assert_eq!(report.overall_coverage, OverallCoverage::Unverified);
 
+    // The structure of an archive alone proves nothing either, and a known gap stays one.
+    lab.file("a.zip", &zip(&[item("a.txt", b"text")]));
     lab.file("b.rar", b"Rar!\x1A\x07\x00rest");
-    assert_eq!(lab.scan().overall_coverage, OverallCoverage::Incomplete);
+    let report = lab.scan();
+    assert_eq!(
+        report.coverage_counts,
+        CoverageCounts {
+            coverage_unverified: 2,
+            partially_examined: 1,
+            ..CoverageCounts::default()
+        }
+    );
+    assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
 }
 
 #[test]
@@ -565,7 +577,7 @@ fn a_configured_but_unusable_engine_makes_the_scan_incomplete() {
     let report = lab.scan();
     assert_eq!(clamav(&report), EngineStatus::Unavailable);
     assert_eq!(report.engines[1].program_version, None);
-    assert_eq!(class_of(&report), "examined");
+    assert_eq!(class_of(&report), "coverage_unverified");
     assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
     let health = lab.health().content_engine;
     assert_eq!(health.state, ContentEngineState::Unavailable);

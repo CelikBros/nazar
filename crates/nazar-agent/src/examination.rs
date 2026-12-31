@@ -3,7 +3,8 @@
 //! Seçilen dosyalara yapılanlar: yapı denetimi, içerik motoru, kayıtlı durumla karşılaştırma, rapor.
 //!
 //! A file starts as `examined` and every observation can only make it worse. Whatever has no
-//! proof of examination ends as `not_examined`.
+//! proof of examination ends as `not_examined`; without a content engine that is ready no file is
+//! better than `coverage_unverified`.
 
 use crate::content_engine::{
     Availability, ContentEngine, ScanHold, check_control, identity_response,
@@ -169,13 +170,18 @@ impl Examination<'_> {
             self.cancellation,
             self.deadline,
         )? {
-            Availability::NotConfigured => {
-                return Ok((without_run(EngineStatus::NotConfigured), false));
-            }
-            Availability::Unavailable => {
-                return Ok((without_run(EngineStatus::Unavailable), false));
-            }
             Availability::Ready(engine) => engine,
+            missing => {
+                // Comparing a hash says nothing about what is in a file.
+                for record in records {
+                    record.lower(CoverageClass::CoverageUnverified);
+                }
+                let status = match missing {
+                    Availability::NotConfigured => EngineStatus::NotConfigured,
+                    _ => EngineStatus::Unavailable,
+                };
+                return Ok((without_run(status), false));
+            }
         };
 
         let request = ScanRequest {

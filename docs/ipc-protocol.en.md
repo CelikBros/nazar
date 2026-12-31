@@ -76,11 +76,13 @@ gap never hides a finding. Besides the target, the database identity, and the co
   has `ran`; those files are not examined.
 - `coverageCounts`: the number of files per class. The sum equals `filesSeen`. From best to
   worst, and the worst observation about a file wins:
-  - `examined`: no gap was noticed.
+  - `examined`: the content engine processed the file, and no gap was noticed.
   - `structureVerified`: a ZIP archive whose structure hides nothing from the engine. This
     is a statement about structure, not about content.
   - `coverageUnverified`: a container Nazar recognises but cannot inspect, a file with an
-    archive inside it, or an inspection that could not be finished.
+    archive inside it, or an inspection that could not be finished. When `clamav` is
+    `not_configured`, or `unavailable` before it started, only hashes were compared, and no file
+    is in a better class than this one.
   - `partiallyExamined`: a part is known to be left out, for example encrypted or ZIP64
     entries, a damaged archive, a RAR archive, additional NTFS data streams, or an exceeded
     engine limit.

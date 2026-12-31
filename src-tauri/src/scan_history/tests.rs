@@ -217,7 +217,7 @@ fn states(folder: &Folder, now: u64) -> Vec<(String, ScanHistoryState)> {
 
 fn scan(history: &ScanHistory, result: Option<ScanCommandResult>) -> Arc<HistoryTicket> {
     let ticket = history.begin("C:\\Örnek klasör".to_owned(), false).unwrap();
-    ticket.end(result);
+    ticket.end(clock(), result);
     ticket.wait(Duration::from_secs(60));
     history.wait_for_the_disk();
     ticket
@@ -310,7 +310,7 @@ fn the_page_receives_what_was_agreed() {
     let folder = TestFolder::new();
     let history = folder.window();
     let ticket = history.begin("C:\\Örnek".to_owned(), true).unwrap();
-    ticket.end(Some(told(ScanCommandState::Completed)));
+    ticket.end(clock(), Some(told(ScanCommandState::Completed)));
     history.wait_for_the_disk();
     let id = ticket.id().unwrap();
     let list = serde_json::to_value(history.shared.list()).unwrap();
@@ -405,14 +405,14 @@ fn a_scan_is_running_until_its_end_and_two_windows_do_not_disturb_each_other() {
     let third = folder.window();
     scan(&third, None);
 
-    one.end(Some(told(ScanCommandState::Completed)));
+    one.end(clock(), Some(told(ScanCommandState::Completed)));
     here.wait_for_the_disk();
     let state = |id: Option<String>| there.shared.record(&id.unwrap()).unwrap().entry.state;
     assert_eq!(state(one.id()), ScanHistoryState::Completed);
     assert_eq!(state(two.id()), ScanHistoryState::Running);
     let deletion = there.shared.delete_all().unwrap();
     assert_eq!((deletion.deleted, deletion.remaining), (2, 1));
-    two.end(Some(told(ScanCommandState::TimedOut)));
+    two.end(clock(), Some(told(ScanCommandState::TimedOut)));
     there.wait_for_the_disk();
     assert_eq!(state(two.id()), ScanHistoryState::TimedOut);
 }
@@ -454,7 +454,9 @@ fn a_scan_whose_program_was_killed_is_interrupted() {
     let (killed, living) = (number(1), number(2));
     let mut processes = [&killed, &living].map(|id| child(&folder.0, id));
     let started = Instant::now();
-    while !(store.file(&killed, ASIDE).exists() && store.file(&living, ASIDE).exists()) {
+    // The first record is written aside too, so only what lies there after it is the end.
+    let begun = |id| store.file(id, RECORD).exists() && store.file(id, ASIDE).exists();
+    while !(begun(&killed) && begun(&living)) {
         assert!(started.elapsed() < Duration::from_secs(60));
         thread::sleep(Duration::from_millis(20));
     }
@@ -640,7 +642,7 @@ fn foreign_files_and_links_are_neither_read_nor_deleted() {
     }
     let deletion = history.shared.delete_all().unwrap();
     assert_eq!((deletion.deleted, deletion.remaining), (0, 0));
-    store.prune(NOW + 1000 * DAY);
+    store.prune(NOW + 1000 * DAY, None);
     assert_eq!(folder.names(), names);
     assert!(target.exists());
 }
@@ -699,7 +701,7 @@ fn records_are_kept_for_ninety_days() {
     fs::write(store.file(&damaged, RECORD), "nazar-scan-record 1\n").unwrap();
     touch(&store, &damaged, NOW);
     let left = |now: u64| {
-        store.prune(now);
+        store.prune(now, None);
         states(&store, now).len()
     };
     // Used every day: gone after exactly 90 days.
@@ -728,7 +730,7 @@ fn at_most_five_hundred_are_kept_and_a_running_one_always() {
             &begun(&number(scan), NOW + u64::from(scan)).ended(NOW + 1000, None),
         );
     }
-    store.prune(NOW + 2000);
+    store.prune(NOW + 2000, None);
     let kept = states(&store, NOW + 2000);
     assert_eq!(kept.len(), KEEP_SCANS + 1);
     assert_eq!(kept[0].0, number(KEEP_SCANS as u32 + 2).to_string());
@@ -747,13 +749,13 @@ fn a_clock_that_was_wrong_deletes_nothing_early_and_keeps_nothing_for_ever() {
     put(&store, &completed(&before, NOW));
     let wrong = NOW + 10 * year;
     put(&store, &completed(&ahead, wrong));
-    store.prune(wrong);
-    store.prune(wrong + 3600);
+    store.prune(wrong, None);
+    store.prune(wrong + 3600, None);
     assert_eq!(states(&store, wrong + 3600).len(), 2);
 
     // Right again: the record from the future does not hide the newest scan.
     let now = NOW + DAY;
-    store.prune(now);
+    store.prune(now, None);
     put(&store, &completed(&after, now + 60));
     let order: Vec<_> = states(&store, now + 120)
         .into_iter()
@@ -762,7 +764,7 @@ fn a_clock_that_was_wrong_deletes_nothing_early_and_keeps_nothing_for_ever() {
     assert_eq!(order, [&after, &ahead, &before].map(ToString::to_string));
     // Each goes in its time, the one from the future 90 days after it was first seen so.
     let left = |day: u64| {
-        store.prune(NOW + day * DAY);
+        store.prune(NOW + day * DAY, None);
         states(&store, NOW + day * DAY).len()
     };
     assert_eq!(left(89), 3);
@@ -773,11 +775,78 @@ fn a_clock_that_was_wrong_deletes_nothing_early_and_keeps_nothing_for_ever() {
     // The clock was set back: records of yesterday lie in the future and stay.
     put(&store, &completed(&before, NOW));
     let back = NOW - 20 * year;
-    store.prune(back);
-    store.prune(back + 89 * DAY);
+    store.prune(back, None);
+    store.prune(back + 89 * DAY, None);
     assert_eq!(states(&store, back + 89 * DAY).len(), 1);
-    store.prune(back + 90 * DAY);
+    store.prune(back + 90 * DAY, None);
     assert!(states(&store, back + 90 * DAY).is_empty());
+}
+
+/// The clock was behind when these were written, and is right when they are looked at.
+#[test]
+fn a_record_that_is_too_old_at_its_first_look_is_kept_as_long_as_a_new_one() {
+    let folder = TestFolder::new();
+    let store = folder.folder();
+    let (ended, interrupted, seen) = (number(1001), number(1002), number(1003));
+    let years_behind = NOW - 5 * 365 * DAY;
+    // This one was looked at while it was young, so its date is right.
+    put(&store, &completed(&seen, NOW - 200 * DAY));
+    store.prune(NOW - 190 * DAY, None);
+    put(&store, &completed(&ended, years_behind));
+    put(&store, &begun(&interrupted, years_behind));
+    // Fills all places together with the two.
+    for scan in 0..KEEP_SCANS as u32 - 2 {
+        put(&store, &completed(&number(scan), NOW - 3 * DAY));
+    }
+    let left = |now: u64| -> Vec<String> {
+        store.prune(now, None);
+        let mut left: Vec<_> = states(&store, now).into_iter().map(|(id, _)| id).collect();
+        left.retain(|id| {
+            [&ended, &interrupted, &seen]
+                .iter()
+                .any(|it| it.to_string() == *id)
+        });
+        left.sort();
+        left
+    };
+    let both = [&ended, &interrupted].map(ToString::to_string);
+    assert_eq!(left(NOW), both);
+    // Newer scans take the places of older ones, not of these.
+    for scan in 0..100 {
+        put(&store, &completed(&number(2000 + scan), NOW + DAY));
+    }
+    assert_eq!(left(NOW + DAY), both);
+    assert_eq!(states(&store, NOW + DAY).len(), KEEP_SCANS);
+    assert_eq!(left(NOW + 45 * DAY), both);
+    assert_eq!(left(NOW + 90 * DAY - 1), both);
+    assert!(left(NOW + 90 * DAY).is_empty());
+}
+
+#[test]
+fn a_record_is_not_pruned_in_the_step_that_wrote_it() {
+    let folder = TestFolder::new();
+    let store = folder.folder();
+    let now = clock();
+    for scan in 0..KEEP_SCANS as u32 {
+        put(&store, &completed(&number(scan), now - 60));
+    }
+    let history = folder.window();
+    let ticket = history.begin("C:\\one".to_owned(), false).unwrap();
+    ticket.end(now - 5 * 365 * DAY, Some(told(ScanCommandState::Completed)));
+    ticket.wait(Duration::from_secs(60));
+    history.wait_for_the_disk();
+    let id = ticket.id().expect("saved");
+    let is_there = |now: u64| states(&store, now).iter().any(|(there, _)| *there == id);
+    assert!(is_there(now));
+    assert_eq!(states(&store, now).len(), KEEP_SCANS);
+
+    // And it was judged in that step: its 90 days count from there.
+    for day in [0, 2, 89] {
+        store.prune(now + day * DAY, None);
+        assert!(is_there(now + day * DAY), "{day}");
+    }
+    store.prune(now + 91 * DAY, None);
+    assert!(!is_there(now + 91 * DAY));
 }
 
 #[test]
@@ -794,7 +863,7 @@ fn a_folder_that_refuses_files_costs_the_record_only() {
         return;
     }
     // Refused at the end of one scan and from the start of another.
-    ticket.end(Some(told(ScanCommandState::Completed)));
+    ticket.end(clock(), Some(told(ScanCommandState::Completed)));
     let second = scan(&history, Some(told(ScanCommandState::Completed)));
     let written = history.shared.set_saving(false);
     folder.refuse_new_files(false);
@@ -859,7 +928,7 @@ fn switched_off_nothing_new_is_written_and_the_old_stays() {
 
     // In another window; the setting at the end of a scan decides.
     folder.window().shared.set_saving(false).unwrap();
-    running.end(Some(told(ScanCommandState::Completed)));
+    running.end(clock(), Some(told(ScanCommandState::Completed)));
     running.wait(Duration::from_secs(60));
     let next = scan(&history, Some(told(ScanCommandState::Completed)));
     for ticket in [&running, &next] {
@@ -896,7 +965,7 @@ fn deleting_everything_leaves_a_running_scan() {
     let entries = history.entries();
     assert_eq!(entries.len(), 1);
     assert_eq!(Some(&entries[0].id), running.id().as_ref());
-    running.end(Some(told(ScanCommandState::Completed)));
+    running.end(clock(), Some(told(ScanCommandState::Completed)));
     history.wait_for_the_disk();
     assert_eq!(running.outcome(), Some(HistoryOutcome::Saved));
     let deletion = history.shared.delete_all().unwrap();
@@ -923,7 +992,7 @@ fn an_end_that_comes_right_before_the_exit_is_written() {
     let folder = TestFolder::new();
     let history = folder.window();
     let ticket = history.begin("C:\\one".to_owned(), false).unwrap();
-    ticket.end(Some(told(ScanCommandState::Completed)));
+    ticket.end(clock(), Some(told(ScanCommandState::Completed)));
     history.settle(Duration::from_secs(60));
     assert_eq!(ticket.outcome(), Some(HistoryOutcome::Saved));
     // Never opened, so nobody would answer.

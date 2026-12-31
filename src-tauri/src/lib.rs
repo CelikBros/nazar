@@ -21,7 +21,8 @@ use scan_history::ScanHistory;
 use serde::Serialize;
 use signature_updates::SignatureUpdateRuntime;
 use std::time::Duration;
-use tauri::Manager;
+use tauri::{AppHandle, Manager, Wry};
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +30,15 @@ struct DevelopmentFixtureScanStartResult {
     database_activation: DatabaseActivationResult,
     scan: Option<ScanStartResult>,
     scan_error: Option<String>,
+}
+
+/// Belongs to the main window: it stays in front of it, and the window waits until it is closed.
+pub(crate) fn file_dialog(app: &AppHandle) -> FileDialogBuilder<Wry> {
+    let dialog = app.dialog().file();
+    match app.get_webview_window("main") {
+        Some(window) => dialog.set_parent(&window),
+        None => dialog,
+    }
 }
 
 /// The demo database of development builds recognizes one harmless file, so there a scan of

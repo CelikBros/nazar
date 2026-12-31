@@ -401,6 +401,7 @@ pub enum EngineStatus {
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct CoverageCounts {
+    /// By a content engine. Comparing hashes alone is no examination.
     pub examined: u64,
     /// The structure of the archive hides nothing from the engine; its content was not proven.
     pub structure_verified: u64,
