@@ -33,6 +33,7 @@ This repository currently contains the first desktop foundation of the product.
   found; it checks the structure of ZIP archives, not their content
 - Build-channel-separated database trust stores; preview/stable builds cannot fall
   back to the reproducible development demo root
+- On Windows a quick scan of the places where threats usually arrive or start, and USB sticks offered by name
 - Native file or folder selection, background scan state, and user-requested scan cancellation
 - Rate-limited live counters for files and bytes scanned, without an invented completion percentage
 - Strict Content Security Policy with no remote content

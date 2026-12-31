@@ -47,12 +47,17 @@ desktop build's trust mode. In the development flow those values must identify t
 exact pinned harmless fixture. They establish traceability only and must never be
 presented as real-malware coverage, a safety verdict, or active protection.
 
+The quick scan is the one filled button of the scan page and, once a scan can be started, of Home. Beneath it stands
+what it looks at. Its result names the quick scan in the title, never uses the green mark, and shows a table with a row for each
+place: examined, not examined and why, left alone. Below it stands what a quick scan never looks at. History, the
+exported report, and the opened record say the same.
+
 ## Information architecture
 
 | Area | User-facing capabilities | Current presentation |
 | --- | --- | --- |
 | Home | State, primary action, components, last scan | Fixed overview |
-| Scan | File and folder scan, engine state, result | Two panes; the result scrolls inside its own |
+| Scan | Quick scan, USB sticks by name, file and folder scan, engine state, result | Two panes; the result scrolls inside its own |
 | Security | On-demand scan, threat database, detection depth, real-time protection, quarantine | One catalog page with a truthful state per capability |
 | Network & Privacy | Firewall and VPN | Planned capabilities, linked to their roadmap evidence |
 | Nazar Intelligence | Signature, static, behavior, reputation, and measured ML correlation | M7 planned; never shown as active AI protection |

@@ -17,8 +17,8 @@ tamamlandı. İkisinin ekledikleri aşağıda listelenmiştir. ClamAV ile ilgili
 
 - M0 mimari, tehdit modeli, yol haritası ve üçüncü taraf veri politikası.
 - Rust workspace ve `core`, `protocol`, `agent`, `threat-db` crate sınırları.
-- 64 KiB sınırlı, oturum anahtarlı, işlem süreleri sınırlanmış ve açık
-  `scan_timed_out` sonucu bulunan sürümlü yerel IPC v7.
+- 64 KiB sınırlı, oturum anahtarlı ve işlem süreleri sınırlanmış sürümlü yerel IPC v8. Süre
+  veya dosya sınırına ulaşan tarama, eksik olduğunu söyleyen bir rapor döndürür.
 - Agent sağlık, dosya/dizin tarama ve etkin taramayı iptal komutları.
 - Akış halinde SHA-256; dosya boyutu, dosya sayısı, dizin derinliği, monotonik toplam
   süre ve reparse point/symlink kontrolleri.
@@ -65,18 +65,18 @@ tamamlandı. İkisinin ekledikleri aşağıda listelenmiştir. ClamAV ile ilgili
   Agent iptal akışı.
 - Görülen dosya, taranan dosya ve taranan bayt için hız sınırlandırılmış canlı sayaçlar; bilinmeyen dizin toplamı için yanıltıcı yüzde gösterilmez.
 - Masaüstü arayüzünden imzalı `.etdb` paketi seçme, doğrulama, yerel store'a aktive etme ve Agent'ı aktif veritabanıyla yeniden başlatma akışı.
-- IPC protokolü v7 Agent sağlık yanıtı; sürüm ve imza sayısına ek olarak etkin paketin
+- IPC protokolü v8 Agent sağlık yanıtı; sürüm ve imza sayısına ek olarak etkin paketin
   `releaseSequence` değerini ve kesin paket SHA-256 kimliğini bildirir. Tamamlanan her
   tarama raporu aynı değişmez Agent-oturumu veritabanı özetini taşır; böylece sonuç
   kökeni tarama öncesinde frontend tarafından alınmış bir durum kopyasına dayanmaz.
 - Agent başlatılmadan önce ayrılan 15 dakikalık semantik tarama bütçesi, 3 saniyelik
-  kontrol-işlemi sınırı, 10 saniyelik yanıt-boşta sınırı ve 5 saniyelik tarama taşıma
-  payı. Agent'a yalnız kalan semantik bütçe verilir.
+  kontrol-işlemi sınırı, 10 saniyelik yanıt-boşta sınırı, raporun hâlâ gelebileceği
+  25 saniye ve 5 saniyelik tarama taşıma payı. Agent'a yalnız kalan semantik bütçe verilir.
 - Deadline güvenli IPC taşıması: Unix nonblocking G/Ç; Windows overlapped `ReadFile`/
   `WriteFile`, `GetOverlappedResultEx` ve tam işlemi hedefleyen `CancelIoEx` kullanır.
   Parçalı frame'ler ile yazma offset'leri korunur ve başarılı yollar süreyi yeniden denetler.
-- Gönderen-zaman-damgalı masaüstü watchdog'u rezervasyon kökenli 900 saniyelik semantik
-  sınırı, sınırlı 5 saniyelik taşıma kapanışını ve boşta sınırını uygular. Duvar saati
+- Gönderen-zaman-damgalı masaüstü watchdog'u rezervasyon kökenli 900 saniyelik sınırı ve
+  raporun 25 saniyesini, sınırlı 5 saniyelik taşıma kapanışını ve boşta sınırını uygular. Duvar saati
   sona ermeden önce kuyruktaki olaylar işlenir. Çözümlenmemiş iptal IPC'si yeni işi
   engeller; belirsiz her tarama taşıma sonucu yalnız kesin Agent PID'sini ve süreç neslini
   durdurur, kill başarısızlığı ise başarı bildirmeden replacement'ı engeller.
@@ -165,7 +165,7 @@ Ayrıntılar ve sınırlar [tarama motorunun bağlanması](engine-integration.tr
 
 - Güncelleyicisi olan bir imza deposu: resmî imzaları `freshclam` getirir, tarayıcı bir kopya üzerinde
   doğrular ve imzalar tek adımda yerine konur; öncekiler saklanır.
-- Agent depoyla tarar, istek üzerine onu günceller, durumu ve sonucu IPC v7 ile bildirir ve motor imzaları
+- Agent depoyla tarar, istek üzerine onu günceller, durumu ve sonucu IPC v8 ile bildirir ve motor imzaları
   yükleyemezse geri döner. Güncelleme taramayı hiç bekletmez.
 - Onayı ve zamanlamayı masaüstü tutar. Ekranları Türkçe ve İngilizce olarak onayı sorar, imzaların
   tarihini, yaşını ve durumunu gösterir; güncellemeyi başlatır, iptal eder ve kapatır.
@@ -193,9 +193,32 @@ Ayrıntılar ve sınırlar [tarama motorunun bağlanması](engine-integration.tr
 - Metin dosyası olarak rapor. Dosya adları ve yollar kullanıcı eklemedikçe yazılmaz; önizleme, kaydedilecek
   metnin kendisidir. Nazar raporu hiçbir yere göndermez.
 - Windows için yayımlanmayan, imzasız [deneme kurulumu](engine-integration.tr.md#windows-deneme-kurulumu).
-- **Bilinen eksikler:** Yalnız bulutta duran dosyalar tanınmaz; böyle bir klasörü taramak dosyaları
-  indirebilir. Süre veya dosya sınırına ulaşan tarama, o ana kadarki sonucu göstermeden biter. İkisi 4a
-  aşamasında düzeltilecektir. Pencereyi çizen Microsoft WebView2, Nazar istemeden kendi bağlantılarını açar.
+- **Bilinen eksikler:** Tarama 15 dakikada veya 100.000 dosyada biter; bu yüzden büyük bir klasörün yalnız bir
+  bölümü incelenir ve tarama sonra sürdürülemez. Bulut programının tarama sırasında bilgisayardan kaldırdığı dosyalar
+  yine de indirilebilir; kendini sıradan disk gibi gösteren bulut sürücüsü tanınmaz
+  ([ayrıntılar](engine-integration.tr.md#yalnız-bulutta-duran-dosyalar)). Pencereyi çizen Microsoft WebView2, Nazar istemeden kendi bağlantılarını açar.
+
+### 4a aşamasının ekledikleri (yalnız geliştirme)
+
+- Windows'ta [hızlı tarama](engine-integration.tr.md#hızlı-tarama): İndirilenler, sistemle birlikte başlayanlar,
+  Masaüstü, kişinin geçici dosyaları ve çalışan programların dosyaları; en çok on dakika. Sonuç her yer için kaç
+  dosyanın incelendiğini, dışarıda bırakıldığını veya sıra gelmediğini söyler. En iyi durumda hızlı taramada eşleşme
+  bulunmadığını söyler; bilgisayarın temiz olduğunu hiç söylemez.
+- USB bellekler ve hafıza kartları tarama sayfasında adıyla sunulur. Harici diskler bunların arasında yer almaz;
+  onlar "Klasör seç" ile taranır.
+- Yalnız bulutta duran dosyalara dokunulmaz; ayrı sayılır ve sonuçta sayı olarak yazılır. Bir ağ sürücüsü veya
+  bulut programının sürücüsü taranmadan önce masaüstü sorar, çünkü dosyalar indirilebilir.
+- Süre veya dosya sınırına ulaşan tarama, o ana kadar yapılan her şeyi gösterir ve kaç dosyanın eksik kaldığını
+  söyler. Bulgular korunur. İçerik motoru parçalar hâlinde çalışır; durdurma en çok bir parçanın incelemesini kaybettirir.
+- Tarama geçmişi bu notları da saklar ve hangi taramanın hızlı tarama olduğunu söyler. Daha önce yazılmış kayıtlar
+  okunmayı sürdürür.
+- **Hızlı taramanın bilinen eksikleri:** Hizmetlere, zamanlanmış görevlere, belleğe, yüklenmiş kitaplıklara ve
+  tarayıcı eklentilerine bakmaz; resim, film ve düz metin gibi başka türden dosyalara da bakmaz. Daha yüksek yetkiyle
+  çalışan programların dosyalarını göremez, yalnız sayar. Çözülemeyen bir başlangıç kaydı sonucu eksik
+  yapar; bazı bilgisayarlarda bu her seferinde olur. Boş olan veya var olmayan bir dosyayı gösteren kayıt yalnız sayılır. Büyük bir İndirilenler klasörü süresinde bitmez;
+  en yeni dosyalar önce gelir. Süre payları ve boyut sınırı tek bilgisayardaki ölçümlere dayanır. Gerçek bir
+  bilgisayarda bir kez çalıştırıldı; sürenin bölünmesi ondan sonra düzeltildi ve orada yeniden denenmedi. Bellek listesi
+  gerçek bir bellekle denenmedi. Linux ve macOS'ta ikisi de yoktur.
 
 ## Doğrulanan davranış
 

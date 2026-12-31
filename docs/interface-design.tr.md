@@ -47,12 +47,17 @@ modunu gösterebilir. Geliştirme akışında bu değerler tam olarak sabitlenmi
 fixture'ı tanımlamalıdır. Bunlar yalnızca izlenebilirlik sağlar; gerçek malware kapsamı,
 güvenlik kararı veya etkin koruma olarak sunulamaz.
 
+Hızlı tarama, tarama sayfasının ve tarama başlatılabiliyorsa Ana Sayfa'nın tek dolu düğmesidir. Altında nerelere baktığı
+yazar. Sonucunun başlığı hızlı taramayı söyler, yeşil işareti hiç kullanmaz ve her yer için bir satırı olan bir tablo gösterir: incelenen,
+incelenmeyen ve nedeni, dokunulmayan. Tablonun altında hızlı taramanın hiç bakmadığı yerler yazar. Geçmiş, dışa
+aktarılan rapor ve açılan kayıt da aynı şeyi söyler.
+
 ## Bilgi mimarisi
 
 | Alan | Kullanıcıya dönük yetenekler | Mevcut sunum |
 | --- | --- | --- |
 | Ana Sayfa | Durum, ana eylem, bileşenler ve son tarama | Sabit genel bakış |
-| Tarama | Dosya ve klasör taraması, motor durumu ve sonuç | İki bölme; sonuç kendi bölmesinde kayar |
+| Tarama | Hızlı tarama, adıyla USB bellekler, dosya ve klasör taraması, motor durumu ve sonuç | İki bölme; sonuç kendi bölmesinde kayar |
 | Güvenlik | İsteğe bağlı tarama, tehdit veritabanı, algılama derinliği, gerçek zamanlı koruma ve karantina | Her yeteneğin gerçek durumunu gösteren tek katalog sayfası |
 | Ağ ve Gizlilik | Güvenlik duvarı ve VPN | Yol haritası kanıtına bağlı planlı yetenekler |
 | Nazar Zekâsı | İmza, statik analiz, davranış, itibar ve ölçülmüş ML korelasyonu | M7 planlandı; etkin AI koruması gibi gösterilmez |

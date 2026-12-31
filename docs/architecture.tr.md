@@ -16,7 +16,7 @@ verilmez. Dosya seçimi native işletim sistemi dialog'u üzerinden Rust komutuy
 ### Tauri bridge
 
 Arayüz ile Rust arasındaki dar komut sınırıdır. Mevcut sürüm dashboard durumunu,
-Agent sağlığını ve kullanıcı tarafından seçilmiş dosya veya klasör taramasını yönetir.
+Agent sağlığını, hızlı taramayı ve kullanıcının seçtiği dosya, klasör veya USB bellek taramasını yönetir.
 Tarama, frontend kendi başına süreç başlatmadan durumunu sorgulayabilsin ve iptal isteği
 gönderebilsin diye masaüstünün yönettiği bir arka plan işi olarak çalışır. Agent sidecar'ı
 Rust tarafında başlatılır; frontend shell komutu çalıştırmaz. Güvenlik kararları frontend

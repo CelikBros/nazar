@@ -88,8 +88,18 @@ const tr = {
     "Veritabanı doğrulanamadı, yüklenemedi veya tarama hizmetindeki sürümle eşleşmiyor.",
   statusDatabaseErrorHint: "Tehdit veritabanını yeniden kontrol edin",
   refreshStatus: "Yeniden kontrol et",
-  selectFileAndScan: "Dosya tara",
-  selectFolderAndScan: "Klasör tara",
+  selectFileAndScan: "Dosya seç",
+  selectFolderAndScan: "Klasör seç",
+  quickScan: "Hızlı tarama",
+  quickScanWhere:
+    "İndirilenlere, masaüstüne, geçici dosyalara, kendiliğinden başlayan ve şu an çalışan programlara bakar. En çok 10 dakika sürer.",
+  usbTitle: "Takılı USB bellekler",
+  usbNoName: "Adsız bellek",
+  usbScan: "Tara",
+  usbScanLabel: "{name} ({drive}) belleğini tara",
+  usbNote: "Harici diskler burada görünmez; onlar için “Klasör seç”i kullanın.",
+  usbGone:
+    "USB bellek artık takılı değil ya da yerinde başka bir bellek var. Hiçbir şey taranmadı.",
   runHarmlessTestScan: "Zararsız test taramasını çalıştır",
   developmentTestPreparing: "Zararsız test hazırlanıyor",
   developmentTestTitle: "Motoru güvenli örnekle sınayın",
@@ -105,11 +115,21 @@ const tr = {
   scanQueued: "Kuyruğa alındı",
   scanInProgress: "Tarama devam ediyor",
   scanStepsTitle: "Tarama sırayla şunları yapar",
-  scanStepList: "Dosyaları listeler ve özetlerini (SHA-256) hesaplar.",
+  scanStepList: "Dosyaları listeler. Yalnız bulutta duranlara, indirilmesinler diye dokunmaz.",
+  scanStepHash: "Dosyaların özetlerini (SHA-256) hesaplar.",
   scanStepHashCompare: "Özetleri veritabanındaki kayıtlarla karşılaştırır.",
   scanStepLoad:
     "ClamAV imzalarını yükler. Bu çoğunlukla 10–25 saniye sürer; bu sırada sayılar değişmez.",
   scanStepExamine: "ClamAV dosyaları inceler, ardından sonuç gösterilir.",
+  scanStepsInParts:
+    "Büyük bir yer parça parça incelenir; listelemeden sonraki adımlar her parça için yinelenir.",
+  scanStepsLimit:
+    "Bir tarama en çok 15 dakika sürer. Süre dolarsa o ana kadar incelenenler sonuçta gösterilir.",
+  quickStepList:
+    "Şu sırayla listeler: indirilenler, kendiliğinden başlayan programlar, masaüstü, geçici dosyalar, çalışan programlar. Yalnız bulutta duranlara dokunmaz.",
+  quickStepsLimit:
+    "Hızlı tarama en çok 10 dakika sürer. Süre dolarsa o ana kadar incelenenler sonuçta gösterilir.",
+  quickCurrentPlace: "Şimdi bakılan yer: {place}",
   scanStepsUnknown:
     "Motor hangi adımda olduğunu bildirmez; sayıların durması takıldığı anlamına gelmez.",
   scanMayLeave: "Başka bir ekrana geçebilirsiniz, tarama sürer. Nazar'ı kapatırsanız tarama durur.",
@@ -118,9 +138,9 @@ const tr = {
   scanLastReportedFile: "Son bildirilen dosya",
   cancelScan: "Taramayı iptal et",
   scanCancellationRequested: "İptal isteği gönderildi",
-  scanWorkspaceTitle: "Dosya ve klasör taraması",
+  scanWorkspaceTitle: "Tarama",
   scanWorkspaceIntro:
-    "Nazar seçtiğiniz dosyaları bu bilgisayarda inceler. Sonuç üç şeyi ayrı söyler: neye bakılabildi, ne bulundu, ne yapıldı.",
+    "Nazar dosyaları bu bilgisayarda inceler. Sonuç üç şeyi ayrı söyler: neye bakılabildi, ne bulundu, ne yapıldı.",
   contentEngine: "İçerik motoru (ClamAV)",
   engineClamav: "ClamAV motoru",
   engineNazarHash: "Nazar hash motoru",
@@ -152,14 +172,19 @@ const tr = {
   waitingForResult: "Sonuç bekleniyor",
   noScanYet: "Kayıtlı bir tarama yok",
   noScanDescription: "Başlamak için bir dosya veya klasör seçin.",
+  noScanDescriptionQuick: "Hızlı taramayı başlatın ya da bir dosya veya klasör seçin.",
   scanCancelled: "Siz durdurdunuz; sonuç yok",
   scanCancelledDescription: "Tarama bitmeden durduruldu; seçilen yer hakkında bir şey söylenemez.",
+  scanCancelledQuickDescription:
+    "Hızlı tarama bitmeden durduruldu; bakacağı yerler hakkında bir şey söylenemez.",
   scanPickerCancelledDescription: "Dosya veya klasör seçimi kapatıldı; hiçbir hedef taranmadı.",
   scanTimedOut: "Süre doldu; sonuç yok",
   scanTimedOutDescription:
     "Tarama, yapılandırılmış toplam süre sınırına ulaştığı için durduruldu. Sonuç raporu üretilmedi ve hiçbir güvenlik sonucu çıkarılmamalıdır.",
   scanRejected: "Tarama yapılamadı; sonuç yok",
   scanRejectedDescription: "Seçilen yer taranamadı; hakkında bir şey söylenemez.",
+  scanRejectedQuickDescription:
+    "Hızlı tarama yapılamadı; bakacağı yerler hakkında bir şey söylenemez.",
   headlineFindingOne: "Bulgu var: 1 dosya bir tehdit kaydıyla eşleşti",
   headlineFindingMany: "Bulgu var: {count} dosya tehdit kayıtlarıyla eşleşti",
   headlineFindingAtLeast: "Bulgu var: {count} veya daha fazla dosya tehdit kayıtlarıyla eşleşti",
@@ -169,12 +194,48 @@ const tr = {
   headlineUnverified: "Bulgu yok; ancak bazı içerik doğrulanamadı",
   headlineIncomplete: "Bulgu yok; ancak inceleme eksik",
   headlineNoFiles: "Seçilen yerde incelenecek dosya yok",
+  headlineOnlyCloud: "İncelenmedi: içerik yalnız bulutta duruyor",
+  headlineQuick: "Hızlı taramada eşleşme bulunmadı",
+  headlineQuickUnverified: "Hızlı taramada eşleşme bulunmadı; ancak bazı içerik doğrulanamadı",
+  headlineQuickIncomplete: "Hızlı taramada eşleşme bulunmadı; ancak inceleme eksik",
+  headlineQuickNoFiles: "Hızlı taramada incelenecek dosya yoktu",
+  headlineAlsoQuick: "yalnız hızlı tarama yapıldı",
   verdictFinding:
     "Eşleşen dosyaları açmayın ve nereden geldiklerini kontrol edin. Eşleşme yanlış alarm da olabilir.",
   verdictUnverified:
     "Bazı dosyaların içine tam bakıldığı doğrulanamadı. Bu, zararlı oldukları anlamına gelmez; temiz oldukları da söylenemez.",
   verdictIncomplete: "Bazı içeriğe bakılamadı; o dosyalar için “temiz” denemez. Nedenleri aşağıda.",
   verdictNoFiles: "Klasör boş olabilir. Başka bir dosya veya klasör seçin.",
+  verdictCloudLeft: "Yalnız bulutta duran dosyalar incelenmedi; onlar için bir şey söylenemez.",
+  verdictOnlyCloud:
+    "Burada bu bilgisayarda duran bir dosya bulunmadı, bu yüzden hiçbir şey incelenmedi. İncelenmesini istediğinizi önce bilgisayarınıza indirin, sonra yeniden tarayın.",
+  verdictQuick:
+    "Yalnız aşağıdaki yerlere bakıldı. Bu, bilgisayarın tamamı hakkında bir şey söylemez.",
+  placesHeading: "Bakılan yerler",
+  placeColumn: "Yer",
+  placeSeen: "Görülen",
+  placeExamined: "İncelenen",
+  placeLeft: "Bakılmayan veya eksik kalan",
+  placeNumbers: "{seen} dosya görüldü, {examined} dosya incelendi",
+  placeDownloads: "İndirilenler",
+  placeStartup: "Kendiliğinden başlayanlar",
+  placeDesktop: "Masaüstü",
+  placeTemporary: "Geçici dosyalar",
+  placePrograms: "Çalışan programlar",
+  leftOtherKind: "{count} türü nedeniyle",
+  leftCloudOnly: "{count} yalnız bulutta",
+  leftTooLarge: "{count} çok büyük (100 MB üstü)",
+  leftNotReached: "{count} süre yetmedi",
+  leftStructureOnly: "{count} arşivin yalnız yapısı denetlendi",
+  leftNotFully: "{count} tam incelenemedi",
+  leftUnseen: "{count} programın dosyasını Windows göstermedi",
+  leftWithoutEffect: "{count} kayıt var olmayan bir dosyayı gösteriyor veya boş",
+  leftListIncomplete: "listenin tamamı görülemedi",
+  withoutEffectHeading: "Hiçbir şey başlatmayan kayıtlar",
+  withoutEffectNote:
+    "Bu başlatma kayıtları boş ya da var olmayan bir dosyayı gösteriyor. İncelenecek bir şey olmadığı için taramayı eksik yapmazlar. Kaldırdığınız bir programdan kalmış olabilirler.",
+  quickNotLookedAt:
+    "Hızlı tarama şunlara hiç bakmaz: hizmetler, zamanlanmış görevler, bellek ve programların yüklediği kitaplıklar.",
   coverageHeading: "Kapsam: neye bakılabildi",
   coverageSummary: "Tam incelenen: {examined} / {total} dosya",
   coverageExamined: "Tam incelendi",
@@ -370,7 +431,7 @@ const tr = {
   technicalError: "Teknik hata",
   databaseOperationFailed: "Veritabanı işlemi tamamlanamadı.",
   scanGaveNoResult: "Tarama sonuç vermedi",
-  scanOperationFailed: "Tarama tamamlanamadı; seçilen yer hakkında bir şey söylenemez. Yeniden deneyebilirsiniz.",
+  scanOperationFailed: "Tarama tamamlanamadı; hiçbir dosya hakkında bir şey söylenemez. Yeniden deneyebilirsiniz.",
   issueAdditionalStreams:
     "Görünen içeriğin yanında gizli ek veri var (NTFS veri akışı); bu veri incelenmedi",
   issueDepthLimitReached: "Klasör çok derin; alt klasörlerin bir bölümüne girilmedi",
@@ -399,6 +460,10 @@ const tr = {
   issueEngineSkipped: "Motor bu dosyayı atladı",
   issueUnreadable: "Motor dosyayı okuyamadı",
   issueUnsupportedPath: "Bu ad ya da yol güvenle açılamıyor veya motora iletilemiyor",
+  issueNetworkPlace: "Ağda ya da bulut sürücüsünde duruyor; hızlı tarama orayı açmaz",
+  issueStartupEntryWithoutFile: "Kendiliğinden başlatma kaydının gösterdiği dosya bulunamadı",
+  issueStartupEntryUnclear:
+    "Kendiliğinden başlatma kaydının hangi dosyayı başlattığı anlaşılamadı",
   issueUnknown: "Nazar'ın bu sürümünün tanımadığı bir neden",
   errorAgentBusy: "Tarama hizmeti başka bir işlemle meşgul",
   errorUnauthorized: "Tarama isteği doğrulanamadı",
@@ -592,6 +657,7 @@ const tr = {
     "Tarama sırasında bilgisayarın saati imzaların tarihinden gerideydi; imzaların kaç günlük olduğu bilinmiyor.",
   errorSignatureGenerationGone:
     "Tarama başlamadı, çünkü imzalar o sırada değişti. Taramayı yeniden başlatın.",
+  errorQuickScanUnavailable: "Hızlı tarama bu sistemde kullanılamıyor",
   consentTitle: "ClamAV imzaları indirilsin mi?",
   consentChanged: "Bu metin değişti; önceki izniniz artık geçerli değil. Lütfen yeniden okuyun.",
   consentWhat: "Ne indirilir",
@@ -634,7 +700,15 @@ const tr = {
   adviceDoNotOpen: "Kimden geldiğinden emin değilseniz arşivi açmayın.",
   adviceRename:
     "Dosyayı ya da klasörü daha kısa ve yalın bir adla yeniden adlandırın, sonra yeniden tarayın.",
+  adviceNetworkPlace: "Oradaki dosyaları “Klasör seç” ile ayrıca tarayabilirsiniz.",
+  adviceStartupEntry:
+    "Kaldırdığınız bir programdan kalmış olabilir; tanımıyorsanız güvendiğiniz birine sorun.",
   numbersAll: "{count} dosyanın hepsi tam incelendi",
+  numbersAllListed: "listelenen {count} dosyanın hepsi tam incelendi",
+  numbersAllLocal: "bu bilgisayarda duran {count} dosyanın hepsi tam incelendi",
+  numbersSingleLocal: "bu bilgisayarda duran tek dosya tam incelendi",
+  numbersTimeLimit: "Süre doldu",
+  numbersFileLimit: "Dosya sayısı sınırına ulaşıldı",
   numbersSome: "{total} dosyadan {count} tanesi tam incelendi",
   numbersOneOf: "{total} dosyadan yalnız {count} tanesi tam incelendi",
   numbersNone: "{count} dosyanın hiçbiri tam incelenmedi",
@@ -647,8 +721,39 @@ const tr = {
   numbersGaps: "{count} dosyaya tam bakılamadı",
   numbersGapsOne: "{count} dosyaya tam bakılamadı",
   numbersGapsAtLeast: "en az {count} dosyaya tam bakılamadı",
+  numbersLate: "{count} dosyaya süre yetmedi",
+  numbersLateOne: "{count} dosyaya süre yetmedi",
   numbersOutside: "bazı öğelere hiç girilemedi",
   numbersStillIncomplete: "ancak inceleme yine de eksik",
+  numbersQuickExamined: "{count} dosya incelendi",
+  numbersQuickExaminedOne: "{count} dosya incelendi",
+  numbersQuickNone: "hiçbir dosya tam incelenmedi",
+  numbersOtherKind: "{count} dosyaya türü nedeniyle bakılmadı",
+  numbersOtherKindOne: "{count} dosyaya türü nedeniyle bakılmadı",
+  numbersTooLarge: "{count} dosya hızlı tarama için çok büyüktü",
+  numbersTooLargeOne: "{count} dosya hızlı tarama için çok büyüktü",
+  numbersStartupEntries: "bazı kendiliğinden başlatma kayıtlarının dosyasına ulaşılamadı",
+  noteMoreFiles: "Burada listelenenden daha fazla dosya var; kaç tane olduğu bilinmiyor.",
+  noteScanSmallerPlace: "Kalanlar için daha küçük bir klasör seçip yeniden tarayabilirsiniz.",
+  noteQuickMoreFiles: "Bazı yerlerde listelenenden daha fazla dosya olabilir.",
+  noteQuickScanPlace: "Kalan bir yeri “Klasör seç” ile ayrıca tarayabilirsiniz.",
+  noteCloudFiles: "{count} dosya yalnız bulutta duruyor; indirilmesin diye bakılmadı.",
+  noteCloudFilesOne: "{count} dosya yalnız bulutta duruyor; indirilmesin diye bakılmadı.",
+  noteCloudFolders: "{count} klasör yalnız bulutta duruyor; indirilmesin diye içine girilmedi.",
+  noteCloudFoldersOne: "{count} klasör yalnız bulutta duruyor; indirilmesin diye içine girilmedi.",
+  noteUnseenPrograms:
+    "Windows, çalışan {count} programın dosyasını göstermedi; onlara bakılamadı.",
+  noteUnseenProgramsOne:
+    "Windows, çalışan {count} programın dosyasını göstermedi; ona bakılamadı.",
+  noteEngineStopped:
+    "ClamAV hata verdiği için durduruldu; {count} dosyayı hiç incelemedi.",
+  noteEngineStoppedOne:
+    "ClamAV hata verdiği için durduruldu; {count} dosyayı hiç incelemedi.",
+  noteSignaturesChanged:
+    "İmzalar tarama sırasında değişti; {count} dosyanın incelemesi bu yüzden sayılmadı.",
+  noteSignaturesChangedOne:
+    "İmzalar tarama sırasında değişti; {count} dosyanın incelemesi bu yüzden sayılmadı.",
+  noteUnknown: "Raporda bu sürümün tanımadığı bir eksik bildiriliyor.",
   numbersSingleExamined: "dosya tam incelendi",
   numbersSingleStructure: "arşivin yalnız yapısı denetlendi",
   numbersSingleUnverified: "dosyanın içeriği doğrulanamadı",
@@ -658,7 +763,7 @@ const tr = {
   scanFailed: "Tarama hata verdi; sonuç yok",
   scanInterrupted: "Yarıda kaldı: Nazar tarama sırasında kapandı",
   scanInterruptedDescription:
-    "Nazar bu tarama bitmeden kapandı; seçilen yer hakkında bir şey söylenemez. Yeniden tarayabilirsiniz.",
+    "Nazar bu tarama bitmeden kapandı; hiçbir dosya hakkında bir şey söylenemez. Yeniden tarayabilirsiniz.",
   scanStillRunning: "Tarama sürüyor; henüz sonuç yok",
   scanStillRunningDescription: "Bu tarama henüz bitmedi. Sonucu bitince geçmişte görünür.",
   recordUnreadable: "Kayıt okunamadı; sonucu bilinmiyor",
@@ -745,6 +850,8 @@ const tr = {
   reportWrittenBy: "Raporu yazan",
   reportNamesRemoved:
     "Taranan yer, dosya adları, yolları ve özetleri (SHA-256) bu rapordan çıkarıldı. Aynı dosya hep aynı numarayı taşır.",
+  reportNamesRemovedQuick:
+    "Dosya adları, yolları ve özetleri (SHA-256) bu rapordan çıkarıldı. Aynı dosya hep aynı numarayı taşır.",
   reportErrorRemoved: "Hatanın teknik metni yol içerebileceği için çıkarıldı.",
   reportFile: "Dosya {number}",
   unknownApplicationError: "Bilinmeyen uygulama hatası",
@@ -845,8 +952,18 @@ const en: Record<keyof typeof tr, string> = {
     "The database could not be verified, loaded, or matched with the version used by the scanning service.",
   statusDatabaseErrorHint: "Check the threat database again",
   refreshStatus: "Check again",
-  selectFileAndScan: "Scan a file",
-  selectFolderAndScan: "Scan a folder",
+  selectFileAndScan: "Choose a file",
+  selectFolderAndScan: "Choose a folder",
+  quickScan: "Quick scan",
+  quickScanWhere:
+    "Looks at your downloads, desktop and temporary files, and at programs that start by themselves or are running now. Takes 10 minutes at most.",
+  usbTitle: "USB sticks plugged in",
+  usbNoName: "Stick without a name",
+  usbScan: "Scan",
+  usbScanLabel: "Scan the USB stick {name} ({drive})",
+  usbNote: "External disks do not appear here; use “Choose a folder” for them.",
+  usbGone:
+    "The USB stick is no longer plugged in, or another one is in its place. Nothing was scanned.",
   runHarmlessTestScan: "Run harmless test scan",
   developmentTestPreparing: "Preparing harmless test",
   developmentTestTitle: "Exercise the engine with a safe sample",
@@ -862,11 +979,21 @@ const en: Record<keyof typeof tr, string> = {
   scanQueued: "Queued",
   scanInProgress: "Scan in progress",
   scanStepsTitle: "A scan does these steps in order",
-  scanStepList: "Lists the files and calculates their SHA-256 hashes.",
+  scanStepList: "Lists the files. Those that lie only in the cloud are left alone, so that they are not downloaded.",
+  scanStepHash: "Calculates the SHA-256 hashes of the files.",
   scanStepHashCompare: "Compares the hashes with the records in the database.",
   scanStepLoad:
     "ClamAV loads its signatures. This mostly takes 10–25 seconds; the numbers do not change meanwhile.",
   scanStepExamine: "ClamAV examines the files, then the result appears.",
+  scanStepsInParts:
+    "A large place is examined part by part; the steps after the listing repeat for each part.",
+  scanStepsLimit:
+    "A scan takes 15 minutes at most. When the time runs out, the result shows what was examined until then.",
+  quickStepList:
+    "Lists the files in this order: downloads, programs that start by themselves, desktop, temporary files, running programs. Those that lie only in the cloud are left alone.",
+  quickStepsLimit:
+    "A quick scan takes 10 minutes at most. When the time runs out, the result shows what was examined until then.",
+  quickCurrentPlace: "Looking at: {place}",
   scanStepsUnknown:
     "The engine does not report which step it is in; standing numbers do not mean it is stuck.",
   scanMayLeave: "You may open another screen; the scan goes on. Closing Nazar stops the scan.",
@@ -875,9 +1002,9 @@ const en: Record<keyof typeof tr, string> = {
   scanLastReportedFile: "Last reported file",
   cancelScan: "Cancel scan",
   scanCancellationRequested: "Cancellation requested",
-  scanWorkspaceTitle: "File and folder scan",
+  scanWorkspaceTitle: "Scan",
   scanWorkspaceIntro:
-    "Nazar examines the files you select on this computer. The result keeps three things apart: what could be examined, what was found, and what was done.",
+    "Nazar examines files on this computer. The result keeps three things apart: what could be examined, what was found, and what was done.",
   contentEngine: "Content engine (ClamAV)",
   engineClamav: "ClamAV engine",
   engineNazarHash: "Nazar hash engine",
@@ -909,8 +1036,11 @@ const en: Record<keyof typeof tr, string> = {
   waitingForResult: "Waiting for the result",
   noScanYet: "No scan on record",
   noScanDescription: "Select a file or folder to begin.",
+  noScanDescriptionQuick: "Start a quick scan, or choose a file or folder.",
   scanCancelled: "You stopped it; no result",
   scanCancelledDescription: "The scan was stopped before it ended; nothing can be said about the selected place.",
+  scanCancelledQuickDescription:
+    "The quick scan was stopped before it ended; nothing can be said about the places it looks at.",
   scanPickerCancelledDescription: "The file or folder picker was closed; no target was scanned.",
   scanTimedOut: "Time ran out; no result",
   scanTimedOutDescription:
@@ -918,6 +1048,8 @@ const en: Record<keyof typeof tr, string> = {
   scanRejected: "The scan could not be done; no result",
   scanRejectedDescription:
     "The selected place could not be scanned; nothing can be said about it.",
+  scanRejectedQuickDescription:
+    "The quick scan could not be done; nothing can be said about the places it looks at.",
   headlineFindingOne: "Finding: 1 file matched a threat record",
   headlineFindingMany: "Findings: {count} files matched threat records",
   headlineFindingAtLeast: "Findings: {count} or more files matched threat records",
@@ -927,6 +1059,13 @@ const en: Record<keyof typeof tr, string> = {
   headlineUnverified: "No findings, but some content could not be verified",
   headlineIncomplete: "No findings, but the examination is incomplete",
   headlineNoFiles: "There was no file to examine in the selected place",
+  headlineOnlyCloud: "Not examined: the content lies only in the cloud",
+  headlineQuick: "No match found in the quick scan",
+  headlineQuickUnverified:
+    "No match found in the quick scan, but some content could not be verified",
+  headlineQuickIncomplete: "No match found in the quick scan, but the examination is incomplete",
+  headlineQuickNoFiles: "The quick scan had no file to examine",
+  headlineAlsoQuick: "only a quick scan was made",
   verdictFinding:
     "Do not open the matched files, and check where they came from. A match can also be a false alarm.",
   verdictUnverified:
@@ -934,6 +1073,37 @@ const en: Record<keyof typeof tr, string> = {
   verdictIncomplete:
     "Some content could not be examined, so those files cannot be called clean. The reasons are below.",
   verdictNoFiles: "The folder may be empty. Select another file or folder.",
+  verdictCloudLeft:
+    "The files that lie only in the cloud were not examined; nothing can be said about them.",
+  verdictOnlyCloud:
+    "No file that lies on this computer was found here, so nothing was examined. First download what you want examined, then scan again.",
+  verdictQuick:
+    "Only the places below were looked at. This says nothing about the whole computer.",
+  placesHeading: "Places looked at",
+  placeColumn: "Place",
+  placeSeen: "Seen",
+  placeExamined: "Examined",
+  placeLeft: "Not looked at, or not fully",
+  placeNumbers: "files seen: {seen}, examined: {examined}",
+  placeDownloads: "Downloads",
+  placeStartup: "Startup programs",
+  placeDesktop: "Desktop",
+  placeTemporary: "Temporary files",
+  placePrograms: "Running programs",
+  leftOtherKind: "{count} because of the kind of file",
+  leftCloudOnly: "{count} only in the cloud",
+  leftTooLarge: "{count} too large (over 100 MB)",
+  leftNotReached: "{count} out of time",
+  leftStructureOnly: "{count} with only the archive structure checked",
+  leftNotFully: "{count} not fully examined",
+  leftUnseen: "{count} programs whose file Windows did not show",
+  leftWithoutEffect: "startup entries that are empty or name a file that does not exist: {count}",
+  leftListIncomplete: "the list could not be seen to its end",
+  withoutEffectHeading: "Entries that start nothing",
+  withoutEffectNote:
+    "These startup entries are empty or name a file that does not exist. There is nothing to examine, so they do not make the scan incomplete. They may be left over from a program that you removed.",
+  quickNotLookedAt:
+    "A quick scan never looks at services, scheduled tasks, memory, or the libraries that programs have loaded.",
   coverageHeading: "Coverage: what could be examined",
   coverageSummary: "Fully examined: {examined} of {total} files",
   coverageExamined: "Fully examined",
@@ -1132,7 +1302,7 @@ const en: Record<keyof typeof tr, string> = {
   technicalError: "Technical error",
   databaseOperationFailed: "The database operation could not be completed.",
   scanGaveNoResult: "The scan gave no result",
-  scanOperationFailed: "The scan could not be completed, so nothing can be said about the selected place. You can try again.",
+  scanOperationFailed: "The scan could not be completed, so nothing can be said about any file. You can try again.",
   issueAdditionalStreams:
     "Hidden extra data lies beside the visible content (NTFS data stream); it was not examined",
   issueDepthLimitReached: "The folder is too deep; some subfolders were not entered",
@@ -1162,6 +1332,9 @@ const en: Record<keyof typeof tr, string> = {
   issueEngineSkipped: "The engine skipped this file",
   issueUnreadable: "The engine could not read the file",
   issueUnsupportedPath: "This name or path cannot be opened safely or passed to the engine",
+  issueNetworkPlace: "Lies on the network or on a cloud drive; the quick scan does not open it",
+  issueStartupEntryWithoutFile: "The file that this startup entry names was not found",
+  issueStartupEntryUnclear: "Which file this startup entry starts could not be told",
   issueUnknown: "A reason this version of Nazar does not know",
   errorAgentBusy: "The scanning service is busy with another operation",
   errorUnauthorized: "The scan request could not be authenticated",
@@ -1365,6 +1538,7 @@ const en: Record<keyof typeof tr, string> = {
     "During the scan the computer's clock was behind the date of the signatures; their age is not known.",
   errorSignatureGenerationGone:
     "The scan did not start, because the signatures changed at that moment. Start the scan again.",
+  errorQuickScanUnavailable: "The quick scan is not available on this system",
   consentTitle: "Download the ClamAV signatures?",
   consentChanged:
     "This text has changed; your earlier permission no longer counts. Please read it again.",
@@ -1411,7 +1585,15 @@ const en: Record<keyof typeof tr, string> = {
     "If this is an installer, run it only if you got it from the maker's own site.",
   adviceDoNotOpen: "Do not open the archive unless you are sure who it came from.",
   adviceRename: "Give the file or folder a shorter, plainer name, then scan again.",
+  adviceNetworkPlace: "You can scan the files there by themselves with “Choose a folder”.",
+  adviceStartupEntry:
+    "It may be left over from a program you removed; if you do not know it, ask someone you trust.",
   numbersAll: "all {count} files were fully examined",
+  numbersAllListed: "all {count} listed files were fully examined",
+  numbersAllLocal: "all {count} files that lie on this computer were fully examined",
+  numbersSingleLocal: "the only file that lies on this computer was fully examined",
+  numbersTimeLimit: "Time ran out",
+  numbersFileLimit: "The limit for the number of files was reached",
   numbersSome: "{count} of {total} files were fully examined",
   numbersOneOf: "only {count} of {total} files was fully examined",
   numbersNone: "none of the {count} files was fully examined",
@@ -1424,8 +1606,37 @@ const en: Record<keyof typeof tr, string> = {
   numbersGaps: "{count} files could not be fully examined",
   numbersGapsOne: "{count} file could not be fully examined",
   numbersGapsAtLeast: "at least {count} could not be fully examined",
+  numbersLate: "there was not enough time for {count} files",
+  numbersLateOne: "there was not enough time for {count} file",
   numbersOutside: "some items could not be entered at all",
   numbersStillIncomplete: "but the examination is still incomplete",
+  numbersQuickExamined: "{count} files were examined",
+  numbersQuickExaminedOne: "{count} file was examined",
+  numbersQuickNone: "no file was fully examined",
+  numbersOtherKind: "{count} files were left out because of their kind",
+  numbersOtherKindOne: "{count} file was left out because of its kind",
+  numbersTooLarge: "{count} files were too large for the quick scan",
+  numbersTooLargeOne: "{count} file was too large for the quick scan",
+  numbersStartupEntries: "the files of some startup entries could not be reached",
+  noteMoreFiles: "There are more files here than were listed; how many is not known.",
+  noteScanSmallerPlace: "For the rest you can select a smaller folder and scan again.",
+  noteQuickMoreFiles: "In some places there may be more files than were listed.",
+  noteQuickScanPlace: "You can scan a remaining place by itself with “Choose a folder”.",
+  noteCloudFiles: "{count} files lie only in the cloud; they were left alone so that they are not downloaded.",
+  noteCloudFilesOne: "{count} file lies only in the cloud; it was left alone so that it is not downloaded.",
+  noteCloudFolders: "{count} folders lie only in the cloud; they were not entered so that nothing is downloaded.",
+  noteCloudFoldersOne: "{count} folder lies only in the cloud; it was not entered so that nothing is downloaded.",
+  noteUnseenPrograms:
+    "Windows did not show the files of {count} running programs; they could not be looked at.",
+  noteUnseenProgramsOne:
+    "Windows did not show the file of {count} running program; it could not be looked at.",
+  noteEngineStopped: "ClamAV was stopped because of errors; it did not examine {count} files at all.",
+  noteEngineStoppedOne: "ClamAV was stopped because of errors; it did not examine {count} file at all.",
+  noteSignaturesChanged:
+    "The signatures changed during the scan; the examination of {count} files does not count because of this.",
+  noteSignaturesChangedOne:
+    "The signatures changed during the scan; the examination of {count} file does not count because of this.",
+  noteUnknown: "The report names a gap that this version does not know.",
   numbersSingleExamined: "the file was fully examined",
   numbersSingleStructure: "only the structure of the archive was checked",
   numbersSingleUnverified: "the content of the file could not be verified",
@@ -1435,7 +1646,7 @@ const en: Record<keyof typeof tr, string> = {
   scanFailed: "The scan failed; no result",
   scanInterrupted: "Interrupted: Nazar closed during the scan",
   scanInterruptedDescription:
-    "Nazar closed before this scan ended; nothing can be said about the selected place. You can scan again.",
+    "Nazar closed before this scan ended; nothing can be said about any file. You can scan again.",
   scanStillRunning: "Scan in progress; no result yet",
   scanStillRunningDescription:
     "This scan has not ended yet. Its result appears in the history when it ends.",
@@ -1528,6 +1739,8 @@ const en: Record<keyof typeof tr, string> = {
   reportWrittenBy: "Written by",
   reportNamesRemoved:
     "The scanned place and the names, paths and hashes (SHA-256) of files were removed from this report. The same file always has the same number.",
+  reportNamesRemovedQuick:
+    "The names, paths and hashes (SHA-256) of files were removed from this report. The same file always has the same number.",
   reportErrorRemoved: "The technical text of the error was removed because it can contain paths.",
   reportFile: "File {number}",
   unknownApplicationError: "Unknown application error",

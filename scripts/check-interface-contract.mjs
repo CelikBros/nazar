@@ -188,7 +188,9 @@ assertContract(
     tauriLibrary.includes("ensure_general_scan_allowed(") &&
     tauriLibrary.includes("agent.content_engine.as_ref().map(|engine| engine.state)") &&
     tauriLibrary.split("ensure_general_scan_runtime_ready(&app, &database_runtime, &agent_runtime)?")
-      .length === 5 &&
+      .length === 7 &&
+    tauriLibrary.includes("start_quick_scan_with_verified_agent_after_database_update") &&
+    tauriLibrary.includes("usb_sticks::present(&id)") &&
     agentRuntime.includes("fn content_engine_matches_report(") &&
     tauriLibrary.includes("start_scan_path_after_database_update") &&
     tauriLibrary.includes("ensure_general_scan_database_binding") &&
@@ -213,7 +215,7 @@ assertContract(
     agentLibrary.includes("expected_package_sha256") &&
     agentLibrary.includes("struct DatabaseIdentity") &&
     agentLibrary.includes("database_identity: &DatabaseIdentity") &&
-    protocolLibrary.includes("PROTOCOL_VERSION: u16 = 7") &&
+    protocolLibrary.includes("PROTOCOL_VERSION: u16 = 8") &&
     protocolLibrary.includes("ScanTimedOut") &&
     agentRuntime.includes("ScanCommandState::TimedOut") &&
     agentRuntime.includes("AGENT_GENERATION_COUNTER") &&
@@ -235,7 +237,7 @@ assertContract(
     ipcClientLibrary.includes("GetOverlappedResultEx") &&
     ipcClientLibrary.includes("CancelIoEx") &&
     resultText.includes('timed_out: { title: "scanTimedOut", text: "scanTimedOutDescription" }') &&
-    app.includes("endText(state, errorCode, t)") &&
+    app.includes("endText(state, errorCode, t, scope)") &&
     i18n.includes("scanTimedOutDescription") &&
     protocolLibrary.includes("database_package_sha256: Option<String>") &&
     tauriBuildScript.includes("NAZAR_DATABASE_PUBLIC_KEY_HEX") &&
@@ -357,6 +359,23 @@ assertContract(
     JSON.stringify(coverageCodes.slice().sort()) === JSON.stringify(mappedCodes.slice().sort()),
   "A coverage code of the Agent protocol has no text in the interface.",
   "Agent protokolündeki bir kapsam kodunun arayüzde metni yok.",
+);
+const noteCodes = Array.from(
+  (protocolLibrary.match(/pub enum ScanNoteCode \{([\s\S]*?)\n\}/)?.[1] ?? "").matchAll(
+    /^ {4}([A-Z][A-Za-z0-9]*),$/gm,
+  ),
+  (match) => snakeCase(match[1]),
+);
+assertContract(
+  noteCodes.length > 0 &&
+    noteCodes.every(
+      (code) =>
+        reportTexts.includes(`| "${code}"`) &&
+        (resultText.includes(`["${code}", "`) || resultText.includes(`  ${code}: {`)),
+    ) &&
+    app.includes("noteTexts(report, language, t)"),
+  "A scan-wide note of the Agent protocol has no text in the interface.",
+  "Agent protokolündeki taramanın bütününe ait bir bildirimin arayüzde metni yok.",
 );
 assertContract(
   app.includes('t("actionReportOnly")') &&

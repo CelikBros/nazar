@@ -1891,6 +1891,7 @@ dependencies = [
  "ed25519-dalek",
  "getrandom 0.3.4",
  "hex",
+ "nazar-core",
  "nazar-ipc-client",
  "nazar-protocol",
  "nazar-threat-db",
@@ -1901,6 +1902,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-shell",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

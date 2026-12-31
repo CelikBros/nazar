@@ -77,7 +77,8 @@ aşama proje sahibinin "devam" kararıyla biter.
 **31 Aralık 2026 itibarıyla durum:** 0–3. aşamalar bitti; 2 ve 3. aşamalar yalnız geliştirme içindir,
 ayrıntılar [tarama motorunun bağlanması](engine-integration.tr.md) belgesindedir. İmza
 güncellemesi resmî sunucudan bir kez başarıyla yapıldı. 4. aşama yapıldı,
-yalnız beş kişilik deneme kaldı; 4a. aşama tasarlandı. 5–8. aşamalar başlamadı.
+yalnız beş kişilik deneme kaldı. 4a. aşamada hızlı tarama ve USB bellek listesi geliştirme için yapıldı, gerçek bir
+bilgisayarda denenmeyi bekliyor; bütün disk ölçümü açık. 5–8. aşamalar başlamadı.
 Yukarıdaki yön kararı, 1. aşamadan önce yazıldığı
 biçimiyle korunmuştur.
 
@@ -184,7 +185,7 @@ zorlanır; sınırın aşılması açık bir hata durumuyla sonuçlanır.
 
 Mevcut durum: M2 kapısı v0.1.0 geliştirme hattında karşılanmıştır. Kesin-hash tespiti,
 eşleşmeme davranışı, iptal, Agent tarafında monotonik 15 dakikalık tarama bütçesi,
-sınırlı IPC yanıt beklemeleri, açık zaman aşımı gösterimi ve PID-artı-nesil bağlı Agent toparlaması
+sınırlı IPC yanıt beklemeleri, süre sınırında eksik olduğunu söyleyen rapor ve PID-artı-nesil bağlı Agent toparlaması
 test edilmiştir. Yetenek hâlâ sınırlı, isteğe bağlı tarama önizlemesidir; M2'nin
 tamamlanması production veritabanı, algılama derinliği, gerçek zamanlı koruma, karantina,
 firewall veya VPN kapılarını tamamlamaz.

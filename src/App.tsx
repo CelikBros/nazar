@@ -26,7 +26,13 @@ import {
 } from "./productRoadmap";
 import { NoticesWindow } from "./NoticesWindow";
 import type { ReportedScan } from "./reportText.js";
-import { engineRemark, isHarmlessTest, scanTitle, scanTone, type ScanEnd } from "./resultText.js";
+import {
+  engineRemark,
+  isHarmlessTest,
+  scanTitle,
+  scanTone,
+  type ScanEnd,
+} from "./resultText.js";
 import { scanHeadline, summarizeReport } from "./scanHeadline.js";
 import {
   CoverageTable,
@@ -36,7 +42,7 @@ import {
   formatDatabaseTrustMode,
   renderTechnicalError,
 } from "./ScanResultView";
-import { ShownName } from "./ShownName";
+import { ShownName, ShownPlace } from "./ShownName";
 import type {
   ScanHistory,
   ScanHistoryEntry,
@@ -46,9 +52,12 @@ import type {
 } from "./scanHistory";
 import {
   engineStateKeys,
+  quickPlaceKeys,
   type ContentEngineHealth,
   type DatabaseTrustMode,
+  type QuickPlace,
   type ScanCommandResult,
+  type ScanScope,
 } from "./scanReport";
 import {
   ConsentWindow,
@@ -58,6 +67,7 @@ import {
   useSignatureUpdates,
 } from "./SignaturePanel";
 import { answerOrder, consentOffer, homeNotice, type LastScan } from "./signatureView.js";
+import { useUsbSticks, UsbSticks, type UsbStick } from "./UsbSticks";
 import { useScanHistory } from "./useScanHistory";
 import nazarMarkUrl from "../assets/brand/nazar-mark.svg";
 import "./App.css";
@@ -113,12 +123,19 @@ type AgentStatus = {
 type ScanStartResult = {
   state: "started" | "cancelled_by_user";
   scanId: string | null;
+  /** `null` for a quick scan. */
   selectedPath: string | null;
 };
 
+/** What is scanned: one place, or for the quick scan the places that the Agent knows itself. */
+type ScanPlace = { scope: ScanScope; selectedPath: string | null };
+
+type ScanChoice = "file" | "folder" | "quick" | UsbStick;
+
 type ScanStatus = {
   scanId: string;
-  selectedPath: string;
+  scope: ScanScope;
+  selectedPath: string | null;
   state: "queued" | "running" | "cancellation_requested" | "completed" | "agent_rejected" | "cancelled_by_user" | "timed_out" | "failed";
   progress: ScanProgress | null;
   result: ScanCommandResult | null;
@@ -133,6 +150,7 @@ type ScanStatus = {
 /** How the scan on the scan page ended, and what became of its record. */
 type LastEnd = {
   state: ScanHistoryState;
+  scope: ScanScope;
   selectedPath: string | null;
   id: string | null;
   saving: ScanSaving | null;
@@ -145,6 +163,8 @@ type LastEnd = {
 type ScanProgress = {
   scanId: string;
   target: string;
+  /** Only in a quick scan. */
+  place?: QuickPlace;
   currentPath: string | null;
   filesSeen: number;
   filesScanned: number;
@@ -196,6 +216,9 @@ const navigationAreas = productAreas.map((area) => ({
 function isPlannedState(state: RoadmapModuleState): boolean {
   return state === "planned" || state === "next" || state === "scope";
 }
+
+/** What the program answers when the chosen stick is no longer there. */
+const USB_STICK_GONE = "usb_stick_gone";
 
 type ThemeChoice = "system" | "light" | "dark";
 
@@ -411,7 +434,7 @@ function App() {
   const [roadmapModule, setRoadmapModule] = useState<RoadmapModuleId | null>(null);
   const [scanState, setScanState] = useState<ScanUiState>("idle");
   const [activeScanId, setActiveScanId] = useState<string | null>(null);
-  const [activeScanPath, setActiveScanPath] = useState<string | null>(null);
+  const [activeScanPlace, setActiveScanPlace] = useState<ScanPlace | null>(null);
   const [activeScanProgress, setActiveScanProgress] = useState<ScanProgress | null>(null);
   const [scanStartedAt, setScanStartedAt] = useState<number | null>(null);
   const [scanResult, setScanResult] = useState<ScanCommandResult | null>(null);
@@ -555,6 +578,7 @@ function App() {
     setLastEnd({
       state:
         entry.state === "completed" && !record?.result?.report ? "unreadable" : entry.state,
+      scope: entry.scope,
       selectedPath: entry.selectedPath,
       id: entry.id,
       saving: "saved",
@@ -574,16 +598,21 @@ function App() {
     void restoreLastScan(history);
   });
 
-  const startScan = async (target: "file" | "folder") => {
+  const startScan = async (choice: ScanChoice) => {
     setScanState("selecting");
     setScanError(null);
     setErrorWithoutEnd(false);
     setPickerClosed(false);
 
     try {
-      const command = target === "file" ? "pick_file_and_start_scan" : "pick_folder_and_start_scan";
-      const result = await invoke<ScanStartResult>(command);
-      if (result.state === "cancelled_by_user" || !result.scanId || !result.selectedPath) {
+      const result = await (choice === "quick"
+        ? invoke<ScanStartResult>("start_quick_scan")
+        : choice === "file"
+          ? invoke<ScanStartResult>("pick_file_and_start_scan", { language })
+          : choice === "folder"
+            ? invoke<ScanStartResult>("pick_folder_and_start_scan", { language })
+            : invoke<ScanStartResult>("scan_usb_stick", { id: choice.id, language }));
+      if (result.state === "cancelled_by_user" || !result.scanId) {
         // Nothing was scanned, so the last scan stays the last one.
         setPickerClosed(true);
         setScanState("idle");
@@ -592,7 +621,10 @@ function App() {
 
       forgetLastScan();
       updateActiveScanId(result.scanId);
-      setActiveScanPath(result.selectedPath);
+      setActiveScanPlace({
+        scope: choice === "quick" ? "quick" : "place",
+        selectedPath: result.selectedPath,
+      });
       setActiveScanProgress(null);
       setScanState("queued");
       setActivePage("scan");
@@ -665,7 +697,7 @@ function App() {
 
       forgetLastScan();
       updateActiveScanId(result.scan.scanId);
-      setActiveScanPath(result.scan.selectedPath);
+      setActiveScanPlace({ scope: "place", selectedPath: result.scan.selectedPath });
       setActiveScanProgress(null);
       setScanState("queued");
     } catch (error) {
@@ -752,7 +784,11 @@ function App() {
       try {
         const status = await invoke<ScanStatus>("get_scan_status", { scanId: activeScanId });
         if (disposed) return;
-        setActiveScanPath(status.selectedPath);
+        setActiveScanPlace((current) =>
+          current?.scope === status.scope && current.selectedPath === status.selectedPath
+            ? current
+            : { scope: status.scope, selectedPath: status.selectedPath },
+        );
         setActiveScanProgress((current) =>
           scanProgressEquals(current, status.progress) ? current : status.progress,
         );
@@ -771,6 +807,7 @@ function App() {
           setLastScanAt(status.endedAt ?? Math.floor(Date.now() / 1_000));
           setLastEnd({
             state: status.state,
+            scope: status.scope,
             selectedPath: status.selectedPath,
             id: status.historyId ?? null,
             saving: status.history ?? null,
@@ -781,7 +818,7 @@ function App() {
           setScanError(status.error ?? null);
           setErrorWithoutEnd(false);
           updateActiveScanId(null);
-          setActiveScanPath(null);
+          setActiveScanPlace(null);
           setActiveScanProgress(null);
           setScanState("idle");
           void refreshAgentStatus();
@@ -813,7 +850,7 @@ function App() {
         setScanError(formatInvokeError(error, t("unknownApplicationError")));
         setErrorWithoutEnd(true);
         updateActiveScanId(null);
-        setActiveScanPath(null);
+        setActiveScanPlace(null);
         setActiveScanProgress(null);
         setScanState("idle");
       }
@@ -898,11 +935,16 @@ function App() {
         programVersion: lastEnd.entry
           ? lastEnd.entry.programVersion
           : (snapshot?.appVersion ?? null),
+        scope: lastEnd.scope,
         selectedPath: lastEnd.selectedPath,
         technicalError: scanError,
       },
     [lastEnd, scanResult, lastScanAt, scanError, snapshot],
   );
+
+  // Only on Windows does the Agent know such places, and only there are sticks listed.
+  const quickScanAvailable = snapshot?.platform === "windows";
+  const usbSticks = useUsbSticks(quickScanAvailable && activePage === "scan");
 
   if (loadError) {
     return (
@@ -1217,9 +1259,7 @@ function App() {
   const lastReport = scanError ? null : (scanResult?.report ?? null);
   // What did not start has no place, and the one of the scan before it does not stand in for it.
   const failedStart = scanError !== null && errorWithoutEnd;
-  const lastScanPlace = failedStart
-    ? null
-    : (scanResult?.selectedPath ?? lastEnd?.selectedPath ?? lastReport?.target ?? null);
+  const lastScanPlace: ScanPlace = failedStart || !lastEnd ? { scope: "place", selectedPath: null } : lastEnd;
   // In development builds the hash database blocks nothing and its demo record protects nothing.
   const hashTone: Tone =
     isDevelopmentBuild &&
@@ -1227,11 +1267,13 @@ function App() {
       ? "neutral"
       : toneOf(databaseReadiness);
   const engineWillExamine = contentEngineState === "ready" || contentEngineState === "checking";
+  const quickScanActive = scanIsActive && activeScanPlace?.scope === "quick";
   const scanSteps = (
     <>
       <h3>{t("scanStepsTitle")}</h3>
       <ol>
-        <li>{t("scanStepList")}</li>
+        <li>{t(quickScanActive ? "quickStepList" : "scanStepList")}</li>
+        <li>{t("scanStepHash")}</li>
         {agentDatabaseReady && <li>{t("scanStepHashCompare")}</li>}
         {engineWillExamine && (
           <>
@@ -1240,14 +1282,31 @@ function App() {
           </>
         )}
       </ol>
+      {engineWillExamine && <p>{t("scanStepsInParts")}</p>}
+      <p>{t(quickScanActive ? "quickStepsLimit" : "scanStepsLimit")}</p>
       {engineWillExamine && <p>{t("scanStepsUnknown")}</p>}
     </>
   );
+  const noScanKey = quickScanAvailable ? "noScanDescriptionQuick" : "noScanDescription";
+  const scanBlocked = !manualScanAvailable || scanState !== "idle" || databaseState === "running";
   const scanButtons = (
     <div className="scan-actions">
+      {activePage === "home" && quickScanAvailable && notice && (
+        // The large button of home has something else to say then.
+        <button
+          className="secondary-action"
+          disabled={scanBlocked}
+          onClick={() => void startScan("quick")}
+          type="button"
+        >
+          {t("quickScan")}
+        </button>
+      )}
       <button
-        className={activePage === "scan" ? "primary-action" : "secondary-action"}
-        disabled={!manualScanAvailable || scanState !== "idle" || databaseState === "running"}
+        className={
+          activePage === "scan" && !quickScanAvailable ? "primary-action" : "secondary-action"
+        }
+        disabled={scanBlocked}
         onClick={() => void startScan("file")}
         type="button"
       >
@@ -1255,7 +1314,7 @@ function App() {
       </button>
       <button
         className="secondary-action"
-        disabled={!manualScanAvailable || scanState !== "idle" || databaseState === "running"}
+        disabled={scanBlocked}
         onClick={() => void startScan("folder")}
         type="button"
       >
@@ -1273,7 +1332,8 @@ function App() {
     } else if (notice) {
       noticeActions[notice.action].run();
     } else if (homeStatus === "ready") {
-      setActivePage("scan");
+      if (quickScanAvailable) void startScan("quick");
+      else setActivePage("scan");
     } else if (homeStatus === "engine_unavailable") {
       void recheckContentEngine();
     } else if (homeStatus === "offline" || homeStatus === "degraded") {
@@ -1480,7 +1540,9 @@ function App() {
                           : t(
                               notice
                                 ? noticeActions[notice.action].labelKey
-                                : homeContent.actionLabelKey,
+                                : homeStatus === "ready" && quickScanAvailable
+                                  ? "quickScan"
+                                  : homeContent.actionLabelKey,
                             )}
                 </button>
               </section>
@@ -1641,7 +1703,11 @@ function App() {
                   )}
                   <div className="path-row">
                     <span>{t("path")}</span>
-                    <code>{lastScanPlace ? <ShownName>{lastScanPlace}</ShownName> : "–"}</code>
+                    <ShownPlace
+                      scope={lastScanPlace.scope}
+                      selectedPath={lastScanPlace.selectedPath}
+                      t={t}
+                    />
                   </div>
                   {!failedStart && newerUnreadable(scans.history, lastEnd?.id ?? null) && (
                     <p className="inline-warning" data-testid="newer-record-unreadable">
@@ -1660,7 +1726,7 @@ function App() {
                     <p className="inline-warning">{engineRemark(lastReport, t)}</p>
                   )}
                   {!lastReport && !scanIsActive && manualScanAvailable && (
-                    <p className="muted">{t("noScanDescription")}</p>
+                    <p className="muted">{t(noScanKey)}</p>
                   )}
                   <p className="muted">{t("localProcessingNote")}</p>
                 </div>
@@ -1683,7 +1749,29 @@ function App() {
                       </StatusText>
                     </div>
 
+                    {quickScanAvailable && (
+                      <div className="quick-scan">
+                        <button
+                          aria-describedby="quick-scan-where"
+                          className="primary-action"
+                          data-testid="start-quick-scan"
+                          disabled={scanBlocked}
+                          onClick={() => void startScan("quick")}
+                          type="button"
+                        >
+                          {t("quickScan")}
+                        </button>
+                        <p className="muted" id="quick-scan-where">{t("quickScanWhere")}</p>
+                      </div>
+                    )}
                     {scanButtons}
+                    <UsbSticks
+                      disabled={scanBlocked}
+                      language={language}
+                      onScan={(stick) => void startScan(stick)}
+                      sticks={usbSticks}
+                      t={t}
+                    />
                     {pickerClosed && (
                       <p className="inline-note" role="status">
                         {t("scanPickerCancelledDescription")}
@@ -1882,7 +1970,7 @@ function App() {
                     </h2>
                   </div>
 
-                  {activeScanPath && scanState !== "idle" && (
+                  {activeScanPlace && scanState !== "idle" && (
                     <div className="scan-live-status">
                       <div>
                         <strong aria-atomic="true" aria-live="polite" role="status">
@@ -1894,10 +1982,25 @@ function App() {
                         </strong>
                         <div className="progress-line" aria-hidden="true"><span /></div>
                         {scanStartedAt !== null && <ElapsedTime startedAt={scanStartedAt} t={t} />}
+                        {quickScanActive && activeScanProgress?.place && (
+                          <span data-testid="scan-current-place">
+                            {t("quickCurrentPlace", {
+                              place: t(quickPlaceKeys[activeScanProgress.place] ?? "unknownValue"),
+                            })}
+                          </span>
+                        )}
                         {activeScanProgress?.currentPath && (
                           <span className="scan-live-metrics">{t("scanLastReportedFile")}</span>
                         )}
-                        <code><ShownName>{activeScanProgress?.currentPath ?? activeScanPath}</ShownName></code>
+                        {quickScanActive && !activeScanProgress?.currentPath ? (
+                          <span>{t("quickScan")}</span>
+                        ) : (
+                          <code>
+                            <ShownName>
+                              {activeScanProgress?.currentPath ?? activeScanPlace.selectedPath ?? ""}
+                            </ShownName>
+                          </code>
+                        )}
                         {activeScanProgress && (
                           <span className="scan-live-metrics">
                             {t("filesSeen")}: {activeScanProgress.filesSeen.toLocaleString(language)} · {t("filesScanned")}: {activeScanProgress.filesScanned.toLocaleString(language)} · {t("bytesScanned")}: {formatBytes(activeScanProgress.bytesScanned, language)}
@@ -1918,8 +2021,10 @@ function App() {
                   <div className="scan-results__body" aria-busy={scanState !== "idle"}>
                     {scanError && (
                       <>
-                        <p className="inline-error" role="alert">{t("scanOperationFailed")}</p>
-                        {renderTechnicalError(scanError, t)}
+                        <p className="inline-error" role="alert">
+                          {t(scanError === USB_STICK_GONE ? "usbGone" : "scanOperationFailed")}
+                        </p>
+                        {scanError !== USB_STICK_GONE && renderTechnicalError(scanError, t)}
                       </>
                     )}
                     {scanIsActive && (
@@ -1931,13 +2036,14 @@ function App() {
                     {!scanIsActive && !scanError && lastEnd && !scanResult && (
                       <ScanEndNotice
                         errorCode={null}
+                        scope={lastEnd.scope}
                         state={lastEnd.state}
                         t={t}
                       />
                     )}
                     {!scanIsActive && !scanError && !lastEnd && !scanResult && (
                       <div className="scan-waiting">
-                        {manualScanAvailable && <p>{t("noScanDescription")}</p>}
+                        {manualScanAvailable && <p>{t(noScanKey)}</p>}
                         {(manualScanAvailable || engineWillExamine) && (
                           <section className="report-part">{scanSteps}</section>
                         )}
@@ -1960,6 +2066,7 @@ function App() {
                         language={language}
                         result={scanResult}
                         scannedAt={lastScanAt}
+                        scope={lastEnd?.scope ?? "place"}
                         t={t}
                       />}
                   </div>
@@ -2357,6 +2464,7 @@ function scanProgressEquals(left: ScanProgress | null, right: ScanProgress | nul
   return (
     left.scanId === right.scanId &&
     left.target === right.target &&
+    left.place === right.place &&
     left.currentPath === right.currentPath &&
     left.filesSeen === right.filesSeen &&
     left.filesScanned === right.filesScanned &&

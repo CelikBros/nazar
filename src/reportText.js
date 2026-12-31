@@ -1,5 +1,14 @@
 import { fileName, formatDate, formatMoment, signatureText, visibleText } from "./formatting.js";
-import { endText, engineRemark, gapAdvice, numbersText, scanTitle } from "./resultText.js";
+import {
+  endText,
+  engineRemark,
+  gapAdvice,
+  noteTexts,
+  numbersText,
+  placeRows,
+  placeText,
+  scanTitle,
+} from "./resultText.js";
 import { groupCoverageIssues, summarizeReport } from "./scanHeadline.js";
 import {
   coverageClasses,
@@ -44,10 +53,12 @@ function fileNumbers(t) {
 }
 
 export function reportText(scan, { appVersion, language, platform, t, withNames }) {
-  const { state, result, endedAt, harmlessTest, programVersion, selectedPath, technicalError } = scan;
+  const { state, result, endedAt, harmlessTest, programVersion, scope, technicalError } = scan;
   const report = state === "completed" ? (result?.report ?? null) : null;
   const nameOf = withNames ? visibleText : fileNumbers(t);
-  const place = selectedPath ?? report?.target ?? null;
+  // Its name tells nothing about the person, so it stands in every report.
+  const quick = scope === "quick";
+  const place = placeText(scan, t) ?? report?.target ?? null;
   const title = scanTitle(
     { state, summary: report && summarizeReport(report), harmlessTest },
     language,
@@ -61,14 +72,14 @@ export function reportText(scan, { appVersion, language, platform, t, withNames 
   ];
   const part = (...more) => lines.push("", ...more);
 
-  if (!withNames) part(t("reportNamesRemoved"));
+  if (!withNames) part(t(quick ? "reportNamesRemovedQuick" : "reportNamesRemoved"));
   if (harmlessTest) part(t("developmentResultBoundary"));
   part(`${t("historyColumnResult")}: ${title}`);
-  if (withNames && place !== null) lines.push(`${t("path")}: ${visibleText(place)}`);
+  if ((withNames || quick) && place !== null) lines.push(`${t("path")}: ${visibleText(place)}`);
 
   if (!report) {
     lines.push(
-      endText(state === "completed" ? "unreadable" : state, result?.errorCode ?? null, t),
+      endText(state === "completed" ? "unreadable" : state, result?.errorCode ?? null, t, scope),
     );
     if (technicalError) {
       lines.push(
@@ -82,6 +93,22 @@ export function reportText(scan, { appVersion, language, platform, t, withNames 
 
   const numbers = numbersText(report, language, t);
   if (numbers) lines.push(numbers);
+  lines.push(...noteTexts(report, language, t));
+
+  const places = placeRows(report, language, t);
+  if (quick) {
+    part(t("placesHeading"));
+    for (const { name, seen, examined, left } of places) {
+      lines.push(`  ${name}: ${t("placeNumbers", { seen, examined })}`);
+      if (left.length > 0) lines.push(`    ${t("placeLeft")}: ${left.join(", ")}`);
+    }
+    lines.push(`  ${t("quickNotLookedAt")}`);
+    const entries = report.entriesWithoutEffect ?? [];
+    if (entries.length > 0) {
+      part(t("withoutEffectHeading"), `  ${t("withoutEffectNote")}`);
+      for (const entry of entries) lines.push(`  ${nameOf(entry)}`);
+    }
+  }
 
   part(t("coverageHeading"));
   for (const { id, labelKey } of coverageClasses) {

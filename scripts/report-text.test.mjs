@@ -102,6 +102,77 @@ Ne inceledi: motorlar ve sürümleri
   );
 });
 
+test("limits and files in the cloud are told in the report", () => {
+  const notes = [{ code: "time_limit", count: 1 }, { code: "cloud_only_files", count: 74 }];
+  const counts = { examined: 11, structureVerified: 0, coverageUnverified: 0, partiallyExamined: 0, notExamined: 1 };
+  const text = write(scan({}, { scanNotes: notes, coverageCounts: counts, coverageIssues: [] }));
+  assert.ok(
+    text.includes(
+      "\nSüre doldu: 12 dosyadan 11 tanesi tam incelendi, 1 dosyaya süre yetmedi.\n" +
+        "Kalanlar için daha küçük bir klasör seçip yeniden tarayabilirsiniz.\n" +
+        "74 dosya yalnız bulutta duruyor; indirilmesin diye bakılmadı.\n\n",
+    ),
+    text,
+  );
+});
+
+const quickScan = () => {
+  const counts = { examined: 2, structureVerified: 0, coverageUnverified: 0, partiallyExamined: 0, notExamined: 1 };
+  const place = (name, changes) => ({
+    place: name, counts, notReached: 0, tooLarge: 0, otherKind: 0, cloudOnly: 0, complete: true, ...changes,
+  });
+  const made = scan({ scope: "quick", selectedPath: null }, {
+    target: "",
+    scope: "quick",
+    places: [place("downloads", { otherKind: 340, notReached: 1 }), place("startup", { complete: false })],
+    coverageCounts: counts,
+    scanNotes: [{ code: "time_limit", count: 1 }, { code: "other_kind", count: 340 }],
+    coverageIssues: [
+      { path: "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Kehribar", source: "nazar", code: "startup_entry_without_file" },
+    ],
+  });
+  made.result.selectedPath = null;
+  return made;
+};
+
+test("the report of a quick scan says so, with its places and what it never looks at", () => {
+  for (const withNames of [false, true]) {
+    const text = write(quickScan(), { withNames });
+    assert.ok(text.includes("Sonuç: Hızlı taramada eşleşme bulunmadı; ancak inceleme eksik\nTaranan yer: Hızlı tarama\n"));
+    assert.ok(
+      text.includes(`
+Bakılan yerler
+  İndirilenler: 343 dosya görüldü, 2 dosya incelendi
+    Bakılmayan veya eksik kalan: 340 türü nedeniyle, 1 süre yetmedi
+  Kendiliğinden başlayanlar: 3+ dosya görüldü, 2 dosya incelendi
+    Bakılmayan veya eksik kalan: 1 tam incelenemedi, listenin tamamı görülemedi
+  Hızlı tarama şunlara hiç bakmaz: hizmetler, zamanlanmış görevler, bellek ve programların yüklediği kitaplıklar.
+`),
+      text,
+    );
+    // The name of a startup entry is a name, too.
+    assert.equal(text.includes("Kehribar"), withNames);
+    assert.equal(text.includes("Taranan yer, dosya adları"), false);
+  }
+  const english = write(quickScan(), { language: "en" });
+  assert.ok(english.includes("Scanned location: Quick scan\n") && english.includes("Places looked at\n"));
+  // One place has no such part.
+  assert.ok(!write(scan()).includes("Bakılan yerler"));
+  const cancelled = write(ended("cancelled_by_user", { scope: "quick", selectedPath: null }));
+  assert.ok(cancelled.includes("Taranan yer: Hızlı tarama"));
+  assert.ok(cancelled.includes("Hızlı tarama bitmeden durduruldu") && !cancelled.includes("seçilen yer"));
+  const entry = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Mercan";
+  const told = quickScan();
+  told.result.report.places[1].withoutEffect = 1;
+  told.result.report.entriesWithoutEffect = [entry];
+  for (const withNames of [false, true]) {
+    const text = write(told, { withNames });
+    assert.ok(text.includes("1 kayıt var olmayan bir dosyayı gösteriyor veya boş"));
+    assert.ok(text.includes("\nHiçbir şey başlatmayan kayıtlar\n"));
+    assert.equal(text.includes("Mercan"), withNames);
+  }
+});
+
 test("without names no part of a path, no user name and no hash is left in any field", () => {
   const paths = [ZIP, `${HOME}\\notlar.zeynep`, `/home/zeynep/mercan/rapor.PDF`, "\\\\sunucu7\\paylaşım\\x9q.docx"];
   const secrets = [

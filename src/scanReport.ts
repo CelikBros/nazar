@@ -33,7 +33,10 @@ export type CoverageIssueCode =
   | "engine_no_result"
   | "engine_skipped"
   | "unreadable"
-  | "unsupported_path";
+  | "unsupported_path"
+  | "network_place"
+  | "startup_entry_without_file"
+  | "startup_entry_unclear";
 
 export type SignatureSource = { name: string; identity: string };
 
@@ -60,8 +63,52 @@ export type CoverageCounts = {
 
 export type CoverageIssue = { path: string; source: CoverageSource; code: CoverageIssueCode };
 
+/** What is true of the whole scan and of no single path. */
+export type ScanNoteCode =
+  | "cloud_only_files"
+  | "cloud_only_folders"
+  | "time_limit"
+  | "file_limit"
+  | "engine_stopped"
+  | "signatures_changed"
+  | "other_kind"
+  | "too_large"
+  | "unseen_programs";
+
+export type ScanNote = { code: ScanNoteCode; count: number };
+
+/** `quick`: the Agent looked only at the places it knows itself; such a report is never without a gap. */
+export type ScanScope = "place" | "quick";
+export type QuickPlace = "downloads" | "startup" | "desktop" | "temporary" | "programs";
+
+/** One place of a quick scan. A file that lies in two of them is counted in the first. */
+export type QuickPlaceReport = {
+  place: QuickPlace;
+  /** Of the files that were meant to be examined; all places together give the counts of the report. */
+  counts: CoverageCounts;
+  /** Among `counts.notExamined`. */
+  notReached: number;
+  /** Among `counts.notExamined`. */
+  tooLarge: number;
+  /** Beside `counts`. */
+  otherKind: number;
+  /** Beside `counts`. */
+  cloudOnly: number;
+  /** Entries of the startup, not files, that start nothing. No gap. Left out when there is none. */
+  withoutEffect?: number;
+  /** `false`: there may be more than was listed. */
+  complete: boolean;
+};
+
 export type ScanReport = {
+  /** Empty for a quick scan. */
   target: string;
+  /** Left out for one place. */
+  scope?: ScanScope;
+  /** Only for a quick scan. */
+  places?: QuickPlaceReport[];
+  /** The names of the entries that `withoutEffect` counts. */
+  entriesWithoutEffect?: string[];
   databaseVersion: string | null;
   databaseReleaseSequence: number | null;
   databasePackageSha256: string | null;
@@ -81,6 +128,9 @@ export type ScanReport = {
   overallCoverage: OverallCoverage;
   findings: Array<{ path: string; sha256: string; engineId: EngineId; ruleName: string }>;
   coverageIssues: CoverageIssue[];
+  scanNotes: ScanNote[];
+  /** `false`: a limit ended the list, and there are more files than `filesSeen`. */
+  fileListComplete: boolean;
   actions: never[];
   actionPolicy: "report_only";
   reportTruncated: boolean;
@@ -98,7 +148,8 @@ export type AgentErrorCode =
   | "scan_failed"
   | "scan_limit_exceeded"
   | "scan_timed_out"
-  | "signature_generation_gone";
+  | "signature_generation_gone"
+  | "quick_scan_unavailable";
 
 export type ScanCommandResult = {
   state: "completed" | "agent_rejected" | "cancelled_by_user" | "timed_out";
@@ -121,6 +172,7 @@ export const agentErrorKeys: Record<AgentErrorCode, TranslationKey> = {
   scan_limit_exceeded: "errorScanLimitExceeded",
   scan_timed_out: "errorScanTimedOut",
   signature_generation_gone: "errorSignatureGenerationGone",
+  quick_scan_unavailable: "errorQuickScanUnavailable",
 };
 
 export const engineNameKeys: Record<EngineId, TranslationKey> = {
@@ -200,6 +252,18 @@ export const coverageIssueKeys: Record<CoverageIssueCode, TranslationKey> = {
   engine_skipped: "issueEngineSkipped",
   unreadable: "issueUnreadable",
   unsupported_path: "issueUnsupportedPath",
+  network_place: "issueNetworkPlace",
+  startup_entry_without_file: "issueStartupEntryWithoutFile",
+  startup_entry_unclear: "issueStartupEntryUnclear",
+};
+
+/** In the order in which the Agent looks at them. */
+export const quickPlaceKeys: Record<QuickPlace, TranslationKey> = {
+  downloads: "placeDownloads",
+  startup: "placeStartup",
+  desktop: "placeDesktop",
+  temporary: "placeTemporary",
+  programs: "placePrograms",
 };
 
 /** What the person can do about a gap; `null` where no advice would really help. */
@@ -230,4 +294,7 @@ export const coverageAdviceKeys: Record<CoverageIssueCode, TranslationKey | null
   engine_skipped: null,
   unreadable: "adviceInUse",
   unsupported_path: "adviceRename",
+  network_place: "adviceNetworkPlace",
+  startup_entry_without_file: "adviceStartupEntry",
+  startup_entry_unclear: null,
 };

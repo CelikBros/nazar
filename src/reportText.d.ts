@@ -1,6 +1,6 @@
 import type { Language, TranslateFn } from "./i18n";
 import type { ScanHistoryState } from "./scanHistory";
-import type { ScanCommandResult } from "./scanReport";
+import type { ScanCommandResult, ScanScope } from "./scanReport";
 
 /** A scan that has ended, as it can be exported. */
 export type ReportedScan = {
@@ -11,6 +11,8 @@ export type ReportedScan = {
   harmlessTest: boolean;
   /** Of the program that made the scan, when known. */
   programVersion: string | null;
+  scope: ScanScope;
+  /** `null` for a quick scan. */
   selectedPath: string | null;
   /** The raw text of a failure; it can hold paths. */
   technicalError: string | null;

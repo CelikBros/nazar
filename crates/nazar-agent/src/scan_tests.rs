@@ -1,7 +1,9 @@
 //! Scans through the whole session with an engine that answers what the test tells it to.
 
 use crate::AgentSession;
+use crate::batches::BatchPlan;
 use crate::content_engine::{ContentEngine, LogSink};
+use nazar_core::{Residence, ResidenceSource, ScanLimits, Scanner};
 use nazar_coverage::EngineLimits;
 use nazar_engine::{
     CoverageCode, EngineFailure, EngineIdentity, FileErrorCode, FileOutcome, FileResult,
@@ -12,10 +14,13 @@ use nazar_protocol::{
     ActionPolicy, AgentRequest, AgentResponse, CancelScanRequest, ContentEngineState,
     CoverageCounts, CoverageIssueCode, CoverageSource, EngineId, EngineStatus, ErrorCode,
     HealthResponse, MAX_FRAME_BYTES, MAX_SCAN_DURATION_MS, OverallCoverage, PROTOCOL_VERSION,
-    RequestEnvelope, ResponseEnvelope, ScanPathRequest, ScanProgressResponse, ScanReportResponse,
+    RequestEnvelope, ResponseEnvelope, ScanNoteCode, ScanNoteResponse, ScanPathRequest,
+    ScanProgressResponse, ScanReportResponse,
 };
 use nazar_threat_db::{ExactHashDatabase, ExactHashRecord, SourceReference};
+use std::collections::HashMap;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -23,6 +28,9 @@ use std::time::{Duration, Instant};
 use tempfile::{TempDir, tempdir};
 use zips::{end_record, item, parts, zip};
 
+#[cfg(windows)]
+#[path = "quick/scan_tests.rs"]
+mod quick;
 #[path = "../../nazar-coverage/tests/common/mod.rs"]
 mod zips;
 
@@ -246,6 +254,11 @@ fn issues(report: &ScanReportResponse) -> Vec<(CoverageSource, CoverageIssueCode
         .iter()
         .map(|issue| (issue.source, issue.code))
         .collect()
+}
+
+fn notes(report: &ScanReportResponse) -> Vec<(ScanNoteCode, u64)> {
+    let of = |note: &ScanNoteResponse| (note.code, note.count);
+    report.scan_notes.iter().map(of).collect()
 }
 
 fn clamav(report: &ScanReportResponse) -> EngineStatus {
@@ -588,7 +601,7 @@ fn a_configured_but_unusable_engine_makes_the_scan_incomplete() {
 }
 
 #[test]
-fn an_unfinished_run_leaves_files_without_result_not_examined() {
+fn an_unfinished_run_proves_nothing_and_keeps_its_findings() {
     let rows = [
         (failed(EngineFailure::ExitCode(3)), EngineStatus::Failed),
         (failed(EngineFailure::SummaryMissing), EngineStatus::Failed),
@@ -600,8 +613,8 @@ fn an_unfinished_run_leaves_files_without_result_not_examined() {
         (RunStatus::Complete, EngineStatus::Failed),
         (failed(EngineFailure::ReportedErrors), EngineStatus::Failed),
         (
-            RunStatus::Incomplete(IncompleteReason::TimedOut),
-            EngineStatus::TimedOut,
+            RunStatus::Incomplete(IncompleteReason::EngineFilesChanged),
+            EngineStatus::Failed,
         ),
         (
             RunStatus::Incomplete(IncompleteReason::VersionMismatch),
@@ -631,8 +644,7 @@ fn an_unfinished_run_leaves_files_without_result_not_examined() {
         assert_eq!(
             report.coverage_counts,
             CoverageCounts {
-                examined: 1,
-                not_examined: 1,
+                not_examined: 2,
                 ..CoverageCounts::default()
             }
         );
@@ -649,7 +661,7 @@ fn an_unfinished_run_leaves_files_without_result_not_examined() {
     let lab = Lab::giving(vec![CLEAN], failed(EngineFailure::SummaryMissing));
     lab.file("a.bin", b"text");
     let report = lab.scan();
-    assert_eq!(class_of(&report), "examined");
+    assert_eq!(class_of(&report), "not_examined");
     assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
 }
 
@@ -681,6 +693,7 @@ fn errors_about_single_files_are_not_an_engine_failure() {
     lab.file("a.bin", b"text");
     let report = lab.scan();
     assert_eq!(clamav(&report), EngineStatus::Failed);
+    assert_eq!(class_of(&report), "not_examined");
     assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
 }
 
@@ -812,9 +825,13 @@ fn health_answers_during_the_check_and_a_scan_waits_for_it() {
     assert_eq!(health.state, ContentEngineState::Checking);
     assert_eq!(health.identity, None);
 
-    // Too little time for the check: the same answer as for any other scan out of time.
-    let response = lab.respond(lab.folder.path(), 100, |_| {});
-    assert_eq!(error(response), ErrorCode::ScanTimedOut);
+    // Too little time for the check: a report that says so.
+    let late = report(lab.respond(lab.folder.path(), 200, |_| {}));
+    assert_eq!(clamav(&late), EngineStatus::TimedOut);
+    assert_eq!(late.engines[1].program_version, None);
+    assert_eq!(class_of(&late), "not_examined");
+    assert_eq!(notes(&late), [(ScanNoteCode::TimeLimit, 1)]);
+    assert_eq!(late.overall_coverage, OverallCoverage::Incomplete);
 
     let report = lab.scan();
     assert_eq!(clamav(&report), EngineStatus::Ran);
@@ -863,7 +880,7 @@ fn progress_goes_on_while_the_engine_is_silent() {
 }
 
 #[test]
-fn cancel_and_timeout_during_the_engine_phase_give_no_report() {
+fn during_the_engine_phase_a_cancel_gives_no_report_and_the_time_limit_gives_one() {
     fn wait_for_the_end(request: &ScanRequest) -> RunStatus {
         while !request.cancellation.is_cancelled() && Instant::now() < request.deadline {
             thread::sleep(Duration::from_millis(5));
@@ -877,8 +894,15 @@ fn cancel_and_timeout_during_the_engine_phase_give_no_report() {
 
     let lab = Lab::answering(|request, _| wait_for_the_end(request));
     lab.file("a.bin", b"text");
-    let response = lab.respond(lab.folder.path(), 400, |_| {});
-    assert_eq!(error(response), ErrorCode::ScanTimedOut);
+    let started = Instant::now();
+    let report = report(lab.respond(lab.folder.path(), 1_000, |_| {}));
+    // Before the limit that the desktop named, not at it.
+    assert!(started.elapsed() < Duration::from_millis(1_000));
+    assert_eq!(clamav(&report), EngineStatus::TimedOut);
+    assert_eq!(class_of(&report), "not_examined");
+    assert!(report.coverage_issues.is_empty());
+    assert_eq!(notes(&report), [(ScanNoteCode::TimeLimit, 1)]);
+    assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
 
     let session = lab.session.clone();
     let cancel = lab.request(AgentRequest::CancelScan(CancelScanRequest {
@@ -903,4 +927,474 @@ fn a_crash_inside_the_examination_is_a_failed_scan() {
     let response = lab.respond(lab.folder.path(), MAX_SCAN_DURATION_MS, |_| {});
     assert_eq!(error(response), ErrorCode::ScanFailed);
     assert!(lab.session.active_scans.lock().unwrap().is_empty());
+}
+
+/// Answers a run with its number, counted from one.
+type Script = dyn Fn(u32, &ScanRequest, &mut dyn FnMut(FileResult)) -> (RunStatus, EngineIdentity)
+    + Send
+    + Sync;
+
+/// Remembers the names of the files that every run was given.
+struct ScriptedEngine {
+    runs: Arc<Mutex<Vec<Vec<String>>>>,
+    script: Box<Script>,
+}
+
+impl ScanEngine for ScriptedEngine {
+    fn identity(&self) -> Result<EngineIdentity, IncompleteReason> {
+        Ok(identity())
+    }
+
+    fn scan(&self, request: &ScanRequest, on_result: &mut dyn FnMut(FileResult)) -> RunReport {
+        let name = |path: &PathBuf| path.file_name().unwrap().to_str().unwrap().to_owned();
+        let number = {
+            let mut runs = self.runs.lock().unwrap();
+            runs.push(request.files.iter().map(name).collect());
+            runs.len() as u32
+        };
+        let (status, identity) = (self.script)(number, request, on_result);
+        RunReport {
+            identity: Some(identity),
+            status,
+            files_requested: request.files.len(),
+            files_without_result: 0,
+            unrecognised_lines: 0,
+            findings_cut: false,
+            duration: Duration::ZERO,
+            temp_cleanup_failed: false,
+        }
+    }
+}
+
+type Runs = Arc<Mutex<Vec<Vec<String>>>>;
+
+/// Three files are one part, and a start costs nothing.
+fn parts_of_three() -> BatchPlan {
+    BatchPlan {
+        target: Duration::from_millis(3),
+        stretch: Duration::from_millis(3),
+        bytes_per_second: u64::MAX,
+        per_file: Duration::from_millis(1),
+        engine_start: Duration::ZERO,
+        max_failed_runs: 2,
+    }
+}
+
+/// `files` files named `0.bin` and so on, examined in parts of three.
+fn scripted(
+    files: u32,
+    script: impl Fn(u32, &ScanRequest, &mut dyn FnMut(FileResult)) -> (RunStatus, EngineIdentity)
+    + Send
+    + Sync
+    + 'static,
+) -> (Lab, Runs) {
+    let mut lab = Lab::without_engine();
+    let runs = Runs::default();
+    let engine = ScriptedEngine {
+        runs: Arc::clone(&runs),
+        script: Box::new(script),
+    };
+    let log: LogSink = Arc::new(|_| {});
+    let engine = ContentEngine::start(Arc::new(engine), EngineLimits::default(), log);
+    lab.session = lab.session.with_content_engine(engine);
+    lab.session.batch_plan = parts_of_three();
+    for number in 0..files {
+        lab.file(&format!("{number}.bin"), b"text");
+    }
+    (lab, runs)
+}
+
+fn all_clean(request: &ScanRequest, on_result: &mut dyn FnMut(FileResult)) {
+    for index in 0..request.files.len() {
+        on_result(FileResult {
+            index,
+            outcomes: vec![CLEAN],
+        });
+    }
+}
+
+fn sizes(runs: &Runs) -> Vec<usize> {
+    runs.lock().unwrap().iter().map(Vec::len).collect()
+}
+
+#[test]
+fn a_large_scan_goes_through_the_engine_in_parts_and_a_small_one_at_once() {
+    let clean = |_, request: &ScanRequest, on_result: &mut dyn FnMut(FileResult)| {
+        all_clean(request, on_result);
+        (RunStatus::Complete, identity())
+    };
+    let (lab, runs) = scripted(8, clean);
+    let mut last = None;
+    let whole = report(
+        lab.respond(lab.folder.path(), MAX_SCAN_DURATION_MS, |update| {
+            last = Some(update);
+        }),
+    );
+    assert_eq!(sizes(&runs), [3, 3, 2]);
+    let mut names = runs.lock().unwrap().concat();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), 8);
+    assert_eq!(whole.coverage_counts.examined, 8);
+    assert_eq!((whole.files_seen, whole.files_scanned), (8, 8));
+    assert_eq!(whole.bytes_scanned, 32);
+    assert_eq!(clamav(&whole), EngineStatus::Ran);
+    assert_eq!(whole.overall_coverage, OverallCoverage::NoKnownGap);
+    assert!(whole.scan_notes.is_empty() && whole.file_list_complete);
+    let last = last.unwrap();
+    assert_eq!(
+        (last.files_seen, last.files_scanned, last.bytes_scanned),
+        (8, 8, 32)
+    );
+
+    let (lab, runs) = scripted(3, clean);
+    lab.scan();
+    assert_eq!(sizes(&runs), [3]);
+
+    // Nothing to examine still tells whether the engine works.
+    let (lab, runs) = scripted(0, clean);
+    let empty = lab.scan();
+    assert_eq!(sizes(&runs), [0]);
+    assert_eq!(clamav(&empty), EngineStatus::Ran);
+}
+
+#[test]
+fn the_time_limit_keeps_the_finished_parts_and_only_the_findings_of_the_stopped_one() {
+    let (lab, runs) = scripted(8, |run, request, on_result| {
+        if run == 1 {
+            all_clean(request, on_result);
+            return (RunStatus::Complete, identity());
+        }
+        for (index, outcome) in [finding("Rule.A"), CLEAN].into_iter().enumerate() {
+            on_result(FileResult {
+                index,
+                outcomes: vec![outcome],
+            });
+        }
+        thread::sleep(request.deadline.saturating_duration_since(Instant::now()));
+        (
+            RunStatus::Incomplete(IncompleteReason::TimedOut),
+            identity(),
+        )
+    });
+    let report = report(lab.respond(lab.folder.path(), 2_000, |_| {}));
+    assert_eq!(sizes(&runs), [3, 3]);
+    assert_eq!(report.files_seen, 8);
+    assert_eq!(
+        report.coverage_counts,
+        CoverageCounts {
+            examined: 3,
+            not_examined: 5,
+            ..CoverageCounts::default()
+        }
+    );
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(report.findings[0].rule_name, "Rule.A");
+    assert_eq!(notes(&report), [(ScanNoteCode::TimeLimit, 5)]);
+    assert!(report.coverage_issues.is_empty() && report.file_list_complete);
+    assert_eq!(clamav(&report), EngineStatus::TimedOut);
+    assert_eq!(report.engines[1].program_version.as_deref(), Some("1.5.5"));
+    assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
+}
+
+#[test]
+fn no_run_begins_that_could_not_end_in_time() {
+    let (mut lab, runs) = scripted(8, |_, request, on_result| {
+        all_clean(request, on_result);
+        (RunStatus::Complete, identity())
+    });
+    lab.session.batch_plan.engine_start = Duration::from_secs(60);
+    let report = report(lab.respond(lab.folder.path(), 20_000, |_| {}));
+    assert_eq!(sizes(&runs), [3]);
+    assert_eq!(report.coverage_counts.examined, 3);
+    assert_eq!(notes(&report), [(ScanNoteCode::TimeLimit, 5)]);
+    // Its one run ended properly.
+    assert_eq!(clamav(&report), EngineStatus::Ran);
+    assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
+}
+
+#[test]
+fn a_file_without_time_for_the_last_look_is_not_examined() {
+    let (lab, _) = scripted(1, |_, request, on_result| {
+        on_result(FileResult {
+            index: 0,
+            outcomes: vec![finding("Rule.A")],
+        });
+        let end = request.deadline + Duration::from_millis(200);
+        thread::sleep(end.saturating_duration_since(Instant::now()));
+        (RunStatus::Complete, identity())
+    });
+    let report = report(lab.respond(lab.folder.path(), 1_000, |_| {}));
+    assert_eq!(class_of(&report), "not_examined");
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(notes(&report), [(ScanNoteCode::TimeLimit, 1)]);
+    assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
+}
+
+#[test]
+fn a_crash_costs_its_part_and_a_second_one_ends_the_use_of_the_engine() {
+    let crashing = |crashes: &'static [u32]| {
+        scripted(11, move |run, request, on_result| {
+            if crashes.contains(&run) {
+                on_result(FileResult {
+                    index: 0,
+                    outcomes: vec![finding("Rule.A")],
+                });
+                return (failed(EngineFailure::ExitCode(3)), identity());
+            }
+            all_clean(request, on_result);
+            (RunStatus::Complete, identity())
+        })
+    };
+
+    let (lab, runs) = crashing(&[2]);
+    let once = lab.scan();
+    assert_eq!(sizes(&runs), [3, 3, 3, 2]);
+    assert_eq!(once.coverage_counts.examined, 8);
+    assert_eq!(once.coverage_counts.not_examined, 3);
+    assert_eq!(once.findings.len(), 1);
+    assert_eq!(clamav(&once), EngineStatus::Failed);
+    assert!(once.scan_notes.is_empty());
+    assert_eq!(once.overall_coverage, OverallCoverage::Incomplete);
+
+    let (lab, runs) = crashing(&[1, 2, 3, 4]);
+    lab.file("10.bin", b"a");
+    let twice = lab.scan();
+    assert_eq!(sizes(&runs), [3, 3]);
+    assert_eq!(twice.coverage_counts.not_examined, 11);
+    assert_eq!(notes(&twice), [(ScanNoteCode::EngineStopped, 5)]);
+    // The other files were still read and compared.
+    assert_eq!(twice.files_scanned, 11);
+    let by_hash = |finding: &&nazar_protocol::FindingResponse| {
+        finding.engine_id == EngineId::NazarHash && finding.path.ends_with("10.bin")
+    };
+    assert_eq!(twice.findings.iter().filter(by_hash).count(), 1);
+    assert_eq!(clamav(&twice), EngineStatus::Failed);
+    assert_eq!(twice.overall_coverage, OverallCoverage::Incomplete);
+}
+
+#[test]
+fn an_engine_that_cannot_work_is_not_started_again() {
+    for status in [
+        failed(EngineFailure::SignaturesNotLoaded),
+        failed(EngineFailure::NoSignatures),
+        RunStatus::Incomplete(IncompleteReason::EngineFilesNotTrusted),
+    ] {
+        let (lab, runs) = scripted(8, move |_, _, _| (status.clone(), identity()));
+        let report = lab.scan();
+        assert_eq!(sizes(&runs), [3]);
+        assert_eq!(report.coverage_counts.not_examined, 8);
+        assert_eq!(notes(&report), [(ScanNoteCode::EngineStopped, 5)]);
+        assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
+    }
+}
+
+#[test]
+fn results_with_other_signatures_are_not_mixed_in() {
+    let (lab, runs) = scripted(8, |run, request, on_result| {
+        let mut now = identity();
+        if run > 1 {
+            now.signatures[0].identity = "version:28227".to_owned();
+            on_result(FileResult {
+                index: 0,
+                outcomes: vec![finding("Rule.A")],
+            });
+        } else {
+            all_clean(request, on_result);
+        }
+        (RunStatus::Complete, now)
+    });
+    let report = lab.scan();
+    assert_eq!(sizes(&runs), [3, 3]);
+    assert_eq!(report.coverage_counts.examined, 3);
+    assert_eq!(report.coverage_counts.not_examined, 5);
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(
+        notes(&report),
+        [
+            (ScanNoteCode::EngineStopped, 2),
+            (ScanNoteCode::SignaturesChanged, 3)
+        ]
+    );
+    assert_eq!(clamav(&report), EngineStatus::Failed);
+    let named = &report.engines[1].signature_sources[0].identity;
+    assert_eq!(named, "version:28226");
+    assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
+}
+
+/// Says for a path and the number of times it was asked before whether the content is here.
+struct AskedResidence<F> {
+    asked: Mutex<HashMap<PathBuf, u32>>,
+    is_local: F,
+}
+
+impl<F> std::fmt::Debug for AskedResidence<F> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("AskedResidence")
+    }
+}
+
+impl<F: Fn(&str, u32) -> bool + Send + Sync> ResidenceSource for AskedResidence<F> {
+    fn of_entry(&self, entry: &fs::DirEntry) -> io::Result<Residence> {
+        self.of_path(&entry.path())
+    }
+
+    fn of_path(&self, path: &Path) -> io::Result<Residence> {
+        let mut asked = self.asked.lock().unwrap();
+        let times = asked.entry(path.to_owned()).or_default();
+        *times += 1;
+        let name = path.file_name().unwrap_or_default().to_str().unwrap();
+        Ok(if (self.is_local)(name, *times) {
+            Residence::Local
+        } else {
+            Residence::CloudOnlyFile
+        })
+    }
+}
+
+fn place(lab: &mut Lab, is_local: impl Fn(&str, u32) -> bool + Send + Sync + 'static) {
+    let source = AskedResidence {
+        asked: Mutex::default(),
+        is_local,
+    };
+    lab.session.scanner = lab.session.scanner.clone().with_residence(Arc::new(source));
+}
+
+#[test]
+fn files_in_the_cloud_are_counted_and_no_engine_gets_them() {
+    let (mut lab, runs) = scripted(5, |_, request, on_result| {
+        all_clean(request, on_result);
+        (RunStatus::Complete, identity())
+    });
+    place(&mut lab, |name, _| !["1.bin", "3.bin"].contains(&name));
+    let part = lab.scan();
+    let mut handed = runs.lock().unwrap().concat();
+    handed.sort();
+    assert_eq!(handed, ["0.bin", "2.bin", "4.bin"]);
+    assert_eq!((part.files_seen, part.files_scanned), (3, 3));
+    assert_eq!(part.coverage_counts.examined, 3);
+    assert_eq!(notes(&part), [(ScanNoteCode::CloudOnlyFiles, 2)]);
+    assert!(part.coverage_issues.is_empty() && part.file_list_complete);
+    assert_eq!(part.overall_coverage, OverallCoverage::Unverified);
+
+    // Chosen alone it is not read either, and the report says why there is nothing in it.
+    let chosen = lab.folder.path().join("1.bin");
+    let alone = report(lab.respond(&chosen, MAX_SCAN_DURATION_MS, |_| {}));
+    assert_eq!((alone.files_seen, alone.files_scanned), (0, 0));
+    assert_eq!(notes(&alone), [(ScanNoteCode::CloudOnlyFiles, 1)]);
+    assert_eq!(alone.overall_coverage, OverallCoverage::Unverified);
+}
+
+/// The questions about one file: the listing, before it is read, before its structure is read,
+/// before the engine, afterwards.
+#[test]
+fn a_file_that_the_provider_takes_away_meanwhile_is_left_alone_from_then_on() {
+    for gone_from in 1..=5 {
+        let (mut lab, runs) = scripted(0, |_, _, on_result| {
+            on_result(FileResult {
+                index: 0,
+                outcomes: vec![finding("Rule.A")],
+            });
+            (RunStatus::Complete, identity())
+        });
+        lab.file("a.bin", b"a");
+        place(&mut lab, move |name, times| {
+            name != "a.bin" || times < gone_from
+        });
+        let report = lab.scan();
+        let handed = usize::from(gone_from == 5);
+        assert_eq!(sizes(&runs), [handed], "{gone_from}");
+        assert_eq!((report.files_seen, report.files_scanned), (0, 0));
+        assert_eq!(notes(&report), [(ScanNoteCode::CloudOnlyFiles, 1)]);
+        assert_eq!(report.coverage_counts, CoverageCounts::default());
+        assert!(report.coverage_issues.is_empty(), "{gone_from}");
+        assert_eq!(report.overall_coverage, OverallCoverage::Unverified);
+        // What was found while it was here stays true.
+        let by_hash = usize::from(gone_from > 2);
+        assert_eq!(report.findings.len(), by_hash + handed, "{gone_from}");
+    }
+}
+
+#[test]
+fn a_usb_stick_pulled_out_during_the_scan_gives_an_incomplete_report() {
+    // The engine still says clean about everything, which is the worst it could do.
+    let stick = Arc::new(Mutex::new(None::<PathBuf>));
+    let pulled = Arc::clone(&stick);
+    let (lab, runs) = scripted(0, move |number, request, on_result| {
+        if number == 2 {
+            fs::remove_dir_all(pulled.lock().unwrap().as_ref().unwrap()).unwrap();
+        }
+        all_clean(request, on_result);
+        (RunStatus::Complete, identity())
+    });
+    let root = lab.folder.path().join("stick");
+    fs::create_dir(&root).unwrap();
+    *stick.lock().unwrap() = Some(root.clone());
+    for number in 0..8 {
+        fs::write(root.join(format!("{number}.bin")), b"text").unwrap();
+    }
+    let report = report(lab.respond(&root, MAX_SCAN_DURATION_MS, |_| {}));
+    assert!(runs.lock().unwrap().len() >= 2);
+    assert_eq!(report.files_seen, 8);
+    // Only the part that was finished before.
+    assert_eq!(report.coverage_counts.examined, 3);
+    assert_eq!(report.coverage_counts.not_examined, 5);
+    assert_eq!(report.coverage_issues.len(), 5);
+    assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
+
+    // Pulled out before it began: no report at all.
+    let gone = lab.respond(&root, MAX_SCAN_DURATION_MS, |_| {});
+    assert!(matches!(gone.response, AgentResponse::Error(_)));
+}
+
+#[test]
+fn the_file_limit_and_a_listing_out_of_time_give_a_report_of_what_was_listed() {
+    let clean = |_, request: &ScanRequest, on_result: &mut dyn FnMut(FileResult)| {
+        all_clean(request, on_result);
+        (RunStatus::Complete, identity())
+    };
+    let (mut lab, _) = scripted(6, clean);
+    let database = ExactHashDatabase::empty_for_development();
+    let limits = ScanLimits {
+        max_files: 4,
+        ..ScanLimits::default()
+    };
+    lab.session.scanner = Scanner::new(Arc::new(database), limits).unwrap();
+    let cut = lab.scan();
+    assert_eq!((cut.files_seen, cut.coverage_counts.examined), (4, 4));
+    assert_eq!(notes(&cut), [(ScanNoteCode::FileLimit, 4)]);
+    assert!(!cut.file_list_complete);
+    assert_eq!(clamav(&cut), EngineStatus::Ran);
+    assert_eq!(cut.overall_coverage, OverallCoverage::Incomplete);
+
+    let (mut lab, _) = scripted(30, clean);
+    place(&mut lab, |_, times| {
+        if times == 1 {
+            thread::sleep(Duration::from_millis(100));
+        }
+        true
+    });
+    let late = report(lab.respond(lab.folder.path(), 4_000, |_| {}));
+    assert!((1..30).contains(&late.files_seen), "{}", late.files_seen);
+    assert_eq!(late.coverage_counts.examined, late.files_seen);
+    assert_eq!(notes(&late), [(ScanNoteCode::TimeLimit, 0)]);
+    assert!(!late.file_list_complete);
+    assert_eq!(late.overall_coverage, OverallCoverage::Incomplete);
+}
+
+#[cfg(not(windows))]
+#[test]
+fn there_is_no_quick_scan_on_this_system_and_the_answer_says_so() {
+    let lab = Lab::clean();
+    for (max_duration_ms, code) in [
+        (1_000, ErrorCode::QuickScanUnavailable),
+        (0, ErrorCode::InvalidRequest),
+    ] {
+        let request = lab.request(AgentRequest::ScanQuick(nazar_protocol::ScanQuickRequest {
+            scan_id: "scan-1".to_owned(),
+            max_duration_ms,
+            expected_signature_generation: None,
+        }));
+        assert_eq!(error(lab.session.handle(request)), code);
+    }
 }

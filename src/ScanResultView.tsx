@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { fileName, formatBytes, formatDate, formatMoment, signatureText } from "./formatting.js";
-import type { Language, TranslateFn } from "./i18n";
+import type { Language, TranslateFn, TranslationKey } from "./i18n";
 import { ToneIcon, type Tone } from "./Icon";
 import {
   RESULT_INITIAL_COUNT,
@@ -8,14 +8,22 @@ import {
   nextVisibleResultCount,
   remainingResultCount,
 } from "./resultPagination.js";
-import { endText, engineRemark, gapAdvice, numbersText } from "./resultText.js";
+import {
+  endText,
+  engineRemark,
+  gapAdvice,
+  noteTexts,
+  numbersText,
+  placeRows,
+} from "./resultText.js";
 import {
   groupCoverageIssues,
   onlyHashesCompared,
   scanHeadline,
+  seenFiles,
   summarizeReport,
 } from "./scanHeadline.js";
-import { ShownName } from "./ShownName";
+import { ShownName, ShownPlace } from "./ShownName";
 import type { ScanHistoryState } from "./scanHistory";
 import {
   coverageClasses,
@@ -24,6 +32,7 @@ import {
   engineNameKeys,
   engineStatusKeys,
   type AgentErrorCode,
+  type ScanScope,
   type CoverageIssueCode,
   type DatabaseTrustMode,
   type ScanCommandResult,
@@ -99,13 +108,65 @@ export function CoverageTable({
   );
 }
 
+/** The places of a quick scan, and in words what was left out in each of them. */
+function PlaceTable({
+  language,
+  report,
+  t,
+}: {
+  language: Language;
+  report: ScanReport;
+  t: TranslateFn;
+}) {
+  const entries = report.entriesWithoutEffect ?? [];
+  return (
+    <section aria-labelledby="scan-places-title" className="report-part">
+      <h3 id="scan-places-title">{t("placesHeading")}</h3>
+      <table aria-labelledby="scan-places-title" className="place-table" data-testid="scan-places">
+        <thead>
+          <tr>
+            <th scope="col">{t("placeColumn")}</th>
+            <th className="count" scope="col">{t("placeSeen")}</th>
+            <th className="count" scope="col">{t("placeExamined")}</th>
+            <th scope="col">{t("placeLeft")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {placeRows(report, language, t).map(({ id, name, seen, examined, left }) => (
+            <tr data-place={id} key={id}>
+              <th scope="row">{name}</th>
+              <td className="count">{seen}</td>
+              <td className="count">{examined}</td>
+              <td>{left.length === 0 ? "–" : left.map((reason) => <span key={reason}>{reason}</span>)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="report-part__note">{t("quickNotLookedAt")}</p>
+      {entries.length > 0 && (
+        <details className="diagnostic-details" data-testid="entries-without-effect">
+          <summary>{t("withoutEffectHeading")}</summary>
+          <p className="report-part__note">{t("withoutEffectNote")}</p>
+          <ul className="entry-list">
+            {entries.map((entry) => (
+              <li key={entry}><code><ShownName>{entry}</ShownName></code></li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  );
+}
+
 /** What an end without a report means; each kind has its own words. */
 export function ScanEndNotice({
   errorCode,
+  scope,
   state,
   t,
 }: {
   errorCode: AgentErrorCode | null;
+  scope: ScanScope;
   state: ScanHistoryState;
   t: TranslateFn;
 }) {
@@ -113,7 +174,7 @@ export function ScanEndNotice({
   return (
     <div>
       <p className={quiet ? "inline-note" : "inline-error"} role="status">
-        {endText(state, errorCode, t)}
+        {endText(state, errorCode, t, scope)}
       </p>
       {errorCode && renderTechnicalError(errorCode, t)}
     </div>
@@ -125,6 +186,7 @@ export function ScanResultView({
   result,
   language,
   scannedAt,
+  scope,
   t,
 }: {
   /** Says when it was made and that the files may be others by now. */
@@ -132,6 +194,7 @@ export function ScanResultView({
   result: ScanCommandResult;
   /** Seconds since 1970. */
   scannedAt: number | null;
+  scope: ScanScope;
   language: Language;
   t: TranslateFn;
 }): ReactNode {
@@ -139,6 +202,7 @@ export function ScanResultView({
     return (
       <ScanEndNotice
         errorCode={result.errorCode}
+        scope={scope}
         state={result.state === "completed" ? "unreadable" : result.state}
         t={t}
       />
@@ -261,7 +325,22 @@ function CompletedScanReport({
   const signaturesBuiltAt = contentEngineReport?.signaturesBuiltAt ?? null;
   const signaturesUsed = reportSignatures(signaturesBuiltAt, scannedAt);
   const numbers = numbersText(report, language, t);
+  const notes = noteTexts(report, language, t);
   const remark = engineRemark(report, t);
+  const contentUnverified = report.coverageCounts.coverageUnverified > 0;
+  const verdictKey: TranslationKey =
+    headline.coverage !== "unverified"
+      ? headline.kind === "finding"
+        ? "verdictIncomplete"
+        : "verdictGapNotClean"
+      : contentUnverified
+        ? "verdictUnverified"
+        : headline.quick
+          ? "verdictQuick"
+          : // Every file on this computer was dealt with; only those in the cloud are left.
+            notes.length > 0
+            ? "verdictCloudLeft"
+            : "verdictUnverified";
   return (
     <div className="scan-result">
       {developmentDemoScan ? (
@@ -291,23 +370,30 @@ function CompletedScanReport({
               </span>
             </p>
           )}
-          {headline.kind === "no_files" ? (
+          {headline.kind === "quick_no_files" ? (
+            <p className="notice">
+              <ToneIcon tone="neutral" />
+              <span>
+                {numbers && <strong data-testid="scan-numbers">{numbers}</strong>}
+                {t("verdictQuick")}
+              </span>
+            </p>
+          ) : headline.kind === "no_files" ? (
             <p className="notice">
               <ToneIcon tone="neutral" />
               <span>{t("verdictNoFiles")}</span>
             </p>
-          ) : headline.coverage !== "no_known_gap" ? (
+          ) : headline.kind === "only_cloud" ? (
             <p className="notice">
               <ToneIcon tone="warning" />
+              <span>{t("verdictOnlyCloud")}</span>
+            </p>
+          ) : headline.coverage !== "no_known_gap" ? (
+            <p className="notice">
+              <ToneIcon tone={headline.kind === "quick" ? "neutral" : "warning"} />
               <span>
                 {numbers && <strong data-testid="scan-numbers">{numbers}</strong>}
-                {t(
-                  headline.coverage === "unverified"
-                    ? "verdictUnverified"
-                    : headline.kind === "finding"
-                      ? "verdictIncomplete"
-                      : "verdictGapNotClean",
-                )}
+                {t(verdictKey)}
               </span>
             </p>
           ) : (
@@ -321,9 +407,20 @@ function CompletedScanReport({
           )}
         </div>
       )}
+      {notes.length > 0 && (
+        <ul className="scan-notes" data-testid="scan-notes">
+          {notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      )}
       <div className="path-row">
         <span>{t("path")}</span>
-        <code><ShownName>{selectedPath ?? report.target}</ShownName></code>
+        <ShownPlace
+          scope={headline.quick ? "quick" : "place"}
+          selectedPath={selectedPath ?? report.target}
+          t={t}
+        />
       </div>
       {signaturesUsed && signaturesBuiltAt !== null && (
         <div className="path-row" data-testid="scan-signature-date">
@@ -336,6 +433,8 @@ function CompletedScanReport({
       )}
       {report.reportTruncated && <p className="inline-warning" role="status">{t("reportTruncated")}</p>}
 
+      {headline.quick && <PlaceTable language={language} report={report} t={t} />}
+
       <section aria-labelledby="scan-coverage-title" className="report-part">
         <h3 id="scan-coverage-title">{t("coverageHeading")}</h3>
         <p className="report-part__summary" data-testid="scan-coverage-summary">
@@ -343,7 +442,7 @@ function CompletedScanReport({
             examined: onlyHashesCompared(summarizeReport(report))
               ? "–"
               : report.coverageCounts.examined.toLocaleString(language),
-            total: report.filesSeen.toLocaleString(language),
+            total: `${seenFiles(summarizeReport(report)).toLocaleString(language)}${report.fileListComplete === false ? "+" : ""}`,
           })}
         </p>
         {gaps.length > 0 && (

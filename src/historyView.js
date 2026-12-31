@@ -1,5 +1,5 @@
 import { isHarmlessTest } from "./resultText.js";
-import { onlyHashesCompared } from "./scanHeadline.js";
+import { onlyHashesCompared, seenFiles } from "./scanHeadline.js";
 
 /**
  * What the history page and home make of the stored scans. Nothing here asks the program.
@@ -50,8 +50,10 @@ export function examinedText(entry, language) {
   if (entry.state !== "completed" || !entry.summary || onlyHashesCompared(entry.summary)) {
     return "–";
   }
-  const { examined, filesSeen } = entry.summary;
-  return `${examined.toLocaleString(language)} / ${filesSeen.toLocaleString(language)}`;
+  const { examined, fileListComplete } = entry.summary;
+  // There are more files than were listed.
+  const more = fileListComplete === false ? "+" : "";
+  return `${examined.toLocaleString(language)} / ${seenFiles(entry.summary).toLocaleString(language)}${more}`;
 }
 
 /**

@@ -8,9 +8,11 @@ mod dashboard;
 mod database_runtime;
 mod development_fixture;
 mod notices;
+mod remote_places;
 mod report_export;
 mod scan_history;
 mod signature_updates;
+mod usb_sticks;
 
 use agent_runtime::{
     AgentRuntime, AgentStateDto, AgentStatusDto, ScanStartResult, ScanStatusDto,
@@ -192,6 +194,7 @@ fn get_database_status(
 #[tauri::command]
 async fn pick_file_and_start_scan(
     app: tauri::AppHandle,
+    language: Option<String>,
     database_runtime: tauri::State<'_, DatabaseRuntime>,
     agent_runtime: tauri::State<'_, AgentRuntime>,
 ) -> Result<ScanStartResult, String> {
@@ -201,6 +204,9 @@ async fn pick_file_and_start_scan(
     let Some(selected_path) = pick_scan_file(app.clone()).await? else {
         return Ok(cancelled_scan_start());
     };
+    if !remote_places::may_scan(&app, &selected_path, language.as_deref()).await {
+        return Ok(cancelled_scan_start());
+    }
 
     let database_binding = agent_runtime.begin_database_update()?;
     let verified_agent =
@@ -216,6 +222,7 @@ async fn pick_file_and_start_scan(
 #[tauri::command]
 async fn pick_folder_and_start_scan(
     app: tauri::AppHandle,
+    language: Option<String>,
     database_runtime: tauri::State<'_, DatabaseRuntime>,
     agent_runtime: tauri::State<'_, AgentRuntime>,
 ) -> Result<ScanStartResult, String> {
@@ -225,6 +232,9 @@ async fn pick_folder_and_start_scan(
     let Some(selected_path) = pick_scan_folder(app.clone()).await? else {
         return Ok(cancelled_scan_start());
     };
+    if !remote_places::may_scan(&app, &selected_path, language.as_deref()).await {
+        return Ok(cancelled_scan_start());
+    }
 
     let database_binding = agent_runtime.begin_database_update()?;
     let verified_agent =
@@ -232,6 +242,52 @@ async fn pick_folder_and_start_scan(
     agent_runtime.start_scan_path_with_verified_agent_after_database_update(
         &app,
         selected_path,
+        database_binding,
+        verified_agent,
+    )
+}
+
+/// Takes nothing from the window: the Agent alone knows the places of a quick scan.
+#[tauri::command]
+async fn start_quick_scan(
+    app: tauri::AppHandle,
+    database_runtime: tauri::State<'_, DatabaseRuntime>,
+    agent_runtime: tauri::State<'_, AgentRuntime>,
+) -> Result<ScanStartResult, String> {
+    let database_binding = agent_runtime.begin_database_update()?;
+    let verified_agent =
+        ensure_general_scan_runtime_ready(&app, &database_runtime, &agent_runtime)?;
+    agent_runtime.start_quick_scan_with_verified_agent_after_database_update(
+        &app,
+        database_binding,
+        verified_agent,
+    )
+}
+
+/// `id` is one that `list_usb_sticks` gave; only a stick that is still plugged in is scanned.
+#[tauri::command]
+async fn scan_usb_stick(
+    app: tauri::AppHandle,
+    id: String,
+    language: Option<String>,
+    database_runtime: tauri::State<'_, DatabaseRuntime>,
+    agent_runtime: tauri::State<'_, AgentRuntime>,
+) -> Result<ScanStartResult, String> {
+    let Some(stick) = usb_sticks::present(&id) else {
+        // Known to the window, which has the words for it.
+        return Err("usb_stick_gone".to_owned());
+    };
+    let root = stick.root();
+    if !remote_places::may_scan(&app, &root, language.as_deref()).await {
+        return Ok(cancelled_scan_start());
+    }
+
+    let database_binding = agent_runtime.begin_database_update()?;
+    let verified_agent =
+        ensure_general_scan_runtime_ready(&app, &database_runtime, &agent_runtime)?;
+    agent_runtime.start_scan_path_with_verified_agent_after_database_update(
+        &app,
+        root,
         database_binding,
         verified_agent,
     )
@@ -463,6 +519,9 @@ pub fn run() {
             get_database_status,
             pick_file_and_start_scan,
             pick_folder_and_start_scan,
+            start_quick_scan,
+            scan_usb_stick,
+            usb_sticks::list_usb_sticks,
             get_scan_status,
             cancel_active_scan,
             pick_database_package_and_activate,

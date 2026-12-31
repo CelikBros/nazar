@@ -17,6 +17,7 @@
 - Ağdan indirilen her veri paketi ve metadata alanı.
 - Üçüncü taraf kuralları, hash'ler, sınıflandırmalar ve dosya türü etiketleri.
 - İşletim sisteminden gelen dosya ve ağ olayları.
+- Hızlı taramanın okuduğu her başlangıç kaydı, her kısayol ve her program yolu.
 - Harici tarama motorunun ve imza güncelleyicisinin her çıktı satırı ve çıkış kodu.
 - Güncelleyicinin indirdiği her imza dosyası, tarayıcı onu doğrulayana kadar.
 
@@ -39,6 +40,10 @@
 | İçeriğin ne Nazar'ın ne de motorun baktığı bir yere gizlenmesi | Windows'un değiştireceği adlar, NTFS veri akışları, ZIP girdileri arasındaki veri ve başka dosyaların içindeki arşivler eksik olarak bildirilir |
 | Dosyanın tarama sırasında değiştirilip boyut ve zamanının geri alınması | Motor çalışmasından sonra durum değişikliği zamanının (change time) ve dosya kimliğinin karşılaştırılması |
 | Kötü niyetli dosya adının motorun sonuç satırını taklit etmesi | Arşiv içindeki adlar hiç istenmez; satır ancak listedeki tek bir yolla tam eşleşirse geçerlidir; satır sonu içeren yollar motora verilmez; tanınmayan tek satır çalışmayı eksik yapar |
+| Başlangıç kaydının veya kısayolun hızlı taramayı tuzağa götürmesi | Komutlar yalnız okunur; hiç çalıştırılmaz, hiçbir kabuğa verilmez; ağ ve bulut sürücüsündeki dosyalar ve yalnız bulutta duranlar açılmaz; anlaşılmayan kayıt sonucu eksik yapar |
+| Başlangıç komutunun içinde parola bulunması | Rapor ve geçmiş kaydın adını yazar, komut satırını hiç yazmaz; günlük ikisini de yazmaz |
+| Programın zararsız bir ad altında gizlenmesi | Hızlı tarama, başka adlı dosyaları dışarıda bırakmadan önce ilk baytlarına bakar |
+| Kısmi taramanın tam sanılması | Hızlı tarama hiçbir zaman `unverified` düzeyinden iyi olmaz; rapor kapsamını taşır, masaüstü başka kapsamdaki raporu reddeder |
 | İmza güncellemesinin bozuk, yarım veya kesilmiş olması | Kopya üzerinde çalışma, tarayıcının kendisiyle doğrulama ve tek adımda geçiş; önceki kuşak saklanır |
 | Sunucunun eski veya eksik imza vermesi ya da güncelleyicinin yanlışlıkla başarı bildirmesi | Sürümlerin öncesiyle, sonrasıyla ve bugüne kadar etkin olmuş en yüksekle karşılaştırılması; yalnız beklenen dosyalar; tek başına çıkış kodu 0 kanıt değildir |
 | Güncelleyicinin değiştirilmesi, ele geçirilmesi veya çalışmayı sürdürmesi | Sabitlenmiş dosyalar, ayrıcalıksız süreç, iş nesnesi, bellek ve süre sınırı; Windows'ta Agent ile birlikte biter |

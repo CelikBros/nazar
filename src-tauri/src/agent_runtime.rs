@@ -1,10 +1,12 @@
 use nazar_ipc_client::{
     AgentClient, ClientError, RESPONSE_IDLE_TIMEOUT_MS, SCAN_OPERATION_TIMEOUT_MS,
+    SCAN_REPORT_GRACE_MS,
 };
 use nazar_protocol::{
     AgentResponse, ContentEngineHealth, ContentEngineState, END_WITH_INPUT_ARGUMENT, EngineId,
-    EngineStatus, ErrorCode, HealthResponse, MAX_SCAN_DURATION_MS, OverallCoverage,
-    ResponseEnvelope, ScanProgressResponse, ScanReportResponse, SignatureHealth,
+    EngineStatus, ErrorCode, HealthResponse, MAX_QUICK_SCAN_DURATION_MS, MAX_SCAN_DURATION_MS,
+    OverallCoverage, ResponseEnvelope, ScanProgressResponse, ScanReportResponse, ScanScope,
+    SignatureHealth,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -81,12 +83,49 @@ struct AgentProcess {
     instance: AgentInstance,
 }
 
+/// What a scan was asked to look at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ScanTarget {
+    /// One file, one folder or one drive.
+    Place(String),
+    /// The places that the Agent knows itself.
+    Quick,
+}
+
+impl ScanTarget {
+    /// The quick scan has none: nobody chose a place for it.
+    pub(crate) fn path(&self) -> Option<String> {
+        match self {
+            Self::Place(path) => Some(path.clone()),
+            Self::Quick => None,
+        }
+    }
+
+    pub(crate) fn scope(&self) -> ScanScope {
+        match self {
+            Self::Place(_) => ScanScope::Place,
+            Self::Quick => ScanScope::Quick,
+        }
+    }
+
+    fn max_duration_ms(&self) -> u64 {
+        match self {
+            Self::Place(_) => MAX_SCAN_DURATION_MS,
+            Self::Quick => MAX_QUICK_SCAN_DURATION_MS,
+        }
+    }
+}
+
 #[derive(Debug)]
 struct ScanJob {
-    selected_path: String,
+    target: ScanTarget,
     state: ScanJobState,
     progress: Option<ScanProgressResponse>,
+    /// The time that the Agent is given.
     scan_deadline: Instant,
+    /// Until then its report counts. The Agent has to end its work before the first deadline, but
+    /// a report that comes a moment later says more than that the time was over.
+    report_deadline: Instant,
     operation_deadline: Instant,
     agent_instance: Option<AgentInstance>,
     cancel_ipc_in_flight: u32,
@@ -101,6 +140,7 @@ struct ScanJob {
 #[derive(Debug, Clone, Copy)]
 struct ScanDeadlines {
     scan_deadline: Instant,
+    report_deadline: Instant,
     operation_deadline: Instant,
 }
 
@@ -223,11 +263,14 @@ impl AgentRecoveryBlock {
 }
 
 impl ScanDeadlines {
-    fn starting_now() -> Self {
+    fn starting_now(max_duration_ms: u64) -> Self {
+        /// What the client waits beyond the time that the Agent is given.
+        const TRANSPORT_GRACE_MS: u64 = SCAN_OPERATION_TIMEOUT_MS - MAX_SCAN_DURATION_MS;
         let now = Instant::now();
         Self {
-            scan_deadline: now + Duration::from_millis(MAX_SCAN_DURATION_MS),
-            operation_deadline: now + Duration::from_millis(SCAN_OPERATION_TIMEOUT_MS),
+            scan_deadline: now + Duration::from_millis(max_duration_ms),
+            report_deadline: now + Duration::from_millis(max_duration_ms + SCAN_REPORT_GRACE_MS),
+            operation_deadline: now + Duration::from_millis(max_duration_ms + TRANSPORT_GRACE_MS),
         }
     }
 }
@@ -592,6 +635,7 @@ pub enum AgentStateDto {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScanCommandResult {
     pub state: ScanCommandState,
+    /// Absent for a quick scan.
     pub selected_path: Option<String>,
     /// The Agent's report as it is. `overall_coverage` is the Agent's own judgement; the
     /// interface shows it and never computes a better one.
@@ -630,7 +674,9 @@ pub enum ScanStartState {
 #[serde(rename_all = "camelCase")]
 pub struct ScanStatusDto {
     pub scan_id: String,
-    pub selected_path: String,
+    pub scope: ScanScope,
+    /// Absent for a quick scan.
+    pub selected_path: Option<String>,
     pub state: ScanStatusState,
     pub progress: Option<ScanProgressResponse>,
     pub result: Option<ScanCommandResult>,
@@ -884,7 +930,7 @@ impl AgentRuntime {
         selected_path: PathBuf,
         database_update: DatabaseUpdateGuard,
     ) -> Result<ScanStartResult, String> {
-        self.start_scan_path_inner(app, selected_path, Some(database_update), None)
+        self.start_scan(app, place(selected_path)?, Some(database_update), None)
     }
 
     pub fn start_scan_path_with_verified_agent_after_database_update(
@@ -894,25 +940,35 @@ impl AgentRuntime {
         database_update: DatabaseUpdateGuard,
         verified_agent: VerifiedAgentScanBinding,
     ) -> Result<ScanStartResult, String> {
-        self.start_scan_path_inner(
+        self.start_scan(
             app,
-            selected_path,
+            place(selected_path)?,
             Some(database_update),
             Some(verified_agent),
         )
     }
 
-    fn start_scan_path_inner(
+    pub fn start_quick_scan_with_verified_agent_after_database_update(
         &self,
         app: &AppHandle,
-        selected_path: PathBuf,
+        database_update: DatabaseUpdateGuard,
+        verified_agent: VerifiedAgentScanBinding,
+    ) -> Result<ScanStartResult, String> {
+        self.start_scan(
+            app,
+            ScanTarget::Quick,
+            Some(database_update),
+            Some(verified_agent),
+        )
+    }
+
+    fn start_scan(
+        &self,
+        app: &AppHandle,
+        target: ScanTarget,
         database_update: Option<DatabaseUpdateGuard>,
         verified_agent: Option<VerifiedAgentScanBinding>,
     ) -> Result<ScanStartResult, String> {
-        let selected_path = selected_path
-            .into_os_string()
-            .into_string()
-            .map_err(|_| "selected path is not valid Unicode".to_owned())?;
         let scan_id = format!("ui-scan-{}", SCAN_COUNTER.fetch_add(1, Ordering::Relaxed));
         let (verified_binding, expected_identity) = match verified_agent {
             Some(verified) if verified.identity.is_complete_for_scan() => {
@@ -930,34 +986,31 @@ impl AgentRuntime {
 
         self.reserve_scan(
             scan_id.clone(),
-            selected_path.clone(),
+            target.clone(),
             database_update,
             expected_agent,
         )?;
-        let (scan_deadline, operation_deadline) = self
+        let scan_deadline = self
             .state
             .lock()
             .expect("Agent runtime lock poisoned")
             .scans
             .get(&scan_id)
-            .map(|job| (job.scan_deadline, job.operation_deadline))
+            .map(|job| job.scan_deadline)
             .ok_or_else(|| "scan is no longer available".to_owned())?;
 
         let (deadline_sender, deadline_receiver) = mpsc::channel();
         let deadline_state = Arc::clone(&self.state);
         let deadline_scan_id = scan_id.clone();
-        let deadline_selected_path = selected_path.clone();
+        let deadline_target = target.clone();
         let deadline_watchdog = thread::Builder::new()
             .name("nazar-scan-deadline".to_owned())
             .spawn(move || {
-                watch_scan_deadline(
+                watch_scan(
                     deadline_receiver,
                     deadline_state,
                     deadline_scan_id,
-                    deadline_selected_path,
-                    scan_deadline,
-                    operation_deadline,
-                    Duration::from_millis(RESPONSE_IDLE_TIMEOUT_MS),
+                    deadline_target,
                 );
             })
             .map_err(|error| {
@@ -1005,13 +1058,13 @@ impl AgentRuntime {
             return Ok(ScanStartResult {
                 state: ScanStartState::Started,
                 scan_id: Some(scan_id),
-                selected_path: Some(selected_path),
+                selected_path: target.path(),
             });
         }
 
         let state = Arc::clone(&self.state);
         let worker_scan_id = scan_id.clone();
-        let worker_selected_path = selected_path.clone();
+        let worker_target = target.clone();
         let worker_binding = binding.clone();
         let worker_deadline_sender = deadline_sender.clone();
         let worker_deadline_watchdog = Arc::clone(&deadline_watchdog);
@@ -1032,7 +1085,7 @@ impl AgentRuntime {
                         true
                     } else {
                         job.commit_terminal(ScanJobState::Finished(timed_out_scan_result(
-                            worker_selected_path.clone(),
+                            &worker_target,
                         )));
                         false
                     }
@@ -1052,12 +1105,10 @@ impl AgentRuntime {
                     let cancellation_scan_id = worker_scan_id.clone();
                     let cancellation_client = worker_binding.client.clone();
                     let cancellation_agent_instance = worker_binding.instance;
-                    worker_binding.client.scan_path_with_progress_for(
-                        worker_scan_id.clone(),
-                        worker_selected_path.clone(),
-                        // Too late: the Agent answers with its timeout.
-                        remaining_duration_millis(scan_deadline, Instant::now()).unwrap_or(1),
-                        signature_generation,
+                    // Too late: the Agent answers with its timeout.
+                    let time_left =
+                        remaining_duration_millis(scan_deadline, Instant::now()).unwrap_or(1);
+                    let on_progress =
                         move |progress| {
                             let _ = progress_deadline_sender
                                 .send(ScanDeadlineEvent::Progress(Instant::now()));
@@ -1105,8 +1156,24 @@ impl AgentRuntime {
                                     }
                                 }
                             }
-                        },
-                    )
+                        };
+                    match &worker_target {
+                        ScanTarget::Place(path) => {
+                            worker_binding.client.scan_path_with_progress_for(
+                                worker_scan_id.clone(),
+                                path.clone(),
+                                time_left,
+                                signature_generation,
+                                on_progress,
+                            )
+                        }
+                        ScanTarget::Quick => worker_binding.client.scan_quick_with_progress_for(
+                            worker_scan_id.clone(),
+                            time_left,
+                            signature_generation,
+                            on_progress,
+                        ),
+                    }
                 };
                 let (outcome, expected_identity) =
                     scan_with_present_signatures(expected_identity, scan, |expected| {
@@ -1141,12 +1208,12 @@ impl AgentRuntime {
                 let resolution = match outcome {
                     Ok(response) => resolve_agent_scan_response(
                         response,
-                        worker_selected_path.clone(),
+                        &worker_target,
                         expected_identity.as_ref(),
                     ),
                     Err(ClientError::OperationTimedOut) => ScanWorkerResolution {
                         next_state: ScanJobState::Finished(timed_out_scan_result(
-                            worker_selected_path,
+                            &worker_target,
                         )),
                         stop_bound_agent: true,
                         stop_message: Some(
@@ -1190,18 +1257,18 @@ impl AgentRuntime {
         Ok(ScanStartResult {
             state: ScanStartState::Started,
             scan_id: Some(scan_id),
-            selected_path: Some(selected_path),
+            selected_path: target.path(),
         })
     }
 
     fn reserve_scan(
         &self,
         scan_id: String,
-        selected_path: String,
+        target: ScanTarget,
         mut database_update: Option<DatabaseUpdateGuard>,
         expected_agent: Option<AgentInstance>,
     ) -> Result<(), String> {
-        let deadlines = ScanDeadlines::starting_now();
+        let deadlines = ScanDeadlines::starting_now(target.max_duration_ms());
         {
             let mut state = self.state.lock().expect("Agent runtime lock poisoned");
             let finishing_database_update = database_update.as_ref().is_some_and(|guard| {
@@ -1232,14 +1299,15 @@ impl AgentRuntime {
             let history = self
                 .history
                 .as_ref()
-                .and_then(|history| history.begin(selected_path.clone(), expected_agent.is_none()));
+                .and_then(|history| history.begin(&target, expected_agent.is_none()));
             state.scans.insert(
                 scan_id.clone(),
                 ScanJob {
-                    selected_path: selected_path.clone(),
+                    target,
                     state: ScanJobState::Queued,
                     progress: None,
                     scan_deadline: deadlines.scan_deadline,
+                    report_deadline: deadlines.report_deadline,
                     operation_deadline: deadlines.operation_deadline,
                     agent_instance: expected_agent,
                     cancel_ipc_in_flight: 0,
@@ -1511,7 +1579,7 @@ impl ScanJob {
             ScanJobState::CancellationPendingRegistration | ScanJobState::CancellationRequested
         );
         self.state = if cancellation_has_precedence {
-            ScanJobState::Finished(cancelled_scan_result(self.selected_path.clone()))
+            ScanJobState::Finished(cancelled_scan_result(&self.target))
         } else {
             candidate
         };
@@ -1568,14 +1636,7 @@ impl ScanJob {
 
     fn request_cancellation(&mut self) -> CancellationDecision {
         if matches!(&self.state, ScanJobState::Queued) {
-            self.commit_terminal(ScanJobState::Finished(ScanCommandResult {
-                state: ScanCommandState::CancelledByUser,
-                selected_path: Some(self.selected_path.clone()),
-                report: None,
-                error_code: Some(ErrorCode::ScanCancelled),
-                database_trust_mode: None,
-                development_fixture: false,
-            }));
+            self.commit_terminal(ScanJobState::Finished(cancelled_scan_result(&self.target)));
             CancellationDecision::CompleteLocally
         } else if matches!(&self.state, ScanJobState::Starting) {
             self.state = ScanJobState::CancellationPendingRegistration;
@@ -1625,7 +1686,8 @@ impl ScanJob {
         };
         ScanStatusDto {
             scan_id: scan_id.to_owned(),
-            selected_path: self.selected_path.clone(),
+            scope: self.target.scope(),
+            selected_path: self.target.path(),
             state,
             progress: self.progress.clone(),
             history: match &self.history {
@@ -1691,17 +1753,23 @@ fn signatures_after_the_check(
 
 fn scan_command_result(
     response: nazar_protocol::ResponseEnvelope,
-    selected_path: String,
+    target: &ScanTarget,
     expected_identity: Option<&VerifiedScanIdentity>,
 ) -> Result<ScanCommandResult, String> {
     match response.response {
         AgentResponse::ScanCompleted(report) => {
+            if report.scope != target.scope() {
+                return Err(
+                    "the Agent answered with the report of another kind of scan / Agent başka türden bir taramanın raporuyla yanıt verdi"
+                        .to_owned(),
+                );
+            }
             if let Some(expected) = expected_identity {
                 expected.check_report(&report)?;
             }
             Ok(ScanCommandResult {
                 state: ScanCommandState::Completed,
-                selected_path: Some(selected_path),
+                selected_path: target.path(),
                 report: Some(Box::new(report)),
                 error_code: None,
                 database_trust_mode: Some(database_trust_mode()),
@@ -1712,7 +1780,7 @@ fn scan_command_result(
         AgentResponse::Error(error) if error.code == ErrorCode::ScanCancelled => {
             Ok(ScanCommandResult {
                 state: ScanCommandState::CancelledByUser,
-                selected_path: Some(selected_path),
+                selected_path: target.path(),
                 report: None,
                 error_code: Some(error.code),
                 database_trust_mode: None,
@@ -1722,7 +1790,7 @@ fn scan_command_result(
         AgentResponse::Error(error) if error.code == ErrorCode::ScanTimedOut => {
             Ok(ScanCommandResult {
                 state: ScanCommandState::TimedOut,
-                selected_path: Some(selected_path),
+                selected_path: target.path(),
                 report: None,
                 error_code: Some(error.code),
                 database_trust_mode: None,
@@ -1731,7 +1799,7 @@ fn scan_command_result(
         }
         AgentResponse::Error(error) => Ok(ScanCommandResult {
             state: ScanCommandState::AgentRejected,
-            selected_path: Some(selected_path),
+            selected_path: target.path(),
             report: None,
             error_code: Some(error.code),
             database_trust_mode: None,
@@ -1739,7 +1807,7 @@ fn scan_command_result(
         }),
         _ => Ok(ScanCommandResult {
             state: ScanCommandState::AgentRejected,
-            selected_path: Some(selected_path),
+            selected_path: target.path(),
             report: None,
             error_code: Some(ErrorCode::ScanFailed),
             database_trust_mode: None,
@@ -1750,10 +1818,10 @@ fn scan_command_result(
 
 fn resolve_agent_scan_response(
     response: nazar_protocol::ResponseEnvelope,
-    selected_path: String,
+    target: &ScanTarget,
     expected_identity: Option<&VerifiedScanIdentity>,
 ) -> ScanWorkerResolution {
-    match scan_command_result(response, selected_path, expected_identity) {
+    match scan_command_result(response, target, expected_identity) {
         Ok(result) => ScanWorkerResolution {
             next_state: ScanJobState::Finished(result),
             stop_bound_agent: false,
@@ -1770,10 +1838,10 @@ fn resolve_agent_scan_response(
     }
 }
 
-fn timed_out_scan_result(selected_path: String) -> ScanCommandResult {
+fn timed_out_scan_result(target: &ScanTarget) -> ScanCommandResult {
     ScanCommandResult {
         state: ScanCommandState::TimedOut,
-        selected_path: Some(selected_path),
+        selected_path: target.path(),
         report: None,
         error_code: Some(ErrorCode::ScanTimedOut),
         database_trust_mode: None,
@@ -1791,16 +1859,14 @@ enum ScanDeadlineEvent {
 fn mark_scan_semantic_timeout(
     state: &Arc<Mutex<RuntimeState>>,
     scan_id: &str,
-    selected_path: &str,
+    target: &ScanTarget,
 ) {
     let mut state = state.lock().expect("Agent runtime lock poisoned");
     let Some(job) = state.scans.get_mut(scan_id) else {
         return;
     };
     let owns_agent_operation = job.operation_dispatched && job.agent_instance.is_some();
-    let committed = job.commit_terminal(ScanJobState::Finished(timed_out_scan_result(
-        selected_path.to_owned(),
-    )));
+    let committed = job.commit_terminal(ScanJobState::Finished(timed_out_scan_result(target)));
     if committed && owns_agent_operation {
         job.operation_closeout_pending = true;
     }
@@ -1827,11 +1893,38 @@ fn claim_scan_agent_stop(state: &mut RuntimeState, scan_id: &str) -> Option<Agen
     process
 }
 
+/// Watches a reserved scan with the deadlines it was given: its report counts until the second one.
+fn watch_scan(
+    receiver: mpsc::Receiver<ScanDeadlineEvent>,
+    state: Arc<Mutex<RuntimeState>>,
+    scan_id: String,
+    target: ScanTarget,
+) {
+    let deadlines = state
+        .lock()
+        .expect("Agent runtime lock poisoned")
+        .scans
+        .get(&scan_id)
+        .map(|job| (job.report_deadline, job.operation_deadline));
+    let Some((report_deadline, operation_deadline)) = deadlines else {
+        return;
+    };
+    watch_scan_deadline(
+        receiver,
+        state,
+        scan_id,
+        target,
+        report_deadline,
+        operation_deadline,
+        Duration::from_millis(RESPONSE_IDLE_TIMEOUT_MS),
+    );
+}
+
 fn watch_scan_deadline(
     receiver: mpsc::Receiver<ScanDeadlineEvent>,
     state: Arc<Mutex<RuntimeState>>,
     scan_id: String,
-    selected_path: String,
+    target: ScanTarget,
     semantic_deadline: Instant,
     operation_deadline: Instant,
     idle_timeout: Duration,
@@ -1870,12 +1963,12 @@ fn watch_scan_deadline(
                     match receiver.try_recv() {
                         Ok(event) => event,
                         Err(mpsc::TryRecvError::Empty) if semantic_is_next => {
-                            mark_scan_semantic_timeout(&state, &scan_id, &selected_path);
+                            mark_scan_semantic_timeout(&state, &scan_id, &target);
                             semantic_expired = true;
                             continue;
                         }
                         Err(mpsc::TryRecvError::Empty) => {
-                            expire_scan_and_stop_agent(&state, &scan_id, &selected_path);
+                            expire_scan_and_stop_agent(&state, &scan_id, &target);
                             return;
                         }
                         Err(mpsc::TryRecvError::Disconnected) => {
@@ -1904,12 +1997,12 @@ fn watch_scan_deadline(
                 let missed_operation = sent_at >= operation_deadline;
                 let missed_idle = idle_deadline.is_some_and(|deadline| sent_at >= deadline);
                 if missed_operation || missed_idle {
-                    expire_scan_and_stop_agent(&state, &scan_id, &selected_path);
+                    expire_scan_and_stop_agent(&state, &scan_id, &target);
                     return;
                 }
                 idle_deadline = sent_at.checked_add(idle_timeout);
                 if sent_at >= semantic_deadline {
-                    mark_scan_semantic_timeout(&state, &scan_id, &selected_path);
+                    mark_scan_semantic_timeout(&state, &scan_id, &target);
                     semantic_expired = true;
                 }
             }
@@ -1917,9 +2010,9 @@ fn watch_scan_deadline(
                 if sent_at >= operation_deadline
                     || idle_deadline.is_some_and(|deadline| sent_at >= deadline)
                 {
-                    expire_scan_and_stop_agent(&state, &scan_id, &selected_path);
+                    expire_scan_and_stop_agent(&state, &scan_id, &target);
                 } else if sent_at >= semantic_deadline {
-                    mark_scan_semantic_timeout(&state, &scan_id, &selected_path);
+                    mark_scan_semantic_timeout(&state, &scan_id, &target);
                 }
                 return;
             }
@@ -1930,7 +2023,7 @@ fn watch_scan_deadline(
 fn expire_scan_and_stop_agent(
     state: &Arc<Mutex<RuntimeState>>,
     scan_id: &str,
-    selected_path: &str,
+    target: &ScanTarget,
 ) {
     let expired_process = {
         let mut state = state.lock().expect("Agent runtime lock poisoned");
@@ -1938,9 +2031,7 @@ fn expire_scan_and_stop_agent(
             return;
         };
         let was_dispatched = job.operation_dispatched;
-        job.commit_terminal(ScanJobState::Finished(timed_out_scan_result(
-            selected_path.to_owned(),
-        )));
+        job.commit_terminal(ScanJobState::Finished(timed_out_scan_result(target)));
         if was_dispatched {
             claim_scan_agent_stop(&mut state, scan_id)
         } else {
@@ -1995,8 +2086,8 @@ fn fail_closed_cancel_after_ipc_error(
         let mut state = state.lock().expect("Agent runtime lock poisoned");
         if let Some(job) = state.scans.get_mut(scan_id) {
             job.finish_cancel_ipc();
-            let selected_path = job.selected_path.clone();
-            job.commit_terminal(ScanJobState::Finished(cancelled_scan_result(selected_path)));
+            let result = cancelled_scan_result(&job.target);
+            job.commit_terminal(ScanJobState::Finished(result));
         }
         let process = begin_agent_stop(&mut state, expected_instance);
         let recovery_error = if process.is_none() {
@@ -2040,15 +2131,23 @@ fn fail_closed_cancel_after_ipc_error(
     }
 }
 
-fn cancelled_scan_result(selected_path: String) -> ScanCommandResult {
+fn cancelled_scan_result(target: &ScanTarget) -> ScanCommandResult {
     ScanCommandResult {
         state: ScanCommandState::CancelledByUser,
-        selected_path: Some(selected_path),
+        selected_path: target.path(),
         report: None,
         error_code: Some(ErrorCode::ScanCancelled),
         database_trust_mode: None,
         development_fixture: false,
     }
+}
+
+fn place(selected_path: PathBuf) -> Result<ScanTarget, String> {
+    selected_path
+        .into_os_string()
+        .into_string()
+        .map(ScanTarget::Place)
+        .map_err(|_| "selected path is not valid Unicode".to_owned())
 }
 
 impl AgentStatusDto {
@@ -2318,19 +2417,19 @@ mod tests {
         AgentSpawnError, AgentStateDto, AgentStatusDto, CONTENT_ENGINE_SETTINGS,
         CancellationDecision, ClientError, RuntimeState, SIGNATURE_STORE_SETTING, ScanCommandState,
         ScanDeadlineEvent, ScanDeadlines, ScanJob, ScanJobState, ScanStartState, ScanStatusState,
-        VerifiedDatabaseIdentity, VerifiedScanIdentity, cancelled_scan_result,
+        ScanTarget, VerifiedDatabaseIdentity, VerifiedScanIdentity, cancelled_scan_result,
         cancelled_scan_start, content_engine_environment, expire_scan_and_stop_agent,
         fail_closed_cancel_after_ipc_error, finish_agent_stop, record_spawn_failure,
         remaining_duration_millis, resolve_agent_scan_response, scan_command_result,
         scan_with_present_signatures, settle_scan_worker_outcome, signatures_after_the_check,
-        timed_out_scan_result, watch_scan_deadline,
+        timed_out_scan_result, watch_scan, watch_scan_deadline,
     };
     use nazar_protocol::{
         ActionPolicy, AgentResponse, ContentEngineHealth, ContentEngineIdentity,
         ContentEngineState, CoverageCounts, CoverageIssueCode, CoverageIssueResponse,
         CoverageSource, EngineId, EngineReport, EngineStatus, ErrorCode, ErrorResponse,
         FindingResponse, HealthResponse, MAX_SCAN_DURATION_MS, OverallCoverage, PROTOCOL_VERSION,
-        ResponseEnvelope, ScanReportResponse, SignatureHealth, SignatureSourceResponse,
+        ResponseEnvelope, ScanReportResponse, ScanScope, SignatureHealth, SignatureSourceResponse,
         SignatureUpdates,
     };
     use std::{
@@ -2344,14 +2443,20 @@ mod tests {
         time::{Duration, Instant},
     };
 
+    fn chosen(path: &str) -> ScanTarget {
+        ScanTarget::Place(path.to_owned())
+    }
+
     fn scan_job(selected_path: &str, state: ScanJobState) -> ScanJob {
-        let deadlines = ScanDeadlines::starting_now();
+        let target = chosen(selected_path);
+        let deadlines = ScanDeadlines::starting_now(target.max_duration_ms());
         let operation_dispatched = !matches!(&state, ScanJobState::Queued);
         ScanJob {
-            selected_path: selected_path.to_owned(),
+            target,
             state,
             progress: None,
             scan_deadline: deadlines.scan_deadline,
+            report_deadline: deadlines.report_deadline,
             operation_deadline: deadlines.operation_deadline,
             agent_instance: None,
             cancel_ipc_in_flight: 0,
@@ -2471,6 +2576,11 @@ mod tests {
             overall_coverage: OverallCoverage::Unverified,
             findings: Vec::new(),
             coverage_issues: Vec::new(),
+            scan_notes: Vec::new(),
+            file_list_complete: true,
+            scope: ScanScope::Place,
+            places: Vec::new(),
+            entries_without_effect: Vec::new(),
             actions: Vec::new(),
             action_policy: ActionPolicy::ReportOnly,
             report_truncated: false,
@@ -2490,7 +2600,7 @@ mod tests {
         let identity = verified_scan_identity();
         let result = scan_command_result(
             completed_response("scan-identity", matching_scan_report()),
-            "C:\\fixture.txt".to_owned(),
+            &chosen("C:\\fixture.txt"),
             Some(&identity),
         )
         .expect("matching database identity should be accepted");
@@ -2537,7 +2647,7 @@ mod tests {
             report.overall_coverage = coverage;
             let result = scan_command_result(
                 completed_response("scan-mapping", report.clone()),
-                "C:\\fixture.txt".to_owned(),
+                &chosen("C:\\fixture.txt"),
                 Some(&verified_scan_identity()),
             )
             .expect("report should be accepted");
@@ -2782,7 +2892,7 @@ mod tests {
             );
             resolve_agent_scan_response(
                 outcome.expect("an answer"),
-                "C:\\fixture.txt".to_owned(),
+                &chosen("C:\\fixture.txt"),
                 identity.as_ref(),
             )
         };
@@ -2930,7 +3040,7 @@ mod tests {
         ] {
             let resolution = resolve_agent_scan_response(
                 completed_response(case, report),
-                "C:\\fixture.txt".to_owned(),
+                &chosen("C:\\fixture.txt"),
                 Some(&expected),
             );
             assert!(resolution.stop_bound_agent, "{case}");
@@ -3039,7 +3149,7 @@ mod tests {
         ] {
             let error = scan_command_result(
                 completed_response(case, report),
-                "C:\\fixture.txt".to_owned(),
+                &chosen("C:\\fixture.txt"),
                 Some(&expected),
             )
             .expect_err(case);
@@ -3058,7 +3168,7 @@ mod tests {
                     code: ErrorCode::ScanCancelled,
                 }),
             },
-            "C:\\fixture.txt".to_owned(),
+            &chosen("C:\\fixture.txt"),
             Some(&expected),
         )
         .expect("a cancellation response has no report identity to compare");
@@ -3068,7 +3178,7 @@ mod tests {
         unbound_report.database_version = Some("development-demo".to_owned());
         let unbound = scan_command_result(
             completed_response("scan-development-demo", unbound_report),
-            "C:\\fixture.txt".to_owned(),
+            &chosen("C:\\fixture.txt"),
             None,
         )
         .expect("the pinned development fixture has no general-scan identity token");
@@ -3103,7 +3213,7 @@ mod tests {
         report.database_release_sequence = Some(8);
         let resolution = resolve_agent_scan_response(
             completed_response("ui-scan-db-mismatch", report),
-            "C:\\fixture.txt".to_owned(),
+            &chosen("C:\\fixture.txt"),
             Some(&expected),
         );
         assert!(resolution.stop_bound_agent);
@@ -3167,7 +3277,7 @@ mod tests {
         report.signature_count += 1;
         let resolution = resolve_agent_scan_response(
             completed_response("ui-scan-late-mismatch", report),
-            "C:\\fixture.txt".to_owned(),
+            &chosen("C:\\fixture.txt"),
             Some(&expected),
         );
 
@@ -3293,7 +3403,7 @@ mod tests {
                     code: ErrorCode::ScanTimedOut,
                 }),
             },
-            "C:\\fixture.txt".to_owned(),
+            &chosen("C:\\fixture.txt"),
             None,
         )
         .expect("Agent error responses do not carry a completed report identity");
@@ -3310,7 +3420,7 @@ mod tests {
 
     #[test]
     fn transport_timeout_uses_the_same_fail_closed_result_boundary() {
-        let result = timed_out_scan_result("C:\\slow-target.bin".to_owned());
+        let result = timed_out_scan_result(&chosen("C:\\slow-target.bin"));
         assert_eq!(result.state, ScanCommandState::TimedOut);
         assert_eq!(result.error_code, Some(ErrorCode::ScanTimedOut));
         assert_eq!(result.selected_path.as_deref(), Some("C:\\slow-target.bin"));
@@ -3330,7 +3440,7 @@ mod tests {
                 scan_job("C:\\slow-target.bin", ScanJobState::Running),
             );
 
-        expire_scan_and_stop_agent(&state, "ui-scan-watchdog", "C:\\slow-target.bin");
+        expire_scan_and_stop_agent(&state, "ui-scan-watchdog", &chosen("C:\\slow-target.bin"));
 
         let state = state.lock().expect("runtime state should be available");
         let status = state
@@ -3354,7 +3464,7 @@ mod tests {
                 scan_job("C:\\slow-target.bin", ScanJobState::CancellationRequested),
             );
 
-        expire_scan_and_stop_agent(&state, "ui-scan-cancelling", "C:\\slow-target.bin");
+        expire_scan_and_stop_agent(&state, "ui-scan-cancelling", &chosen("C:\\slow-target.bin"));
 
         let state = state.lock().expect("runtime state should be available");
         assert_eq!(
@@ -3378,9 +3488,9 @@ mod tests {
         );
         assert!(matches!(job.state, ScanJobState::CancellationRequested));
         assert!(
-            job.commit_terminal(ScanJobState::Finished(timed_out_scan_result(
-                "C:\\slow-target.bin".to_owned(),
-            )))
+            job.commit_terminal(ScanJobState::Finished(timed_out_scan_result(&chosen(
+                "C:\\slow-target.bin"
+            ),)))
         );
         assert_eq!(
             job.status("ui-scan-cancel-timeout").state,
@@ -3478,7 +3588,7 @@ mod tests {
         let runtime = AgentRuntime::default();
         let mut job = scan_job(
             "C:\\fixture.txt",
-            ScanJobState::Finished(cancelled_scan_result("C:\\fixture.txt".to_owned())),
+            ScanJobState::Finished(cancelled_scan_result(&chosen("C:\\fixture.txt"))),
         );
         job.begin_cancel_ipc();
         runtime
@@ -3492,7 +3602,7 @@ mod tests {
             runtime
                 .reserve_scan(
                     "ui-scan-too-early".to_owned(),
-                    "C:\\next.txt".to_owned(),
+                    chosen("C:\\next.txt"),
                     None,
                     None,
                 )
@@ -3510,7 +3620,7 @@ mod tests {
         runtime
             .reserve_scan(
                 "ui-scan-after-cancel".to_owned(),
-                "C:\\next.txt".to_owned(),
+                chosen("C:\\next.txt"),
                 None,
                 None,
             )
@@ -3573,7 +3683,7 @@ mod tests {
         };
         let mut job = scan_job(
             "C:\\fixture.txt",
-            ScanJobState::Finished(timed_out_scan_result("C:\\fixture.txt".to_owned())),
+            ScanJobState::Finished(timed_out_scan_result(&chosen("C:\\fixture.txt"))),
         );
         job.agent_instance = Some(instance);
         job.operation_closeout_pending = true;
@@ -3634,7 +3744,7 @@ mod tests {
             receiver,
             Arc::clone(&state),
             "ui-scan-events".to_owned(),
-            "C:\\fixture.txt".to_owned(),
+            chosen("C:\\fixture.txt"),
             started + Duration::from_secs(1),
             started + Duration::from_secs(2),
             Duration::from_millis(10),
@@ -3685,7 +3795,7 @@ mod tests {
             receiver,
             Arc::clone(&state),
             "ui-scan-late-consumer".to_owned(),
-            "C:\\fixture.txt".to_owned(),
+            chosen("C:\\fixture.txt"),
             semantic_deadline,
             semantic_deadline + Duration::from_secs(5),
             Duration::from_millis(10),
@@ -3702,6 +3812,43 @@ mod tests {
                 .state,
             ScanStatusState::Running
         );
+    }
+
+    #[test]
+    fn a_report_that_comes_a_moment_after_the_limit_of_the_agent_still_counts() {
+        let state_after = |late: Duration| {
+            let state = Arc::new(Mutex::new(RuntimeState::default()));
+            let mut job = scan_job("C:\\fixture.txt", ScanJobState::Running);
+            // As when the scan began so long ago that the Agent's own limit has just passed.
+            let grace = job.report_deadline - job.scan_deadline;
+            job.scan_deadline = Instant::now() - Duration::from_secs(1);
+            job.report_deadline = job.scan_deadline + grace;
+            job.operation_deadline = job.report_deadline + Duration::from_secs(5);
+            let completed_at = job.scan_deadline + late;
+            let mut scans = state.lock().expect("runtime state should be available");
+            scans.scans.insert("ui-scan-late-report".to_owned(), job);
+            drop(scans);
+            let (sender, receiver) = mpsc::channel();
+            sender
+                .send(ScanDeadlineEvent::Completed(completed_at))
+                .expect("completion event should be queued");
+
+            watch_scan(
+                receiver,
+                Arc::clone(&state),
+                "ui-scan-late-report".to_owned(),
+                chosen("C:\\fixture.txt"),
+            );
+            let state = state.lock().expect("runtime state should be available");
+            state.scans["ui-scan-late-report"]
+                .status("ui-scan-late-report")
+                .state
+        };
+        // Still running: the worker is free to hand over its report.
+        let running = state_after(Duration::from_millis(500));
+        assert_eq!(running, ScanStatusState::Running);
+        let too_late = Duration::from_millis(super::SCAN_REPORT_GRACE_MS);
+        assert_eq!(state_after(too_late), ScanStatusState::TimedOut);
     }
 
     #[test]
@@ -3738,7 +3885,7 @@ mod tests {
             receiver,
             Arc::clone(&state),
             "ui-scan-semantic-boundary".to_owned(),
-            "C:\\fixture.txt".to_owned(),
+            chosen("C:\\fixture.txt"),
             semantic_deadline,
             semantic_deadline + Duration::from_secs(5),
             Duration::from_millis(10),
@@ -3827,7 +3974,7 @@ mod tests {
             receiver,
             Arc::clone(&state),
             "ui-scan-closeout-progress".to_owned(),
-            "C:\\fixture.txt".to_owned(),
+            chosen("C:\\fixture.txt"),
             semantic_deadline,
             operation_deadline,
             Duration::from_millis(10),
@@ -3900,7 +4047,7 @@ mod tests {
             receiver,
             Arc::clone(&state),
             "ui-scan-operation-boundary".to_owned(),
-            "C:\\fixture.txt".to_owned(),
+            chosen("C:\\fixture.txt"),
             operation_deadline - Duration::from_secs(1),
             operation_deadline,
             Duration::from_secs(10),
@@ -3951,7 +4098,7 @@ mod tests {
             receiver,
             Arc::clone(&state),
             "ui-scan-not-dispatched".to_owned(),
-            "C:\\fixture.txt".to_owned(),
+            chosen("C:\\fixture.txt"),
             operation_deadline - Duration::from_secs(1),
             operation_deadline,
             Duration::from_secs(10),
@@ -4002,7 +4149,7 @@ mod tests {
             receiver,
             Arc::clone(&state),
             "ui-scan-late-completion".to_owned(),
-            "C:\\fixture.txt".to_owned(),
+            chosen("C:\\fixture.txt"),
             started + Duration::from_secs(1),
             started + Duration::from_secs(2),
             Duration::from_millis(10),
@@ -4039,7 +4186,7 @@ mod tests {
             receiver,
             Arc::clone(&state),
             "ui-scan-disconnected".to_owned(),
-            "C:\\fixture.txt".to_owned(),
+            chosen("C:\\fixture.txt"),
             Instant::now() + Duration::from_secs(1),
             Instant::now() + Duration::from_secs(2),
             Duration::from_millis(10),
@@ -4085,7 +4232,7 @@ mod tests {
             });
         }
 
-        expire_scan_and_stop_agent(&state, "ui-scan-generation", "C:\\fixture.txt");
+        expire_scan_and_stop_agent(&state, "ui-scan-generation", &chosen("C:\\fixture.txt"));
 
         let runtime = state.lock().expect("runtime state should be available");
         assert!(!terminated.load(Ordering::SeqCst));
@@ -4120,7 +4267,7 @@ mod tests {
             });
         }
 
-        expire_scan_and_stop_agent(&state, "ui-scan-stop", "C:\\fixture.txt");
+        expire_scan_and_stop_agent(&state, "ui-scan-stop", &chosen("C:\\fixture.txt"));
 
         let runtime = state.lock().expect("runtime state should be available");
         assert!(terminated.load(Ordering::SeqCst));
@@ -4157,7 +4304,7 @@ mod tests {
             });
         }
 
-        expire_scan_and_stop_agent(&state, "ui-scan-kill-failure", "C:\\fixture.txt");
+        expire_scan_and_stop_agent(&state, "ui-scan-kill-failure", &chosen("C:\\fixture.txt"));
 
         let runtime = state.lock().expect("runtime state should be available");
         assert!(terminated.load(Ordering::SeqCst));
@@ -4223,9 +4370,51 @@ mod tests {
     }
 
     #[test]
+    fn a_quick_scan_is_given_its_own_shorter_time() {
+        let deadlines = ScanDeadlines::starting_now(ScanTarget::Quick.max_duration_ms());
+        let given = deadlines
+            .scan_deadline
+            .saturating_duration_since(Instant::now());
+        assert!(given <= Duration::from_secs(600) && given > Duration::from_secs(590));
+        assert_eq!(
+            deadlines
+                .operation_deadline
+                .duration_since(deadlines.scan_deadline),
+            Duration::from_secs(30)
+        );
+    }
+
+    #[test]
+    fn a_quick_scan_names_no_place_and_only_its_own_kind_of_report_counts() {
+        let status = |target| {
+            let mut job = scan_job("C:\\fixture.txt", ScanJobState::Running);
+            job.target = target;
+            let status = job.status("ui-scan-kind");
+            (status.scope, status.selected_path)
+        };
+        assert_eq!(status(ScanTarget::Quick), (ScanScope::Quick, None));
+        assert_eq!(
+            status(chosen("C:\\fixture.txt")),
+            (ScanScope::Place, Some("C:\\fixture.txt".to_owned()))
+        );
+
+        let answer = |scope, target: &ScanTarget| {
+            let mut report = matching_scan_report();
+            report.scope = scope;
+            scan_command_result(completed_response("ui-scan-kind", report), target, None)
+        };
+        let quick = answer(ScanScope::Quick, &ScanTarget::Quick).unwrap();
+        assert_eq!(quick.selected_path, None);
+        assert_eq!(quick.report.unwrap().scope, ScanScope::Quick);
+        // The report of a folder for a quick scan, and the other way round.
+        assert!(answer(ScanScope::Place, &ScanTarget::Quick).is_err());
+        assert!(answer(ScanScope::Quick, &chosen("C:\\fixture.txt")).is_err());
+    }
+
+    #[test]
     fn reservation_deadlines_share_one_end_to_end_origin() {
         let before = Instant::now();
-        let deadlines = ScanDeadlines::starting_now();
+        let deadlines = ScanDeadlines::starting_now(MAX_SCAN_DURATION_MS);
         let after = Instant::now();
 
         assert!(deadlines.scan_deadline >= before + Duration::from_millis(MAX_SCAN_DURATION_MS));
@@ -4236,6 +4425,14 @@ mod tests {
                 .duration_since(deadlines.scan_deadline),
             Duration::from_millis(super::SCAN_OPERATION_TIMEOUT_MS - MAX_SCAN_DURATION_MS)
         );
+        // A report at the limit that the Agent was given is not thrown away.
+        assert_eq!(
+            deadlines
+                .report_deadline
+                .duration_since(deadlines.scan_deadline),
+            Duration::from_millis(super::SCAN_REPORT_GRACE_MS)
+        );
+        assert!(deadlines.report_deadline < deadlines.operation_deadline);
     }
 
     #[test]
@@ -4278,9 +4475,9 @@ mod tests {
             None
         );
         assert!(!job.operation_dispatched);
-        job.commit_terminal(ScanJobState::Finished(timed_out_scan_result(
-            "C:\\fixture.txt".to_owned(),
-        )));
+        job.commit_terminal(ScanJobState::Finished(timed_out_scan_result(&chosen(
+            "C:\\fixture.txt",
+        ))));
         {
             let mut state = runtime
                 .state
@@ -4307,7 +4504,7 @@ mod tests {
             receiver,
             Arc::clone(&runtime.state),
             "ui-scan-expired-before-dispatch".to_owned(),
-            "C:\\fixture.txt".to_owned(),
+            chosen("C:\\fixture.txt"),
             semantic_deadline,
             semantic_deadline + Duration::from_secs(5),
             Duration::from_secs(10),
@@ -4331,7 +4528,7 @@ mod tests {
         runtime
             .reserve_scan(
                 "ui-scan-after-expired-budget".to_owned(),
-                "C:\\next.txt".to_owned(),
+                chosen("C:\\next.txt"),
                 None,
                 None,
             )
@@ -4418,6 +4615,7 @@ mod tests {
         let should_forward = job.record_progress(nazar_protocol::ScanProgressResponse {
             scan_id: "ui-scan-starting".to_owned(),
             target: "C:\\fixture.txt".to_owned(),
+            place: None,
             current_path: None,
             files_seen: 0,
             files_scanned: 0,
@@ -4477,7 +4675,7 @@ mod tests {
         runtime
             .reserve_scan(
                 "ui-scan-after-update".to_owned(),
-                "C:\\fixture.txt".to_owned(),
+                chosen("C:\\fixture.txt"),
                 Some(guard),
                 None,
             )
@@ -4521,7 +4719,7 @@ mod tests {
         runtime
             .reserve_scan(
                 "ui-scan-verified-generation".to_owned(),
-                "C:\\fixture.txt".to_owned(),
+                chosen("C:\\fixture.txt"),
                 Some(guard),
                 Some(verified_instance),
             )
@@ -4570,7 +4768,7 @@ mod tests {
             runtime
                 .reserve_scan(
                     "ui-scan-stale-generation".to_owned(),
-                    "C:\\fixture.txt".to_owned(),
+                    chosen("C:\\fixture.txt"),
                     Some(guard),
                     Some(verified_instance),
                 )
@@ -4640,7 +4838,7 @@ mod tests {
             second_runtime
                 .reserve_scan(
                     "ui-scan-foreign".to_owned(),
-                    "C:\\fixture.txt".to_owned(),
+                    chosen("C:\\fixture.txt"),
                     Some(guard),
                     None,
                 )
@@ -4749,7 +4947,7 @@ mod tests {
                 instance: AGENT,
             });
             runtime
-                .reserve_scan(ID.to_owned(), PATH.to_owned(), None, Some(AGENT))
+                .reserve_scan(ID.to_owned(), chosen(PATH), None, Some(AGENT))
                 .unwrap();
             set_state(&runtime, ScanJobState::Running);
             runtime
@@ -4790,7 +4988,7 @@ mod tests {
                         request_id: ID.to_owned(),
                         response,
                     },
-                    PATH.to_owned(),
+                    &chosen(PATH),
                     Some(&verified_scan_identity()),
                 )
                 .next_state
@@ -4843,12 +5041,16 @@ mod tests {
                 ),
                 (
                     "watchdog",
-                    Box::new(|runtime| expire_scan_and_stop_agent(&runtime.state, ID, PATH)),
+                    Box::new(|runtime| {
+                        expire_scan_and_stop_agent(&runtime.state, ID, &chosen(PATH))
+                    }),
                     ScanHistoryState::TimedOut,
                 ),
                 (
                     "watchdog before the Agent has closed the scan",
-                    Box::new(|runtime| mark_scan_semantic_timeout(&runtime.state, ID, PATH)),
+                    Box::new(|runtime| {
+                        mark_scan_semantic_timeout(&runtime.state, ID, &chosen(PATH))
+                    }),
                     ScanHistoryState::TimedOut,
                 ),
                 (
@@ -4895,7 +5097,7 @@ mod tests {
                     &runtime,
                     ScanJobState::Finished(told(ScanCommandState::Completed)),
                 );
-                expire_scan_and_stop_agent(&runtime.state, ID, PATH);
+                expire_scan_and_stop_agent(&runtime.state, ID, &chosen(PATH));
                 history.settle(Duration::from_secs(60));
                 let later = runtime.scan_status(ID).unwrap();
                 assert_eq!(later.state, status.state, "{case}");
@@ -4910,12 +5112,12 @@ mod tests {
                 let history = folder.window();
                 let runtime = AgentRuntime::with_history(history.clone());
                 runtime
-                    .reserve_scan(ID.to_owned(), PATH.to_owned(), None, None)
+                    .reserve_scan(ID.to_owned(), chosen(PATH), None, None)
                     .unwrap();
                 if completed {
                     let result = scan_command_result(
                         completed_response(ID, matching_scan_report()),
-                        PATH.to_owned(),
+                        &chosen(PATH),
                         None,
                     )
                     .unwrap();
@@ -4940,7 +5142,7 @@ mod tests {
             let history = folder.window();
             let runtime = AgentRuntime::with_history(history.clone());
             runtime
-                .reserve_scan(ID.to_owned(), PATH.to_owned(), None, None)
+                .reserve_scan(ID.to_owned(), chosen(PATH), None, None)
                 .unwrap();
             runtime.remove_failed_scan(ID, "no Agent".to_owned());
             history.settle(Duration::from_secs(60));
@@ -4951,7 +5153,7 @@ mod tests {
             let runtime = running_scan(&history);
             assert!(
                 runtime
-                    .reserve_scan("second".to_owned(), PATH.to_owned(), None, None)
+                    .reserve_scan("second".to_owned(), chosen(PATH), None, None)
                     .is_err()
             );
             history.settle(Duration::from_secs(60));

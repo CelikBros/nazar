@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Write};
 use thiserror::Error;
 
-pub const PROTOCOL_VERSION: u16 = 7;
+pub const PROTOCOL_VERSION: u16 = 8;
 /// First argument of an Agent that ends as soon as its standard input does. The desktop alone
 /// holds the other end, so this happens when the desktop ends in any way.
 pub const END_WITH_INPUT_ARGUMENT: &str = "--end-with-input";
@@ -11,6 +11,7 @@ pub const MAX_REQUEST_ID_BYTES: usize = 64;
 pub const SESSION_TOKEN_HEX_BYTES: usize = 64;
 pub const MAX_PATH_BYTES: usize = 32_768;
 pub const MAX_SCAN_DURATION_MS: u64 = 15 * 60 * 1_000;
+pub const MAX_QUICK_SCAN_DURATION_MS: u64 = 10 * 60 * 1_000;
 /// `main`, `daily` and `bytecode`.
 pub const MAX_SIGNATURE_DATABASES: usize = 3;
 
@@ -28,6 +29,8 @@ pub struct RequestEnvelope {
 pub enum AgentRequest {
     Health,
     ScanPath(ScanPathRequest),
+    /// Names no place: the Agent alone decides where a quick scan looks.
+    ScanQuick(ScanQuickRequest),
     CancelScan(CancelScanRequest),
     StartSignatureUpdate(StartSignatureUpdateRequest),
     CancelSignatureUpdate,
@@ -41,6 +44,16 @@ pub struct ScanPathRequest {
     pub max_duration_ms: u64,
     /// The signature generation that health named. The Agent uses exactly this one or answers
     /// `signature_generation_gone`. Without it the scan takes what is active at its start.
+    pub expected_signature_generation: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanQuickRequest {
+    pub scan_id: String,
+    /// At most [`MAX_QUICK_SCAN_DURATION_MS`].
+    pub max_duration_ms: u64,
+    /// As in [`ScanPathRequest`].
     pub expected_signature_generation: Option<u64>,
 }
 
@@ -97,7 +110,11 @@ pub struct SignatureUpdateCancellationResponse {
 #[serde(rename_all = "camelCase")]
 pub struct ScanProgressResponse {
     pub scan_id: String,
+    /// Empty in a quick scan.
     pub target: String,
+    /// Where a quick scan is at the moment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<QuickPlace>,
     pub current_path: Option<String>,
     pub files_seen: u64,
     pub files_scanned: u64,
@@ -354,7 +371,18 @@ pub struct SignatureSourceResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanReportResponse {
+    /// Empty in a quick scan.
     pub target: String,
+    /// A client that shows a quick scan has to say so.
+    #[serde(default, skip_serializing_if = "ScanScope::is_place")]
+    pub scope: ScanScope,
+    /// What a quick scan did in each of its places, in their order. Their classes add up to
+    /// `coverage_counts`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<QuickPlaceReport>,
+    /// The names of the entries that are counted as `without_effect`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries_without_effect: Vec<String>,
     pub database_version: Option<String>,
     pub database_release_sequence: Option<u64>,
     pub database_package_sha256: Option<String>,
@@ -367,6 +395,14 @@ pub struct ScanReportResponse {
     pub overall_coverage: OverallCoverage,
     pub findings: Vec<FindingResponse>,
     pub coverage_issues: Vec<CoverageIssueResponse>,
+    /// What is true of the whole scan and of no single path; every code at most once. A client that
+    /// does not know a code must not show the scan as better than `incomplete`.
+    #[serde(default)]
+    pub scan_notes: Vec<ScanNoteResponse>,
+    /// Whether every local file of the target is in `files_seen`. A list that a limit ended early
+    /// says nothing about how many more there are.
+    #[serde(default = "complete")]
+    pub file_list_complete: bool,
     /// Always empty while `action_policy` is `report_only`.
     pub actions: Vec<ActionResponse>,
     pub action_policy: ActionPolicy,
@@ -436,6 +472,102 @@ pub struct CoverageIssueResponse {
     pub code: CoverageIssueCode,
 }
 
+fn is_zero(count: &u64) -> bool {
+    *count == 0
+}
+
+fn complete() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanScope {
+    /// The file or folder that a person chose, with everything in it.
+    #[default]
+    Place,
+    /// Where harmful programs usually arrive or start, and of that only what the report says. Never
+    /// `no_known_gap`. Services, scheduled tasks, memory and loaded libraries have no part in it.
+    Quick,
+}
+
+impl ScanScope {
+    fn is_place(&self) -> bool {
+        *self == Self::Place
+    }
+}
+
+/// In the order of the examination. A file that belongs to two of them counts in the first.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum QuickPlace {
+    Downloads,
+    /// What starts with the system.
+    Startup,
+    Desktop,
+    /// The person's folder for temporary files.
+    Temporary,
+    /// The files of the programs that are running.
+    Programs,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickPlaceReport {
+    pub place: QuickPlace,
+    /// The files here that the scan meant to examine, per class.
+    pub counts: CoverageCounts,
+    /// Of `counts.not_examined`: the time was not enough for them.
+    pub not_reached: u64,
+    /// Of `counts.not_examined`: too large for a quick scan.
+    pub too_large: u64,
+    /// Beside `counts`: left alone because they are of a kind that carries or starts nothing.
+    pub other_kind: u64,
+    /// Beside `counts`: left alone because they lie only at a cloud provider.
+    pub cloud_only: u64,
+    /// Entries of the startup that start nothing: they are empty, or the file that they name does not
+    /// exist. No gap, because there is nothing to examine.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub without_effect: u64,
+    /// `false` when the place, or a part of it, could not be looked through. There can be more
+    /// files than are counted here.
+    pub complete: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanNoteResponse {
+    pub code: ScanNoteCode,
+    pub count: u64,
+}
+
+/// The cloud codes, `other_kind` and `unseen_programs` make a scan `unverified` at best, every
+/// other one makes it `incomplete`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanNoteCode {
+    /// Files whose content lies only at a cloud provider. They were left alone, so that nothing is
+    /// downloaded, and are not in `files_seen`.
+    CloudOnlyFiles,
+    /// The same for folders; nobody knows how many files they hold.
+    CloudOnlyFolders,
+    /// The time ran out. Counts the files in `files_seen` that were not examined because of it.
+    TimeLimit,
+    /// The list of files reached its limit. Counts the files that were listed by then.
+    FileLimit,
+    /// The content engine failed and was given up. Counts the files it did not get any more.
+    EngineStopped,
+    /// The signatures were not the same during the whole scan. Counts the files whose examination
+    /// is not accepted because of it.
+    SignaturesChanged,
+    /// Files that a quick scan left out because of their kind. They are not in `files_seen`.
+    OtherKind,
+    /// Files that a quick scan left out because of their size.
+    TooLarge,
+    /// Running programs whose file the system did not show.
+    UnseenPrograms,
+}
+
 /// Who noticed the gap: Nazar itself or an engine.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -457,6 +589,12 @@ pub enum CoverageIssueCode {
     FileUnavailable,
     LinkOrReparsePointSkipped,
     MetadataUnavailable,
+    /// It lies on a network or cloud drive, which a quick scan does not open.
+    NetworkPlace,
+    /// Something that starts with the system leads to no file. The path names the entry.
+    StartupEntryWithoutFile,
+    /// The same, but it cannot be told what it starts.
+    StartupEntryUnclear,
     UnsupportedFileType,
     // Structure of containers.
     DamagedArchive,
@@ -510,6 +648,8 @@ pub enum ErrorCode {
     ScanFailed,
     ScanLimitExceeded,
     ScanTimedOut,
+    /// There is no quick scan on this operating system.
+    QuickScanUnavailable,
     /// The expected signature generation is not there any more; health names the present one.
     SignatureGenerationGone,
     SignatureUpdateNotAgreed,
@@ -608,8 +748,9 @@ mod tests {
         ContentEngineState, CoverageCounts, CoverageIssueCode, CoverageIssueResponse,
         CoverageSource, EngineId, EngineReport, EngineStatus, ErrorCode, ErrorResponse,
         FindingResponse, HealthResponse, MAX_FRAME_BYTES, MAX_SCAN_DURATION_MS, OverallCoverage,
-        PROTOCOL_VERSION, ProtocolError, RequestEnvelope, ResponseEnvelope, ScanPathRequest,
-        ScanProgressResponse, ScanReportResponse, SignatureActivity, SignatureDatabaseName,
+        PROTOCOL_VERSION, ProtocolError, QuickPlace, QuickPlaceReport, RequestEnvelope,
+        ResponseEnvelope, ScanNoteCode, ScanNoteResponse, ScanPathRequest, ScanProgressResponse,
+        ScanQuickRequest, ScanReportResponse, ScanScope, SignatureActivity, SignatureDatabaseName,
         SignatureDatabaseResponse, SignatureFailureCode, SignatureFailureResponse, SignatureHealth,
         SignatureSourceResponse, SignatureUpdates, decode_request, read_frame, write_frame,
     };
@@ -699,13 +840,14 @@ mod tests {
     }
 
     #[test]
-    fn progress_and_completed_responses_preserve_the_v7_scan_contract() {
+    fn progress_and_completed_responses_preserve_the_v8_scan_contract() {
         let response = ResponseEnvelope {
             protocol_version: PROTOCOL_VERSION,
             request_id: "scan-1".to_owned(),
             response: AgentResponse::ScanProgress(ScanProgressResponse {
                 scan_id: "scan-1".to_owned(),
                 target: "C:\\fixture".to_owned(),
+                place: None,
                 current_path: Some("C:\\fixture\\file.bin".to_owned()),
                 files_seen: 4,
                 files_scanned: 3,
@@ -735,6 +877,7 @@ mod tests {
             r#""source":"nazar","code":"zip64_entry""#,
             r#""coverageCounts":{"examined":1,"structureVerified":0,"#,
             r#""overallCoverage":"incomplete""#,
+            r#""scanNotes":[{"code":"time_limit","count":3}],"fileListComplete":false"#,
             r#""actions":[],"actionPolicy":"report_only""#,
         ] {
             assert!(json.contains(expected), "{expected} is missing in {json}");
@@ -742,6 +885,75 @@ mod tests {
         let decoded: ResponseEnvelope =
             serde_json::from_slice(&bytes).expect("completed response should decode");
         assert_eq!(decoded, completed);
+
+        // Reports that were stored before these fields existed.
+        let older = json.replace(
+            r#""scanNotes":[{"code":"time_limit","count":3}],"fileListComplete":false,"#,
+            "",
+        );
+        assert_ne!(older, json);
+        let decoded: ResponseEnvelope = serde_json::from_str(&older).expect("should decode");
+        assert!(matches!(
+            decoded.response,
+            AgentResponse::ScanCompleted(report)
+                if report.scan_notes.is_empty() && report.file_list_complete
+        ));
+    }
+
+    #[test]
+    fn a_quick_scan_names_no_place_in_its_request_and_all_of_them_in_its_report() {
+        let request = RequestEnvelope {
+            request: AgentRequest::ScanQuick(ScanQuickRequest {
+                scan_id: "scan-1".to_owned(),
+                max_duration_ms: 600_000,
+                expected_signature_generation: None,
+            }),
+            ..health_request()
+        };
+        let json = serde_json::to_string(&request).expect("should serialize");
+        assert!(json.contains(
+            r#""request":{"type":"scan_quick","payload":{"scanId":"scan-1","maxDurationMs":600000,"expectedSignatureGeneration":null}}"#
+        ));
+        assert_eq!(decode_request(json.as_bytes()).expect("decode"), request);
+
+        let mut response = completed_response(0);
+        let json = serde_json::to_string(&response).expect("should serialize");
+        // A report without these fields is about a place that a person chose.
+        assert!(!json.contains("scope") && !json.contains("places"));
+
+        let AgentResponse::ScanCompleted(report) = &mut response.response else {
+            unreachable!()
+        };
+        report.scope = ScanScope::Quick;
+        report.places = vec![QuickPlaceReport {
+            place: QuickPlace::Startup,
+            counts: report.coverage_counts,
+            not_reached: 1,
+            too_large: 0,
+            other_kind: 4,
+            cloud_only: 2,
+            without_effect: 0,
+            complete: false,
+        }];
+        let json = serde_json::to_string(&response).expect("should serialize");
+        for expected in [
+            r#""scope":"quick","places":[{"place":"startup","counts":{"examined":1,"#,
+            r#""notReached":1,"tooLarge":0,"otherKind":4,"cloudOnly":2,"complete":false}]"#,
+        ] {
+            assert!(json.contains(expected), "{expected} is missing in {json}");
+        }
+        let decoded: ResponseEnvelope = serde_json::from_str(&json).expect("should decode");
+        assert_eq!(decoded, response);
+
+        let AgentResponse::ScanCompleted(report) = &mut response.response else {
+            unreachable!()
+        };
+        report.places[0].without_effect = 1;
+        report.entries_without_effect = vec![r"HKCU\Run\a".to_owned()];
+        let json = serde_json::to_string(&response).expect("should serialize");
+        assert!(json.contains(r#""cloudOnly":2,"withoutEffect":1,"complete":false}],"entriesWithoutEffect":["HKCU\\Run\\a"]"#));
+        let decoded: ResponseEnvelope = serde_json::from_str(&json).expect("should decode");
+        assert_eq!(decoded, response);
     }
 
     #[test]
@@ -803,7 +1015,7 @@ mod tests {
         let decode = |request: &str| {
             decode_request(
                 format!(
-                    r#"{{"protocolVersion":7,"requestId":"a","sessionToken":"b","request":{request}}}"#
+                    r#"{{"protocolVersion":8,"requestId":"a","sessionToken":"b","request":{request}}}"#
                 )
                 .as_bytes(),
             )
@@ -852,6 +1064,9 @@ mod tests {
             request_id: "scan-1".to_owned(),
             response: AgentResponse::ScanCompleted(ScanReportResponse {
                 target: "C:\\fixture".to_owned(),
+                scope: ScanScope::Place,
+                places: Vec::new(),
+                entries_without_effect: Vec::new(),
                 database_version: Some("fixture-1".to_owned()),
                 database_release_sequence: Some(7),
                 database_package_sha256: Some("ab".repeat(32)),
@@ -889,6 +1104,11 @@ mod tests {
                     source: CoverageSource::Nazar,
                     code: CoverageIssueCode::Zip64Entry,
                 }],
+                scan_notes: vec![ScanNoteResponse {
+                    code: ScanNoteCode::TimeLimit,
+                    count: 3,
+                }],
+                file_list_complete: false,
                 actions: Vec::new(),
                 action_policy: ActionPolicy::ReportOnly,
                 report_truncated: false,

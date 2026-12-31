@@ -4,9 +4,10 @@ use interprocess::{
 };
 use nazar_protocol::{
     AgentRequest, AgentResponse, CancelScanRequest, MAX_FRAME_BYTES, MAX_PATH_BYTES,
-    MAX_REQUEST_ID_BYTES, MAX_SCAN_DURATION_MS, MAX_SIGNATURE_DATABASES, PROTOCOL_VERSION,
-    ProtocolError, RequestEnvelope, ResponseEnvelope, SESSION_TOKEN_HEX_BYTES, ScanPathRequest,
-    ScanProgressResponse, StartSignatureUpdateRequest,
+    MAX_QUICK_SCAN_DURATION_MS, MAX_REQUEST_ID_BYTES, MAX_SCAN_DURATION_MS,
+    MAX_SIGNATURE_DATABASES, PROTOCOL_VERSION, ProtocolError, RequestEnvelope, ResponseEnvelope,
+    SESSION_TOKEN_HEX_BYTES, ScanPathRequest, ScanProgressResponse, ScanQuickRequest,
+    StartSignatureUpdateRequest,
 };
 #[cfg(any(unix, test))]
 use std::io::Write;
@@ -24,7 +25,11 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 pub const RESPONSE_IDLE_TIMEOUT_MS: u64 = 10_000;
 const RESPONSE_IDLE_TIMEOUT: Duration = Duration::from_millis(RESPONSE_IDLE_TIMEOUT_MS);
 const CONTROL_OPERATION_TIMEOUT: Duration = Duration::from_secs(3);
-const SCAN_TRANSPORT_GRACE_MS: u64 = 5_000;
+/// How long after the limit of a scan its report still counts. The Agent ends the work earlier and
+/// writes the report in time; this is for a disk or a network that keeps it waiting.
+/// Tarama sınırından sonra raporun ne kadar süre daha geçerli sayılacağı, milisaniye cinsinden.
+pub const SCAN_REPORT_GRACE_MS: u64 = 25_000;
+const SCAN_TRANSPORT_GRACE_MS: u64 = SCAN_REPORT_GRACE_MS + 5_000;
 /// Default full-scan transport deadline, in milliseconds.
 /// Varsayılan tam tarama taşıma süre sınırı, milisaniye cinsinden.
 pub const SCAN_OPERATION_TIMEOUT_MS: u64 = MAX_SCAN_DURATION_MS + SCAN_TRANSPORT_GRACE_MS;
@@ -66,8 +71,12 @@ impl Default for ClientTimeouts {
 impl ClientTimeouts {
     fn operation_timeout(self, request: &AgentRequest) -> Duration {
         match request {
-            AgentRequest::ScanPath(scan) => Duration::from_millis(scan.max_duration_ms)
-                .saturating_add(self.scan_transport_grace),
+            AgentRequest::ScanPath(ScanPathRequest {
+                max_duration_ms, ..
+            })
+            | AgentRequest::ScanQuick(ScanQuickRequest {
+                max_duration_ms, ..
+            }) => Duration::from_millis(*max_duration_ms).saturating_add(self.scan_transport_grace),
             AgentRequest::Health
             | AgentRequest::CancelScan(_)
             | AgentRequest::StartSignatureUpdate(_)
@@ -173,6 +182,33 @@ impl AgentClient {
             AgentRequest::ScanPath(ScanPathRequest {
                 scan_id,
                 path,
+                max_duration_ms,
+                expected_signature_generation,
+            }),
+            progress,
+        )
+    }
+
+    /// Has the Agent look at the places it knows itself. The rest is as in
+    /// [`Self::scan_path_with_progress_for`].
+    pub fn scan_quick_with_progress_for<F>(
+        &self,
+        scan_id: String,
+        max_duration_ms: u64,
+        expected_signature_generation: Option<u64>,
+        progress: F,
+    ) -> Result<ResponseEnvelope, ClientError>
+    where
+        F: FnMut(ScanProgressResponse),
+    {
+        validate_identifier(&scan_id)?;
+        if max_duration_ms == 0 || max_duration_ms > MAX_QUICK_SCAN_DURATION_MS {
+            return Err(ClientError::InvalidScanDuration);
+        }
+        self.request_with_progress(
+            "scan",
+            AgentRequest::ScanQuick(ScanQuickRequest {
+                scan_id,
                 max_duration_ms,
                 expected_signature_generation,
             }),
@@ -766,7 +802,10 @@ impl ExpectedResponse {
     fn from_request(request: &AgentRequest) -> Self {
         match request {
             AgentRequest::Health => Self::Health,
-            AgentRequest::ScanPath(scan) => Self::Scan(scan.scan_id.clone()),
+            AgentRequest::ScanPath(ScanPathRequest { scan_id, .. })
+            | AgentRequest::ScanQuick(ScanQuickRequest { scan_id, .. }) => {
+                Self::Scan(scan_id.clone())
+            }
             AgentRequest::CancelScan(cancel) => Self::Cancellation(cancel.scan_id.clone()),
             AgentRequest::StartSignatureUpdate(_) => Self::UpdateStart,
             AgentRequest::CancelSignatureUpdate => Self::UpdateCancellation,
@@ -921,10 +960,11 @@ mod tests {
     };
     use nazar_protocol::{
         AgentRequest, AgentResponse, ContentEngineHealth, ContentEngineState, ErrorCode,
-        ErrorResponse, HealthResponse, MAX_SCAN_DURATION_MS, MAX_SIGNATURE_DATABASES,
-        PROTOCOL_VERSION, ResponseEnvelope, ScanPathRequest, ScanProgressResponse,
-        SignatureDatabaseName, SignatureDatabaseResponse, SignatureHealth,
-        SignatureUpdateStartedResponse, SignatureUpdates, decode_request, read_frame, write_frame,
+        ErrorResponse, HealthResponse, MAX_QUICK_SCAN_DURATION_MS, MAX_SCAN_DURATION_MS,
+        MAX_SIGNATURE_DATABASES, PROTOCOL_VERSION, ResponseEnvelope, ScanPathRequest,
+        ScanProgressResponse, ScanQuickRequest, SignatureDatabaseName, SignatureDatabaseResponse,
+        SignatureHealth, SignatureUpdateStartedResponse, SignatureUpdates, decode_request,
+        read_frame, write_frame,
     };
     use std::collections::VecDeque;
     use std::io::{self, BufReader, Read, Write};
@@ -1140,7 +1180,33 @@ mod tests {
 
         assert_eq!(
             ClientTimeouts::default().operation_timeout(&request),
-            Duration::from_millis(6_234)
+            Duration::from_millis(31_234)
+        );
+    }
+
+    #[test]
+    fn a_quick_scan_has_a_shorter_limit_and_the_same_transport_grace() {
+        let client = AgentClient::new("nazar-test-1".to_owned(), TOKEN.to_owned(), None)
+            .expect("client should be valid");
+        for too_much in [0, MAX_QUICK_SCAN_DURATION_MS + 1, MAX_SCAN_DURATION_MS] {
+            assert!(matches!(
+                client.scan_quick_with_progress_for("scan-1".to_owned(), too_much, None, |_| {}),
+                Err(ClientError::InvalidScanDuration)
+            ));
+        }
+        assert!(matches!(
+            client.scan_quick_with_progress_for("bad/id".to_owned(), 1_000, None, |_| {}),
+            Err(ClientError::InvalidIdentifier)
+        ));
+
+        let request = AgentRequest::ScanQuick(ScanQuickRequest {
+            scan_id: "scan-1".to_owned(),
+            max_duration_ms: MAX_QUICK_SCAN_DURATION_MS,
+            expected_signature_generation: None,
+        });
+        assert_eq!(
+            ClientTimeouts::default().operation_timeout(&request),
+            Duration::from_secs(630)
         );
     }
 
@@ -1236,6 +1302,7 @@ mod tests {
             response: AgentResponse::ScanProgress(ScanProgressResponse {
                 scan_id: "other-scan".to_owned(),
                 target: "fixture.bin".to_owned(),
+                place: None,
                 current_path: Some("fixture.bin".to_owned()),
                 files_seen: 1,
                 files_scanned: 0,

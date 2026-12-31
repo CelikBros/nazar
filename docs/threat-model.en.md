@@ -17,6 +17,7 @@
 - Every data package and metadata field downloaded from the network.
 - Third-party rules, hashes, classifications, and file-type labels.
 - File and network events received from the operating system.
+- Every startup entry of the registry, every shortcut, and every program path that a quick scan reads.
 - Every output line and exit code of an external scan engine and of the signature updater.
 - Every signature file the updater has downloaded, until the scanner has verified it.
 
@@ -39,6 +40,10 @@
 | Content hides where neither Nazar nor the engine looks | Names that Windows would change, NTFS data streams, data between ZIP entries, and archives inside other files are reported as gaps |
 | A file is exchanged during the scan and its size and time are restored | Comparison of the change time and file identity after the engine run |
 | A hostile file name forges a result line of the engine | Names inside archives are never requested; a line counts only if it matches exactly one listed path; paths with line breaks are not handed over; one unknown line makes the run incomplete |
+| A startup entry or shortcut leads the quick scan to a trap | Commands are only read, never run and never given to a shell; files on network and cloud drives and files that lie only in the cloud are not opened; what is not understood makes the result incomplete |
+| A startup command holds a password | The report and the history name the entry, never its command line; the log names neither |
+| A program hides behind a harmless name | The quick scan looks at the first bytes of files with other names before it leaves them out |
+| A partial scan is taken for a full one | A quick scan is never better than `unverified`; the report carries its scope, and the desktop refuses a report of another scope |
 | A signature update is damaged, cut short, or interrupted | Work on a copy, verification by the scanner itself, and a switch in one step; the previous generation is kept |
 | A server delivers older or incomplete signatures, or the updater claims success wrongly | Versions compared before and after and with the highest ever active; only the expected files; exit code 0 alone proves nothing |
 | The updater is replaced, taken over, or runs on | Pinned files, no privileges, Job object, memory and time limits; on Windows it ends with the Agent |

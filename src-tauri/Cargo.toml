@@ -28,6 +28,7 @@ ed25519-dalek.workspace = true
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+nazar-core = { path = "../crates/nazar-core" }
 nazar-ipc-client = { path = "../crates/nazar-ipc-client" }
 nazar-protocol = { path = "../crates/nazar-protocol" }
 nazar-threat-db = { path = "../crates/nazar-threat-db" }
@@ -39,3 +40,10 @@ tauri-plugin-shell = "2"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# Lists the USB sticks; the other crates use it already.
+windows-sys = { version = "0.61", features = [
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+] }

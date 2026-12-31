@@ -1,4 +1,11 @@
-import type { DatabaseTrustMode, EngineStatus, OverallCoverage, ScanCommandResult } from "./scanReport";
+import type {
+  DatabaseTrustMode,
+  EngineStatus,
+  OverallCoverage,
+  ScanCommandResult,
+  ScanNote,
+  ScanScope,
+} from "./scanReport";
 
 /**
  * What the desktop answers about earlier scans. Times are seconds since 1970; errors arrive as a
@@ -27,8 +34,10 @@ export type ScanHistoryState =
 
 /** The part of a report that is enough to judge it the way the whole report is judged. */
 export type ScanSummary = {
+  scope: ScanScope;
   filesSeen: number;
   examined: number;
+  coverageUnverified: number;
   overallCoverage: OverallCoverage;
   coverageIssueCount: number;
   findingCount: number;
@@ -36,6 +45,8 @@ export type ScanSummary = {
   reportTruncated: boolean;
   /** Of the content engine; `null` when the report names none. */
   contentEngineStatus: EngineStatus | null;
+  scanNotes: ScanNote[];
+  fileListComplete: boolean;
 };
 
 export type ScanHistoryEntry = {
@@ -43,6 +54,8 @@ export type ScanHistoryEntry = {
   state: ScanHistoryState;
   startedAt: number | null;
   endedAt: number | null;
+  scope: ScanScope;
+  /** `null` for a quick scan. */
   selectedPath: string | null;
   /** Of the desktop that made the scan. */
   programVersion: string | null;

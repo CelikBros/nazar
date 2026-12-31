@@ -34,10 +34,11 @@ does not mean "I examined all of it".
 The engine receives an explicit list of files, never a directory. Code outside the adapter
 knows only the `ScanEngine` trait, so that an engine can be replaced.
 
-Each scan starts one scanner process, which ends with the scan; a short start before it only
-asks for the version. No daemon is used. On Windows the ClamAV daemon offers only a loopback
+The scanner process ends with its work; a short start before it only asks for the version. A small
+scan needs one process, a large one is examined [in parts](#parts-and-limits-of-a-scan) with one
+process each. No daemon is used. On Windows the ClamAV daemon offers only a loopback
 TCP socket without authentication; in stage 1 another process was able to have it scan a path
-and to shut it down. The price is that every scan loads the signatures again.
+and to shut it down. The price is that every process loads the signatures again.
 
 The Agent records size, modification time, change time, and file identity while it hashes a file
 and compares them after the engine has finished. The change time also shows a file whose size and
@@ -51,6 +52,100 @@ entry with such a name is not opened and such a folder is not entered; both are 
 
 A subfolder that cannot be listed is a gap (`entry_unavailable`) and the scan goes on. Only when the
 chosen folder itself cannot be listed does the scan end without a report.
+
+## Files that lie only in the cloud
+
+A synchronised folder such as OneDrive shows files whose content is not on the computer. Opening one
+makes the system download it. Nazar does not open them. Windows marks such files in the folder listing;
+Nazar reads that mark there, before any file is opened, and asks for it again
+
+- before a file is read and before its structure is checked,
+- right before a part is handed to the engine,
+- after the engine has finished with the part.
+
+These files are counted on their own, in the note `cloud_only_files`. They are not in `filesSeen`, do not
+use up the file limit, and are never listed one by one. A folder with such a mark is not entered and is
+counted in `cloud_only_folders`. With either of them the overall level is `unverified` at best. A single
+chosen file that lies only in the cloud is not fetched either; the report then says that nothing was examined.
+
+- **What remains possible.** The cloud program can take a file away after the last look and before the
+  engine opens it. Then the system downloads that file. The gap can last as long as one part.
+- **The mark.** It is the attribute that asks for a download when the content is read, the one for
+  opening, or "offline". It was seen on the files of one OneDrive folder. Other cloud programs were not tried.
+- **Drives of a cloud program or in the network.** Their files need not carry the mark. Before a scan of a
+  network drive, or of a drive letter behind which there is no ordinary disk, the desktop says that files may be
+  downloaded and asks whether to go on. A cloud program that looks like an ordinary disk is not recognised,
+  and an encrypted container is asked about without need. This question exists on Windows only.
+
+## Parts and limits of a scan
+
+The engine proves its work only by ending properly, so a run that is stopped proves nothing. A large
+scan is therefore divided into parts of about 75 seconds of estimated work. Whatever is estimated at up to
+90 seconds is one part, because each start loads the signatures again. The estimate uses the size and the
+number of the files; its numbers come from single measurements on one computer and stand together in
+`nazar-agent` (`batches.rs`).
+
+- **Time limit.** The Agent stops the work before the limit of the scan, 20 seconds before one of 15 minutes, and
+  writes the report. The files of the part that was stopped and all files not begun are `notExamined`; what was
+  examined before stays examined. A part that cannot end in time is not begun, except the first one.
+- **List of files.** It may take a third of the time and holds at most 100,000 files and 64 MiB. A longer
+  list is cut, and what is in it is examined. The report then does not know how many files there are in all
+  (`fileListComplete`).
+- **Findings** are kept whatever happens to the engine or to the time.
+- **Failures.** After a run that did not end properly the scan goes on with the next part. After two such
+  runs, or at once if the engine or its signatures cannot be used, the engine is given up for this scan: the
+  other files are only compared by hash and are `notExamined`.
+- **One set of signatures.** All parts of a scan use the same signatures; with the signature store the scan
+  holds them until its end. If they differ all the same, which is possible only with a folder of the developer,
+  the engine is given up and the report says so (`signatures_changed`).
+
+## The quick scan
+
+Only on Windows. It looks where harmful programs usually arrive or start, without a choice of the person, and
+lasts at most ten minutes. Its places, in this order (`nazar-agent`, `quick`; the numbers are in `batches.rs`):
+
+| Place | Share of the time | What belongs to it |
+|---|---|---|
+| Downloads | 35 % | The folder with its subfolders |
+| Startup | 15 % | The two startup folders and the `Run` and `RunOnce` keys of the user and of the computer, 32-bit ones included |
+| Desktop | 15 % | The folder with its subfolders |
+| Temporary files | 10 % | The person's own folder, without the one that Nazar and the engine use during the scan |
+| Running programs | 25 % | The files of the programs, as far as Windows shows them |
+
+- **Time.** The parts of a place are planned with its share, and time that it leaves over goes to the later ones. A
+  part that was begun may go on after the share: for 30 seconds, or for as long as it was estimated if that is more,
+  but never beyond the end of the work, because a run that is stopped proves nothing. The later places share what is
+  left then. The first part is small, a quarter of the first share, and shows how fast the computer is. What a place
+  does not finish is `notExamined` and counted there as not reached. Collecting the files is divided by the same shares.
+- **Order.** In the folders the newest files come first, in the other two places the smallest. A file that belongs
+  to two places counts in the first; if it also starts or runs, it is examined there before the others, whatever its
+  kind and size.
+- **Kind.** In the folders only files that can carry or start a program are examined: programs, installers, scripts,
+  shortcuts, archives, disk images, Office files, PDF, and web pages. The name decides, and behind any other
+  name the first bytes, so a program called `photo.jpg` is not passed over. The rest is counted (`other_kind`).
+- **Size.** In the folders a file above 100 MB is left out and counted (`too_large`). It is `notExamined`.
+- **Entries of the startup.** The command is only read, never run and never given to a shell. Variables are filled in,
+  shortcuts are read, and behind `rundll32`, `regsvr32`, `wscript`, `cscript`, `mshta`, `powershell`, `pwsh`, and `cmd`
+  the file that they start is looked for as well. What leads to no file or is not understood is reported with the name
+  of the entry.
+- **Entries that start nothing.** An entry of the registry that is empty, or that names a program by its whole path on
+  a drive of this computer where no such file exists, starts nothing, so nothing was missed. It is counted
+  (`withoutEffect`) and named, and does not make the scan incomplete. Every doubt keeps it a gap: a name without its
+  folder, an unknown variable, a drive that is not there, a folder that cannot be read, a shortcut (Windows may search
+  for its file elsewhere), and a file that only an argument names. The command line itself is never in the report, because it can hold a password.
+- **Cloud and network.** Files that lie only in the cloud are left alone, as everywhere. A place or program on a
+  network or cloud drive is not opened; it is reported (`network_place`).
+- **Result.** At best `unverified`, never `no_known_gap`. Files not reached, too large, or unreadable and
+  startup entries that were not resolved make it `incomplete`. Files of other kinds and programs whose
+  file Windows does not show do not, but both are stated.
+
+It does not look at services, scheduled tasks, memory, loaded libraries, or browser extensions. It does not follow
+what Python, Java, or `msiexec` start, nor what stands inside a batch file; there the program or the batch file itself is examined.
+
+Sticks and memory cards: the desktop lists drives that Windows calls removable and that hold a medium it can read. A
+stick locked with BitLocker is not in the list. External hard disks count as fixed for Windows; "Choose a folder" is
+the way to scan them. A stick that is pulled out during the scan gives an incomplete report.
+- **Cancelling** ends the scan without a report, as before.
 
 ## When an engine run is complete
 
@@ -67,7 +162,8 @@ A run is complete only if all of this holds:
 8. The engine and signature directories hold the same unchanged files before and after the run.
    Otherwise it is not known which signatures were used, and the report names none.
 
-Results received before a failure are kept; every file without a result is `notExamined`.
+When a run is not complete, its findings are kept and nothing else: every file that was handed to it is
+`notExamined`, also one for which the engine had already answered "OK".
 
 Exit code 2 has one exception. ClamAV also uses it when only single files could not be
 processed, for example because they were locked, had vanished, or were above the size limit.
@@ -140,8 +236,8 @@ The Agent alone computes `overallCoverage`; a client must not show it as better 
 | `overallCoverage` | Meaning |
 |---|---|
 | `no_known_gap` | The content engine ran, and nobody noticed a gap. It does not mean that the files are safe |
-| `unverified` | No gap is known, but at least one file is `coverageUnverified` or no content engine is configured |
-| `incomplete` | At least one file is partially or not examined, the selection of files or the report was cut short, or a configured engine did not complete its work |
+| `unverified` | No gap is known, but at least one file is `coverageUnverified`, files lie only in the cloud, or no content engine is configured |
+| `incomplete` | At least one file is partially or not examined, the time or file limit was reached, something was skipped, the report was cut short, or a configured engine did not complete its work |
 
 When no content engine is configured, or the configured one cannot be used, only hashes are
 compared. That is no examination of the content: no file is then better than `coverageUnverified`,
@@ -377,11 +473,12 @@ where things come from:
 ## Known limits and postponed work
 
 - **Cost.** In stage 1 loading the signatures took about 9–13 seconds, and longer under heavy
-  load; scanning needed about 1 GB of memory. Throughput was measured only on a loaded machine,
-  so no speed is stated here. The Agent allows two scans at once, which means two engine
+  load. On 31 December 2026, on one computer, a start took 12.6 seconds, the engine examined about 1 MB per second,
+  0.8 MB of programs, and used 1.15 GB of memory. A scan of several parts pays for the loading once per part. A place without
+  any file on the computer costs one start as well. The Agent allows two scans at once, which means two engine
   processes of about 1 GB each.
-- **Timeout and cancellation** of a whole scan still return an error without a partial report,
-  and the limit of 15 minutes is unchanged. Both were postponed deliberately.
+- **Limits.** The limit of 15 minutes for a chosen place is unchanged, so a large folder is examined only in part. A scan
+  cannot be continued where it stopped; it begins again from the start. A cancelled scan has no report.
 - **Health** describes the check made after the Agent started: program files, version, and
   presence of signatures. After an update it is made again. It does not load the signatures. A damaged
   database, signature files
@@ -417,8 +514,10 @@ where things come from:
   hands out official files; they need `freshclam` and its libraries in the engine directory and never
   ask the official server. That other source exists only in test builds (`test-local-source`): a build
   without debug assertions fails with it, it accepts only `127.0.0.1`, and no setting can choose it.
-- **Agent.** Tests cover the classes, the overall level, the report limits, timeout, and
-  cancellation. For updates they run the Agent as a process of its own and ask it over IPC: start,
+- **Agent.** Tests cover the classes, the overall level, the report limits, cancellation, the parts, both
+  limits, a failing engine, changing signatures, and files that lie only in the cloud at each of the looks.
+  Whether a file does is answered by the test itself. The quick scan is tested with a computer made up by the test;
+  one further test asks Windows for the real folders, entries, and programs, and opens none of them. For updates they run the Agent as a process of its own and ask it over IPC: start,
   cancel, progress, scans in every phase, a lost generation, the way back, an Agent or a desktop killed
   in every phase, a store changed by hand, two Agents on one store, a wrong clock, twenty updates in a
   row, and, with the real programs, a faulty server.
