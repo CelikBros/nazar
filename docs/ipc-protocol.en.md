@@ -54,6 +54,9 @@ reuse the channel until installation establishes a separate policy of allowed us
   never lets the client raise its own 15-minute cap. A scan that reaches the time or file limit still
   returns a report, always `incomplete`. With `expectedSignatureGeneration` the
   Agent scans with exactly that generation or answers `signature_generation_gone`.
+- `scan_quick`: starts a [quick scan](engine-integration.en.md#the-quick-scan). It carries `scanId`, `maxDurationMs` (at most
+  600,000), and `expectedSignatureGeneration`, and no path: the Agent alone decides where it looks. Progress, report,
+  and cancellation are those of `scan_path`. On Linux and macOS the answer is `quick_scan_unavailable`.
 - `cancel_scan`: triggers the cancellation token of an active scan over a separate IPC connection.
 - `start_signature_update`: starts an update and answers at once with `signature_update_started`:
   `run`, a number that counts up from the start of the Agent, and `alreadyRunning`. Without
@@ -61,7 +64,8 @@ reuse the channel until installation establishes a separate policy of allowed us
 - `cancel_signature_update`: ends a running update a moment later; `wasActive` says whether there
   was one.
 
-A request of any other protocol version, version 7 included, is answered with
+The quick scan was added to version 8 without a new number, because the desktop and its Agent are always delivered
+together. A request of any other protocol version, version 7 included, is answered with
 `unsupported_protocol`.
 
 ### Scan report
@@ -98,12 +102,24 @@ gap never hides a finding. Besides the target, the database identity, and the co
     examined because of it.
   - `cloud_only_files`, `cloud_only_folders`: they lie only in the cloud and were left alone. They are not
     in `filesSeen` and not in `coverageCounts`.
+  - `other_kind`, `too_large`, `unseen_programs`: only in a quick scan. Files left out because of their kind, which are
+    not in `filesSeen`; files left out because of their size, which are `notExamined`; and running programs whose file
+    Windows did not show.
+- `scope`: `quick` for a quick scan; absent for a chosen place. The target is empty in a quick scan. The desktop refuses a
+  report of another scope than it asked for.
+- `places[]`: only in a quick scan, one entry for each place in the order of the scan: `place` (`downloads`, `startup`,
+  `desktop`, `temporary`, `programs`), `counts` (the classes; over all places they add up to `coverageCounts`), `notReached`
+  and `tooLarge` (both part of `notExamined`), `otherKind` and `cloudOnly` (both beside the counts), `withoutEffect`
+  (startup entries, not files, that are empty or name a file that does not exist; absent when there is none), and `complete`,
+  which is `false` when the place could not be looked through in full.
+- `entriesWithoutEffect[]`: the names of the entries that `withoutEffect` counts; absent when there is none. They are no
+  gap and change neither `overallCoverage` nor `complete`.
 - `fileListComplete`: `false` when the list of files was cut by the time or by the file limit. Then `filesSeen` is
   not the number of all files in the chosen place.
 - `overallCoverage`: `incomplete` if any file is partially or not examined, the selection of
   files was cut short or skipped something, a list was cut, a configured engine did not
-  complete, or there is a note other than the two about the cloud; otherwise `unverified` if any file is
-  `coverageUnverified`, there is a note about the cloud, or no content engine is configured; otherwise `no_known_gap`. The Agent alone computes it. A client must not
+  complete, or there is a note other than the two about the cloud, `other_kind`, and `unseen_programs`; otherwise
+  `unverified` if any file is `coverageUnverified`, there is one of these four notes, the scan is a quick scan, or no content engine is configured; otherwise `no_known_gap`. The Agent alone computes it. A client must not
   show a result as better, and `no_known_gap` does not mean that the files are safe.
 - `findings[]`: `path`, `sha256`, `engineId`, `ruleName`.
 - `coverageIssues[]`: `path`, `source` (`nazar` or the engine id), `code`. The codes are
@@ -112,7 +128,9 @@ gap never hides a finding. Besides the target, the database identity, and the co
   `unsupported_file_type`, `damaged_archive`, `embedded_archive`, `encrypted_content`,
   `inconsistent_archive`, `inspection_failed`, `limit_exceeded`, `unsupported_compression`, `unsupported_container`,
   `zip64_entry`, `changed_during_scan`, `engine_error`, `engine_interrupted`,
-  `engine_no_result`, `engine_skipped`, `unreadable`, and `unsupported_path`. A container that
+  `engine_no_result`, `engine_skipped`, `unreadable`, `unsupported_path`, and, only in a quick scan, `network_place`,
+  `startup_entry_without_file`, and `startup_entry_unclear`. For the last two `path` names the entry of the registry or the
+  shortcut, never its command line. A container that
   is only `coverageUnverified` because of its type is counted but not listed.
   `additional_streams` and `unsupported_path` can also name a folder: its own streams were not
   read, or it was not entered. `entry_unavailable` names a folder that could not be listed
@@ -176,7 +194,7 @@ does not match the identity is still refused, and a cancellation in between is n
 
 Agent log lines and error responses contain no scanned file paths.
 
-The Agent creates a monotonic deadline when it accepts `scan_path`, includes
+The Agent creates a monotonic deadline when it accepts `scan_path` or `scan_quick`, includes
 registration and progress-callback time in that budget, and passes only the remaining
 time to the scanner. Cancellation is checked before timeout, so an explicit user
 cancellation remains distinct. The Agent ends the work before the deadline, by a tenth of the
@@ -186,7 +204,7 @@ chosen place could be looked at does it answer `scan_timed_out`. Neither is ever
 ## Operation deadlines and recovery
 
 The client starts one absolute operation deadline before connecting. Control requests
-are bounded to 3 seconds. A scan is bounded to the 900,000 ms Agent budget plus 25,000 ms in which
+are bounded to 3 seconds. A scan is bounded to the 900,000 ms Agent budget, 600,000 ms for a quick scan, plus 25,000 ms in which
 a report may still arrive and a 5,000 ms transport grace period. Connection and request-write phases also have 250 ms and
 1-second client-side bounds where the operating-system transport can expose a retryable
 state. Waiting for the next response is limited to 10 seconds; validated progress
@@ -200,7 +218,7 @@ deadline; on timeout, `CancelIoEx` targets that exact operation and its completi
 drained before the buffer, event, or overlapped state is released. Every retry,
 successful I/O, completed frame, and final response rechecks the absolute deadline.
 
-The desktop reserves the 900,000 ms scan deadline, the 25,000 ms for the report, and the 5,000 ms
+The desktop reserves the 900,000 ms scan deadline (600,000 ms for a quick scan), the 25,000 ms for the report, and the 5,000 ms
 transport grace before Agent health/start work. The Agent is told only the first of them. The semantic
 deadline of the desktop is the end of the second, so that a report written at the limit is not thrown away. Dispatch, progress, and completion events carry
 their sender's monotonic timestamp. The watchdog drains already-queued events before
@@ -224,7 +242,7 @@ claim that the database is comprehensive, that a non-match is safe, or that real
 malware protection is active. The checked-in development fixture remains harmless test
 data only.
 
-Each progress response includes the scan identifier, target, current path when known,
+Each progress response includes the scan identifier, target, current path when known, in a quick scan the current `place`,
 files seen, files scanned, and scanned bytes. The Agent rate-limits these events to at
 most one every 100 milliseconds for each active request. Counters are observational,
 not an estimated percentage: directory scans do not know their final file count before

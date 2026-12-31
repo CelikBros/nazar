@@ -28,6 +28,9 @@ use std::time::{Duration, Instant};
 use tempfile::{TempDir, tempdir};
 use zips::{end_record, item, parts, zip};
 
+#[cfg(windows)]
+#[path = "quick/scan_tests.rs"]
+mod quick;
 #[path = "../../nazar-coverage/tests/common/mod.rs"]
 mod zips;
 
@@ -1240,7 +1243,7 @@ impl<F: Fn(&str, u32) -> bool + Send + Sync> ResidenceSource for AskedResidence<
         let mut asked = self.asked.lock().unwrap();
         let times = asked.entry(path.to_owned()).or_default();
         *times += 1;
-        let name = path.file_name().unwrap().to_str().unwrap();
+        let name = path.file_name().unwrap_or_default().to_str().unwrap();
         Ok(if (self.is_local)(name, *times) {
             Residence::Local
         } else {
@@ -1313,6 +1316,38 @@ fn a_file_that_the_provider_takes_away_meanwhile_is_left_alone_from_then_on() {
 }
 
 #[test]
+fn a_usb_stick_pulled_out_during_the_scan_gives_an_incomplete_report() {
+    // The engine still says clean about everything, which is the worst it could do.
+    let stick = Arc::new(Mutex::new(None::<PathBuf>));
+    let pulled = Arc::clone(&stick);
+    let (lab, runs) = scripted(0, move |number, request, on_result| {
+        if number == 2 {
+            fs::remove_dir_all(pulled.lock().unwrap().as_ref().unwrap()).unwrap();
+        }
+        all_clean(request, on_result);
+        (RunStatus::Complete, identity())
+    });
+    let root = lab.folder.path().join("stick");
+    fs::create_dir(&root).unwrap();
+    *stick.lock().unwrap() = Some(root.clone());
+    for number in 0..8 {
+        fs::write(root.join(format!("{number}.bin")), b"text").unwrap();
+    }
+    let report = report(lab.respond(&root, MAX_SCAN_DURATION_MS, |_| {}));
+    assert!(runs.lock().unwrap().len() >= 2);
+    assert_eq!(report.files_seen, 8);
+    // Only the part that was finished before.
+    assert_eq!(report.coverage_counts.examined, 3);
+    assert_eq!(report.coverage_counts.not_examined, 5);
+    assert_eq!(report.coverage_issues.len(), 5);
+    assert_eq!(report.overall_coverage, OverallCoverage::Incomplete);
+
+    // Pulled out before it began: no report at all.
+    let gone = lab.respond(&root, MAX_SCAN_DURATION_MS, |_| {});
+    assert!(matches!(gone.response, AgentResponse::Error(_)));
+}
+
+#[test]
 fn the_file_limit_and_a_listing_out_of_time_give_a_report_of_what_was_listed() {
     let clean = |_, request: &ScanRequest, on_result: &mut dyn FnMut(FileResult)| {
         all_clean(request, on_result);
@@ -1345,4 +1380,21 @@ fn the_file_limit_and_a_listing_out_of_time_give_a_report_of_what_was_listed() {
     assert_eq!(notes(&late), [(ScanNoteCode::TimeLimit, 0)]);
     assert!(!late.file_list_complete);
     assert_eq!(late.overall_coverage, OverallCoverage::Incomplete);
+}
+
+#[cfg(not(windows))]
+#[test]
+fn there_is_no_quick_scan_on_this_system_and_the_answer_says_so() {
+    let lab = Lab::clean();
+    for (max_duration_ms, code) in [
+        (1_000, ErrorCode::QuickScanUnavailable),
+        (0, ErrorCode::InvalidRequest),
+    ] {
+        let request = lab.request(AgentRequest::ScanQuick(nazar_protocol::ScanQuickRequest {
+            scan_id: "scan-1".to_owned(),
+            max_duration_ms,
+            expected_signature_generation: None,
+        }));
+        assert_eq!(error(lab.session.handle(request)), code);
+    }
 }

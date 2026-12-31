@@ -14,10 +14,12 @@ mod classify;
 mod embedded;
 mod error;
 mod source;
+mod startable;
 mod zip;
 
 pub use classify::{FileKind, OtherContainer, classify};
 pub use error::{Budget, Damage, InspectError};
+pub use startable::{FIRST_BYTES, has_startable_name, starts_like_startable};
 pub use zip::{
     DEFAULT_ALLOWED_METHODS, EngineLimits, Gap, GapReason, ZipBudget, ZipCoverage, ZipOptions,
     ZipSummary, inspect_zip,

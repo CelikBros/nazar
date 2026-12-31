@@ -5,10 +5,13 @@
 //! The engine proves its work only by ending properly, so a run that is stopped proves nothing.
 //! Smaller parts lose less then, but each one loads the signatures again.
 
+#[cfg(windows)]
+use nazar_protocol::QuickPlace;
 use std::time::{Duration, Instant};
 
-/// All numbers of the division. They come from single measurements on one computer and are to be
-/// corrected here when there are better ones.
+/// All numbers of the division. They were measured on one computer on 31 December 2026: programs gave
+/// 0.8 MB in a second, other files about 1 MB. They are to be corrected here when there are better
+/// ones.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BatchPlan {
     /// The estimated time that one part should take.
@@ -30,7 +33,7 @@ impl Default for BatchPlan {
         Self {
             target: Duration::from_secs(75),
             stretch: Duration::from_secs(90),
-            bytes_per_second: 2_800_000,
+            bytes_per_second: 1_000_000,
             per_file: Duration::from_millis(10),
             engine_start: Duration::from_secs(13),
             max_failed_runs: 2,
@@ -69,6 +72,61 @@ impl BatchPlan {
             })
             .count();
         fitting.max(1)
+    }
+}
+
+/// The numbers of a quick scan.
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct QuickPlan {
+    /// The places in their order, each with its share of the time in percent. What a place leaves
+    /// over goes to the later ones.
+    pub(crate) shares: [(QuickPlace, u32); 5],
+    /// In the folders a larger file is left out. What starts with the system or is running is
+    /// examined whatever its size.
+    pub(crate) max_folder_file: u64,
+    /// How much of the time of a place is planned, in percent.
+    pub(crate) planned: u32,
+    /// The first part gets no more than this of the time of the first place, in percent. It shows how
+    /// fast this computer is before a large part depends on it.
+    pub(crate) first_part: u32,
+    /// The time of a place is what its parts are planned with. A run that is stopped proves nothing,
+    /// so one that began in time may go on for so long after it, or for as long as it was estimated
+    /// if that is more. The later places share what is left then.
+    pub(crate) grace: Duration,
+}
+
+#[cfg(windows)]
+impl Default for QuickPlan {
+    fn default() -> Self {
+        Self {
+            shares: [
+                (QuickPlace::Downloads, 35),
+                (QuickPlace::Startup, 15),
+                (QuickPlace::Desktop, 15),
+                (QuickPlace::Temporary, 10),
+                (QuickPlace::Programs, 25),
+            ],
+            max_folder_file: 100_000_000,
+            planned: 80,
+            first_part: 25,
+            grace: Duration::from_secs(30),
+        }
+    }
+}
+
+#[cfg(windows)]
+impl QuickPlan {
+    /// When each place has to end if the time from `start` to `end` is divided by the shares of the
+    /// places from `first` on. The ones before it are over.
+    pub(crate) fn ends(&self, first: usize, start: Instant, end: Instant) -> [Instant; 5] {
+        let time = end.saturating_duration_since(start);
+        let shares = self.shares.map(|(_, share)| share);
+        let whole: u32 = shares[first..].iter().sum();
+        std::array::from_fn(|index| {
+            let until: u32 = shares.get(first..=index).unwrap_or_default().iter().sum();
+            start + time * until / whole.max(1)
+        })
     }
 }
 
@@ -116,13 +174,14 @@ mod tests {
     #[test]
     fn a_small_scan_is_one_part_and_a_large_one_is_divided_by_bytes_and_files() {
         let plan = BatchPlan::default();
-        assert_eq!(next(&plan, &[MEGABYTE; 200], None), 200);
+        assert_eq!(next(&plan, &[MEGABYTE; 89], None), 89);
         assert_eq!(next(&plan, &[0; 8_500], None), 8_500);
-        // 210 MB in 75 seconds, less what each file costs.
-        assert_eq!(next(&plan, &[MEGABYTE; 1_000], None), 204);
+        // 75 MB in 75 seconds, less what each file costs.
+        assert_eq!(next(&plan, &[MEGABYTE; 1_000], None), 74);
         assert_eq!(next(&plan, &[0; 40_000], None), 7_500);
         // One huge file is a part of its own, and only its examined beginning counts.
-        assert_eq!(next(&plan, &[u64::MAX, 1, u64::MAX, u64::MAX], None), 3);
+        assert_eq!(next(&plan, &[u64::MAX, 1, u64::MAX], None), 1);
+        assert_eq!(plan.cost(u64::MAX, 100 * MEGABYTE).as_secs(), 100);
         let slow = BatchPlan {
             bytes_per_second: 1,
             ..plan
@@ -138,6 +197,24 @@ mod tests {
         assert_eq!(next(&plan, &[0; 40_000], room(10)), 1_000);
         assert_eq!(next(&plan, &[0; 5_000], room(10)), 1_000);
         assert_eq!(next(&plan, &[0; 5_000], room(60)), 5_000);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn every_place_of_a_quick_scan_has_its_share_and_all_together_the_whole_time() {
+        let plan = super::QuickPlan::default();
+        let start = Instant::now();
+        let ends = |first, seconds| {
+            plan.ends(first, start, start + Duration::from_secs(seconds))
+                .map(|end| (end - start).as_secs())
+        };
+        assert_eq!(ends(0, 100), [35, 50, 65, 75, 100]);
+        // After the second place took too long, the others share what is left.
+        assert_eq!(ends(2, 50), [0, 0, 15, 25, 50]);
+        assert_eq!(ends(4, 50), [0, 0, 0, 0, 50]);
+        // Without any time left nothing runs backwards.
+        let past = start - Duration::from_secs(1);
+        assert_eq!(plan.ends(0, start, past), [start; 5]);
     }
 
     #[test]

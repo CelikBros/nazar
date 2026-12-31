@@ -4,6 +4,7 @@ import type {
   OverallCoverage,
   ScanCommandResult,
   ScanNote,
+  ScanScope,
 } from "./scanReport";
 
 /**
@@ -33,8 +34,10 @@ export type ScanHistoryState =
 
 /** The part of a report that is enough to judge it the way the whole report is judged. */
 export type ScanSummary = {
+  scope: ScanScope;
   filesSeen: number;
   examined: number;
+  coverageUnverified: number;
   overallCoverage: OverallCoverage;
   coverageIssueCount: number;
   findingCount: number;
@@ -51,6 +54,8 @@ export type ScanHistoryEntry = {
   state: ScanHistoryState;
   startedAt: number | null;
   endedAt: number | null;
+  scope: ScanScope;
+  /** `null` for a quick scan. */
   selectedPath: string | null;
   /** Of the desktop that made the scan. */
   programVersion: string | null;

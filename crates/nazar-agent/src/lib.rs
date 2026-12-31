@@ -1,6 +1,8 @@
 mod batches;
 mod content_engine;
 mod examination;
+#[cfg(windows)]
+mod quick;
 #[cfg(test)]
 mod scan_tests;
 mod signatures;
@@ -16,9 +18,10 @@ use interprocess::local_socket::{
 use nazar_core::{CancellationToken, ScanError, ScanLimits, Scanner};
 use nazar_protocol::{
     AgentRequest, AgentResponse, CancelScanRequest, CancellationResponse, EngineId, EngineReport,
-    EngineStatus, ErrorCode, ErrorResponse, HealthResponse, MAX_PATH_BYTES, MAX_SCAN_DURATION_MS,
-    PROTOCOL_VERSION, ProtocolError, RequestEnvelope, ResponseEnvelope, SESSION_TOKEN_HEX_BYTES,
-    ScanPathRequest, ScanProgressResponse, SignatureSourceResponse,
+    EngineStatus, ErrorCode, ErrorResponse, HealthResponse, MAX_PATH_BYTES,
+    MAX_QUICK_SCAN_DURATION_MS, MAX_SCAN_DURATION_MS, PROTOCOL_VERSION, ProtocolError,
+    RequestEnvelope, ResponseEnvelope, SESSION_TOKEN_HEX_BYTES, ScanPathRequest,
+    ScanProgressResponse, ScanQuickRequest, SignatureSourceResponse,
     SignatureUpdateCancellationResponse, StartSignatureUpdateRequest, decode_request, read_frame,
     write_frame,
 };
@@ -86,6 +89,10 @@ pub struct AgentSession {
     scanner: Scanner<Arc<ExactHashDatabase>>,
     max_reported_entries: usize,
     batch_plan: BatchPlan,
+    #[cfg(windows)]
+    surroundings: Arc<dyn quick::Surroundings>,
+    #[cfg(windows)]
+    quick_plan: batches::QuickPlan,
     content_engine: ContentEngine,
     active_scans: Arc<Mutex<HashMap<String, CancellationToken>>>,
 }
@@ -155,6 +162,10 @@ impl AgentSession {
             scanner,
             max_reported_entries,
             batch_plan: BatchPlan::default(),
+            #[cfg(windows)]
+            surroundings: Arc::new(quick::WindowsSurroundings),
+            #[cfg(windows)]
+            quick_plan: batches::QuickPlan::default(),
             content_engine: ContentEngine::not_configured(),
             active_scans: Arc::new(Mutex::new(HashMap::new())),
         })
@@ -209,6 +220,7 @@ impl AgentSession {
                 }),
             },
             AgentRequest::ScanPath(scan) => self.scan_path(request_id, scan, &mut progress),
+            AgentRequest::ScanQuick(scan) => self.scan_quick(request_id, scan, &mut progress),
             AgentRequest::CancelScan(cancel) => self.cancel_scan(request_id, cancel),
             AgentRequest::StartSignatureUpdate(start) => {
                 match self.start_signature_update(&start) {
@@ -260,6 +272,74 @@ impl AgentSession {
         if scan.max_duration_ms == 0 || scan.max_duration_ms > MAX_SCAN_DURATION_MS {
             return error_response(request_id, ErrorCode::InvalidRequest);
         }
+        self.scan(request_id, &scan, |examination| examination.run(), progress)
+    }
+
+    /// The person's request names no place, and none is taken from it.
+    #[cfg(windows)]
+    fn scan_quick<F>(
+        &self,
+        request_id: String,
+        scan: ScanQuickRequest,
+        progress: &mut F,
+    ) -> ResponseEnvelope
+    where
+        F: FnMut(ScanProgressResponse),
+    {
+        if validated_request_id(&scan.scan_id).is_none()
+            || scan.max_duration_ms == 0
+            || scan.max_duration_ms > MAX_QUICK_SCAN_DURATION_MS
+        {
+            return error_response(request_id, ErrorCode::InvalidRequest);
+        }
+        let scan = ScanPathRequest {
+            scan_id: scan.scan_id,
+            path: String::new(),
+            max_duration_ms: scan.max_duration_ms,
+            expected_signature_generation: scan.expected_signature_generation,
+        };
+        let run = |examination: &Examination<'_, _>| {
+            examination.run_quick(self.surroundings.as_ref(), &self.quick_plan)
+        };
+        self.scan(request_id, &scan, run, progress)
+    }
+
+    #[cfg(not(windows))]
+    fn scan_quick<F>(
+        &self,
+        request_id: String,
+        scan: ScanQuickRequest,
+        _progress: &mut F,
+    ) -> ResponseEnvelope
+    where
+        F: FnMut(ScanProgressResponse),
+    {
+        let is_valid = validated_request_id(&scan.scan_id).is_some()
+            && (1..=MAX_QUICK_SCAN_DURATION_MS).contains(&scan.max_duration_ms);
+        error_response(
+            request_id,
+            if is_valid {
+                ErrorCode::QuickScanUnavailable
+            } else {
+                ErrorCode::InvalidRequest
+            },
+        )
+    }
+
+    /// What every scan has around its examination. The path is empty in a quick one.
+    fn scan<F>(
+        &self,
+        request_id: String,
+        scan: &ScanPathRequest,
+        run: impl FnOnce(
+            &Examination<'_, Arc<ExactHashDatabase>>,
+        ) -> Result<ResponseEnvelope, ErrorCode>
+        + Send,
+        progress: &mut F,
+    ) -> ResponseEnvelope
+    where
+        F: FnMut(ScanProgressResponse),
+    {
         let phases = Phases::new(Instant::now(), Duration::from_millis(scan.max_duration_ms));
 
         let cancellation = match self.register_scan(&scan.scan_id) {
@@ -277,6 +357,7 @@ impl AgentSession {
         let state = Progress::new(ScanProgressResponse {
             scan_id: scan.scan_id.clone(),
             target: display_path(Path::new(&scan.path)),
+            place: None,
             current_path: None,
             files_seen: 0,
             files_scanned: 0,
@@ -296,7 +377,7 @@ impl AgentSession {
             max_reported_entries: self.max_reported_entries,
             progress: &state,
         };
-        let result = run_with_progress(|| examination.run(), &state, progress)
+        let result = run_with_progress(|| run(&examination), &state, progress)
             .and_then(|result| result)
             .and_then(|response| {
                 if cancellation.is_cancelled() {

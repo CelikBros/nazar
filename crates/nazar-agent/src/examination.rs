@@ -12,6 +12,8 @@
 //! Files that lie only in the cloud are left alone. That is looked at in the listing, again before
 //! every step that opens a file, and once more afterwards. The provider can still take a file away
 //! between the last look and the moment when the engine opens it; then the system downloads it.
+//!
+//! A quick scan works through several places in the same way, see `quick`.
 
 use crate::batches::{BatchPlan, Phases};
 use crate::content_engine::{
@@ -33,8 +35,9 @@ use nazar_engine::{
 use nazar_protocol::{
     ActionPolicy, AgentResponse, CoverageCounts, CoverageIssueCode, CoverageIssueResponse,
     CoverageSource, EngineId, EngineReport, EngineStatus, ErrorCode, FindingResponse,
-    MAX_FRAME_BYTES, OverallCoverage, PROTOCOL_VERSION, ResponseEnvelope, ScanNoteCode,
-    ScanNoteResponse, ScanProgressResponse, ScanReportResponse,
+    MAX_FRAME_BYTES, OverallCoverage, PROTOCOL_VERSION, QuickPlace, QuickPlaceReport,
+    ResponseEnvelope, ScanNoteCode, ScanNoteResponse, ScanProgressResponse, ScanReportResponse,
+    ScanScope,
 };
 use serde::Serialize;
 use std::fs::File;
@@ -70,13 +73,32 @@ impl Progress {
             .clone()
     }
 
-    fn change(&self, change: impl FnOnce(&mut ScanProgressResponse)) {
+    pub(crate) fn change(&self, change: impl FnOnce(&mut ScanProgressResponse)) {
         change(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner));
     }
 
-    fn at(&self, path: &Path) {
-        self.change(|now| now.current_path = Some(display_path(path)));
+    fn at(&self, path: &Path, place: Option<QuickPlace>) {
+        self.change(|now| {
+            now.current_path = Some(display_path(path));
+            now.place = place;
+        });
     }
+}
+
+/// A file that waits for its examination.
+#[derive(Debug)]
+pub(crate) struct Waiting {
+    pub(crate) file: ListedFile,
+    /// Only in a quick scan.
+    pub(crate) place: Option<QuickPlace>,
+}
+
+/// The files of a part that the time was not enough for.
+#[derive(Default)]
+pub(crate) struct Stopped {
+    /// Read, but not examined.
+    pub(crate) records: Vec<FileRecord>,
+    pub(crate) unread: Vec<Waiting>,
 }
 
 pub(crate) struct Examination<'a, L> {
@@ -95,15 +117,16 @@ pub(crate) struct Examination<'a, L> {
 
 /// What is known about one file whose content was read.
 #[derive(Debug)]
-struct FileRecord {
-    file: ScannedFile,
+pub(crate) struct FileRecord {
+    pub(crate) file: ScannedFile,
+    pub(crate) place: Option<QuickPlace>,
     class: CoverageClass,
     issues: Vec<(CoverageSource, CoverageIssueCode)>,
     rules: Vec<(EngineId, String)>,
 }
 
 impl FileRecord {
-    fn new(file: ScannedFile) -> Self {
+    fn new(file: ScannedFile, place: Option<QuickPlace>) -> Self {
         let rules = file
             .threat
             .iter()
@@ -114,6 +137,7 @@ impl FileRecord {
             issues: Vec::new(),
             rules,
             file,
+            place,
         };
         match record.file.extra_streams {
             ExtraStreams::None => {}
@@ -167,16 +191,16 @@ impl FileRecord {
 }
 
 /// The content engine as far as this scan has seen it.
-struct EngineUse {
+pub(crate) struct EngineUse {
     /// Absent when there is none or when it was given up.
-    engine: Option<Arc<dyn ScanEngine>>,
+    pub(crate) engine: Option<Arc<dyn ScanEngine>>,
     /// The best class of a file that no engine gets.
     without_engine: CoverageClass,
     /// The first thing that kept it from doing its whole work.
     trouble: Option<EngineStatus>,
     /// What the first run proved. A later run has to be the same.
     identity: Option<EngineIdentity>,
-    runs: u32,
+    pub(crate) runs: u32,
     failed_runs: u32,
 }
 
@@ -217,12 +241,12 @@ impl<L: ThreatLookup> Examination<'_, L> {
         let mut engine = self.prepare_engine()?;
         let left = self.examine_in_parts(files, listing.is_single_file, &mut engine, &mut tally)?;
         if let Some(left) = left {
-            tally.out_of_time(left);
+            tally.out_of_time(left, None);
         }
         self.report(&listing, tally, engine)
     }
 
-    fn prepare_engine(&self) -> Result<EngineUse, ErrorCode> {
+    pub(crate) fn prepare_engine(&self) -> Result<EngineUse, ErrorCode> {
         let checked =
             self.content_engine
                 .wait_until_checked(self.hold, self.cancellation, self.phases.work);
@@ -276,31 +300,40 @@ impl<L: ThreatLookup> Examination<'_, L> {
             let count = self
                 .plan
                 .next(files.as_slice().iter().map(cost), rest_cost, room);
-            let batch: Vec<_> = files.by_ref().take(count).collect();
-            rest_cost = rest_cost.saturating_sub(batch.iter().map(cost).sum());
+            let batch: Vec<_> = files
+                .by_ref()
+                .take(count)
+                .map(|file| Waiting { file, place: None })
+                .collect();
+            rest_cost =
+                rest_cost.saturating_sub(batch.iter().map(|waiting| cost(&waiting.file)).sum());
             is_first = false;
             let is_last = files.len() == 0;
-            if !self.examine_part(&batch, is_single_file, is_last, engine, tally)? {
+            let deadline = self.phases.work;
+            if let Some(stopped) =
+                self.examine_part(batch, deadline, is_single_file, is_last, engine, tally)?
+            {
+                tally.stopped(stopped);
                 return Ok(Some(files.len() as u64));
             }
         }
         Ok(None)
     }
 
-    /// `false` when the time ran out during this part.
-    fn examine_part(
+    /// Gives back the files that have no result because the time ran out during this part, and
+    /// `None` when it did not.
+    pub(crate) fn examine_part(
         &self,
-        batch: &[ListedFile],
+        batch: Vec<Waiting>,
+        deadline: Instant,
         is_single_file: bool,
         is_last: bool,
         engine: &mut EngineUse,
         tally: &mut Tally,
-    ) -> Result<bool, ErrorCode> {
-        let (records, unread) = self.read_part(batch, is_single_file, tally)?;
-        if unread > 0 {
-            tally.out_of_time(unread);
-            records.into_iter().for_each(|record| tally.stopped(record));
-            return Ok(false);
+    ) -> Result<Option<Stopped>, ErrorCode> {
+        let (records, unread) = self.read_part(batch, deadline, is_single_file, tally)?;
+        if !unread.is_empty() {
+            return Ok(Some(Stopped { records, unread }));
         }
 
         // Right before the engine opens the files by their names.
@@ -320,11 +353,13 @@ impl<L: ThreatLookup> Examination<'_, L> {
             engine.engine.is_none() && engine.without_engine == CoverageClass::NotExamined;
         // Without any file one run still tells whether the engine works and with what.
         if engine.engine.is_some() && (!handed.is_empty() || (is_last && engine.runs == 0)) {
-            match self.run_content_engine(&mut handed, engine, tally)? {
+            match self.run_content_engine(&mut handed, deadline, engine, tally)? {
                 RunEnd::Proven => {}
                 RunEnd::OutOfTime => {
-                    handed.into_iter().for_each(|record| tally.stopped(record));
-                    return Ok(false);
+                    return Ok(Some(Stopped {
+                        records: handed,
+                        unread: Vec::new(),
+                    }));
                 }
                 end => {
                     if matches!(end, RunEnd::OtherSignatures) {
@@ -335,7 +370,7 @@ impl<L: ThreatLookup> Examination<'_, L> {
                         record.lower(CoverageClass::NotExamined);
                         tally.add(record);
                     }
-                    return Ok(true);
+                    return Ok(None);
                 }
             }
         } else {
@@ -349,41 +384,42 @@ impl<L: ThreatLookup> Examination<'_, L> {
         self.look_again(handed, tally)
     }
 
-    /// The second value counts the files that the time was not enough for.
+    /// The second value holds the files that the time was not enough for.
     fn read_part(
         &self,
-        batch: &[ListedFile],
+        batch: Vec<Waiting>,
+        deadline: Instant,
         is_single_file: bool,
         tally: &mut Tally,
-    ) -> Result<(Vec<FileRecord>, u64), ErrorCode> {
+    ) -> Result<(Vec<FileRecord>, Vec<Waiting>), ErrorCode> {
         let mut records = Vec::with_capacity(batch.len());
-        for (position, listed) in batch.iter().enumerate() {
-            self.progress.at(&listed.path);
+        let mut batch = batch.into_iter();
+        while let Some(waiting) = batch.next() {
+            let (path, place) = (&waiting.file.path, waiting.place);
+            self.progress.at(path, place);
             let before = self.progress.now().bytes_scanned;
-            let result = self.scanner.read_file(
-                &listed.path,
-                self.cancellation,
-                self.phases.work,
-                &mut |bytes| {
+            let result = self
+                .scanner
+                .read_file(path, self.cancellation, deadline, &mut |bytes| {
                     self.progress
                         .change(|now| now.bytes_scanned = before + bytes)
-                },
-            );
+                });
             match result {
                 Ok(file) => {
                     self.progress.change(|now| now.files_scanned += 1);
-                    let mut record = FileRecord::new(file);
+                    let mut record = FileRecord::new(file, place);
                     self.inspect_structure(&mut record);
                     records.push(record);
                 }
                 Err(ScanError::Cancelled) => return Err(ErrorCode::ScanCancelled),
                 Err(ScanError::TimedOut) => {
-                    return Ok((records, (batch.len() - position) as u64));
+                    return Ok((records, std::iter::once(waiting).chain(batch).collect()));
                 }
-                Err(ScanError::CloudOnly) => tally.only_in_the_cloud(),
+                Err(ScanError::CloudOnly) => tally.only_in_the_cloud(place),
                 Err(error) if is_single_file => return Err(scan_error_code(&error)),
                 Err(error) => tally.unread(
-                    &listed.path,
+                    path,
+                    place,
                     match error {
                         ScanError::FileTooLarge { .. } => CoverageIssueCode::FileTooLarge,
                         ScanError::FileChanged => CoverageIssueCode::FileChanged,
@@ -392,7 +428,7 @@ impl<L: ThreatLookup> Examination<'_, L> {
                 ),
             }
         }
-        Ok((records, 0))
+        Ok((records, Vec::new()))
     }
 
     fn inspect_structure(&self, record: &mut FileRecord) {
@@ -412,21 +448,24 @@ impl<L: ThreatLookup> Examination<'_, L> {
         }
     }
 
-    /// Compares the files with their state when they were read. `false` when the time ran out.
-    fn look_again(&self, records: Vec<FileRecord>, tally: &mut Tally) -> Result<bool, ErrorCode> {
-        let mut in_time = true;
+    /// Compares the files with their state when they were read.
+    fn look_again(
+        &self,
+        records: Vec<FileRecord>,
+        tally: &mut Tally,
+    ) -> Result<Option<Stopped>, ErrorCode> {
+        let mut stopped = Vec::new();
         for mut record in records {
             match check_control(self.cancellation, self.phases.checking) {
                 Ok(()) => {}
                 Err(ErrorCode::ScanTimedOut) => {
-                    in_time = false;
-                    tally.stopped(record);
+                    stopped.push(record);
                     continue;
                 }
                 Err(code) => return Err(code),
             }
             let path = &record.file.path;
-            self.progress.at(path);
+            self.progress.at(path, record.place);
             match self.scanner.residence_of(path) {
                 Ok(Residence::CloudOnlyFile | Residence::CloudOnlyFolder) => {
                     tally.now_only_in_the_cloud(record);
@@ -438,12 +477,16 @@ impl<L: ThreatLookup> Examination<'_, L> {
             }
             tally.add(record);
         }
-        Ok(in_time)
+        Ok((!stopped.is_empty()).then(|| Stopped {
+            records: stopped,
+            unread: Vec::new(),
+        }))
     }
 
     fn run_content_engine(
         &self,
         records: &mut [FileRecord],
+        deadline: Instant,
         engine_use: &mut EngineUse,
         tally: &mut Tally,
     ) -> Result<RunEnd, ErrorCode> {
@@ -455,13 +498,15 @@ impl<L: ThreatLookup> Examination<'_, L> {
                 .iter()
                 .map(|record| record.file.path.clone())
                 .collect(),
-            deadline: self.phases.work,
+            deadline,
             cancellation: self.cancellation.clone(),
         };
+        let places: Vec<_> = records.iter().map(|record| record.place).collect();
         let mut outcomes: Vec<Vec<FileOutcome>> = vec![Vec::new(); records.len()];
         let run = engine.scan(&request, &mut |result| {
             if let Some(received) = outcomes.get_mut(result.index) {
-                self.progress.at(&request.files[result.index]);
+                self.progress
+                    .at(&request.files[result.index], places[result.index]);
                 received.extend(result.outcomes);
             }
         });
@@ -566,7 +611,7 @@ impl<L: ThreatLookup> Examination<'_, L> {
         }
     }
 
-    fn report(
+    pub(crate) fn report(
         &self,
         listing: &Listing,
         tally: Tally,
@@ -577,6 +622,9 @@ impl<L: ThreatLookup> Examination<'_, L> {
         let scan_notes = tally.notes(listing);
         let mut response = ScanReportResponse {
             target: display_path(&listing.target),
+            scope: tally.scope,
+            places: tally.places,
+            entries_without_effect: Vec::new(),
             database_version: self.database.version.clone(),
             database_release_sequence: self.database.release_sequence,
             database_package_sha256: self.database.package_sha256.clone(),
@@ -610,6 +658,9 @@ impl<L: ThreatLookup> Examination<'_, L> {
         for issue in tally.issues.entries {
             room.add(&mut response.coverage_issues, issue);
         }
+        for entry in tally.entries_without_effect {
+            room.add(&mut response.entries_without_effect, entry);
+        }
         response.report_truncated = room.truncated
             || tally.truncated
             || tally.findings.cut
@@ -619,35 +670,54 @@ impl<L: ThreatLookup> Examination<'_, L> {
             &tally.counts,
             content_status,
             &response.scan_notes,
-            !listing.issues.is_empty() || response.report_truncated,
+            !listing.issues.is_empty() || tally.other_gap || response.report_truncated,
         );
+        // Most of the computer had no part in it, however well the rest went.
+        if response.scope == ScanScope::Quick
+            && response.overall_coverage == OverallCoverage::NoKnownGap
+        {
+            response.overall_coverage = OverallCoverage::Unverified;
+        }
         Ok(completed(self.request_id, response))
     }
 }
 
 /// The counts of the report, and the entries that can still find room in it. The records of a part
 /// are dropped when it is done, so a scan of any size needs the memory of its list and of one part.
-struct Tally {
+pub(crate) struct Tally {
+    pub(crate) scope: ScanScope,
+    /// Of a quick scan.
+    pub(crate) places: Vec<QuickPlaceReport>,
+    pub(crate) entries_without_effect: Vec<String>,
+    /// What only a quick scan has to say.
+    pub(crate) more_notes: Vec<ScanNoteResponse>,
+    /// Something could not be looked at that is in none of the counts.
+    pub(crate) other_gap: bool,
     counts: CoverageCounts,
-    files_seen: u64,
+    pub(crate) files_seen: u64,
     files_scanned: u64,
     bytes_scanned: u64,
     cloud_only_files: u64,
-    ran_out_of_time: bool,
-    not_reached: u64,
+    pub(crate) ran_out_of_time: bool,
+    pub(crate) not_reached: u64,
     engine_stopped: u64,
     saw_other_signatures: bool,
     signatures_changed: u64,
     findings: Kept<FindingResponse>,
-    issues: Kept<CoverageIssueResponse>,
+    pub(crate) issues: Kept<CoverageIssueResponse>,
     truncated: bool,
 }
 
 impl Tally {
-    fn new(listing: &Listing, max_entries: usize) -> Self {
+    pub(crate) fn new(listing: &Listing, max_entries: usize) -> Self {
         // The files that were listed but cannot be opened by their name.
         let unnamed = listing.files_seen - listing.files.len() as u64;
         Self {
+            scope: ScanScope::Place,
+            places: Vec::new(),
+            entries_without_effect: Vec::new(),
+            more_notes: Vec::new(),
+            other_gap: false,
             counts: CoverageCounts {
                 not_examined: unnamed,
                 ..CoverageCounts::default()
@@ -667,14 +737,39 @@ impl Tally {
         }
     }
 
-    fn keep_findings(&mut self, record: &FileRecord) {
+    fn place(&mut self, place: Option<QuickPlace>) -> Option<&mut QuickPlaceReport> {
+        let place = place?;
+        self.places.iter_mut().find(|report| report.place == place)
+    }
+
+    fn count(&mut self, place: Option<QuickPlace>, class: CoverageClass, files: u64) {
+        let add = |counts: &mut CoverageCounts| {
+            *match class {
+                CoverageClass::Examined => &mut counts.examined,
+                CoverageClass::StructureVerified => &mut counts.structure_verified,
+                CoverageClass::CoverageUnverified => &mut counts.coverage_unverified,
+                CoverageClass::PartiallyExamined => &mut counts.partially_examined,
+                CoverageClass::NotExamined => &mut counts.not_examined,
+            } += files;
+        };
+        add(&mut self.counts);
+        if let Some(report) = self.place(place) {
+            add(&mut report.counts);
+        }
+    }
+
+    /// A file that is examined a second time has its findings only once.
+    pub(crate) fn keep_findings(&mut self, record: &FileRecord) {
         for (engine_id, rule_name) in &record.rules {
-            self.findings.add(FindingResponse {
+            let finding = FindingResponse {
                 path: display_path(&record.file.path),
                 sha256: record.file.sha256.clone(),
                 engine_id: *engine_id,
                 rule_name: rule_name.clone(),
-            });
+            };
+            if !self.findings.entries.contains(&finding) {
+                self.findings.add(finding);
+            }
         }
     }
 
@@ -682,13 +777,7 @@ impl Tally {
         self.keep_findings(&record);
         self.files_scanned += 1;
         self.bytes_scanned = self.bytes_scanned.saturating_add(record.file.bytes);
-        *match record.class {
-            CoverageClass::Examined => &mut self.counts.examined,
-            CoverageClass::StructureVerified => &mut self.counts.structure_verified,
-            CoverageClass::CoverageUnverified => &mut self.counts.coverage_unverified,
-            CoverageClass::PartiallyExamined => &mut self.counts.partially_examined,
-            CoverageClass::NotExamined => &mut self.counts.not_examined,
-        } += 1;
+        self.count(record.place, record.class, 1);
         for (source, code) in &record.issues {
             self.issues.add(CoverageIssueResponse {
                 path: display_path(&record.file.path),
@@ -700,36 +789,51 @@ impl Tally {
 
     /// Of a part that the time stopped only the findings are worth telling. The files are counted
     /// together, without a line for each.
-    fn stopped(&mut self, mut record: FileRecord) {
-        record.issues.clear();
-        record.lower(CoverageClass::NotExamined);
+    pub(crate) fn stopped(&mut self, stopped: Stopped) {
+        for mut record in stopped.records {
+            record.issues.clear();
+            record.lower(CoverageClass::NotExamined);
+            self.not_reached(record.place, 1);
+            self.add(record);
+        }
+        for waiting in stopped.unread {
+            self.out_of_time(1, waiting.place);
+        }
         self.ran_out_of_time = true;
-        self.not_reached += 1;
-        self.add(record);
+    }
+
+    fn not_reached(&mut self, place: Option<QuickPlace>, files: u64) {
+        self.ran_out_of_time = true;
+        self.not_reached += files;
+        if let Some(report) = self.place(place) {
+            report.not_reached += files;
+        }
     }
 
     /// Files that nobody read because the time was over.
-    fn out_of_time(&mut self, files: u64) {
-        self.ran_out_of_time = true;
-        self.not_reached += files;
-        self.counts.not_examined += files;
+    pub(crate) fn out_of_time(&mut self, files: u64, place: Option<QuickPlace>) {
+        self.not_reached(place, files);
+        self.count(place, CoverageClass::NotExamined, files);
     }
 
-    fn unread(&mut self, path: &Path, code: CoverageIssueCode) {
-        self.counts.not_examined += 1;
+    fn unread(&mut self, path: &Path, place: Option<QuickPlace>, code: CoverageIssueCode) {
+        self.count(place, CoverageClass::NotExamined, 1);
         self.issues.add(nazar_issue(path, code));
     }
 
     /// A listed file that the provider took away since.
-    fn only_in_the_cloud(&mut self) {
+    fn only_in_the_cloud(&mut self, place: Option<QuickPlace>) {
         self.files_seen -= 1;
         self.cloud_only_files += 1;
+        if let Some(report) = self.place(place) {
+            report.cloud_only += 1;
+        }
     }
 
     /// The same after it was read. What was found in it stays true.
     fn now_only_in_the_cloud(&mut self, record: FileRecord) {
         self.keep_findings(&record);
-        self.only_in_the_cloud();
+        self.only_in_the_cloud(record.place);
     }
 
     fn notes(&self, listing: &Listing) -> Vec<ScanNoteResponse> {
@@ -749,12 +853,13 @@ impl Tally {
         ]
         .into_iter()
         .filter_map(|(code, count)| count.map(|count| ScanNoteResponse { code, count }))
+        .chain(self.more_notes.iter().copied())
         .collect()
     }
 }
 
 /// Entries for the report, no more than could fit into it.
-struct Kept<T> {
+pub(crate) struct Kept<T> {
     entries: Vec<T>,
     max_entries: usize,
     bytes: usize,
@@ -771,7 +876,7 @@ impl<T: Serialize> Kept<T> {
         }
     }
 
-    fn add(&mut self, entry: T) {
+    pub(crate) fn add(&mut self, entry: T) {
         match encoded_size(&entry).and_then(|size| self.bytes.checked_sub(size)) {
             Some(left) if self.entries.len() < self.max_entries => {
                 self.bytes = left;
@@ -782,7 +887,7 @@ impl<T: Serialize> Kept<T> {
     }
 }
 
-fn nazar_issue(path: &Path, code: CoverageIssueCode) -> CoverageIssueResponse {
+pub(crate) fn nazar_issue(path: &Path, code: CoverageIssueCode) -> CoverageIssueResponse {
     CoverageIssueResponse {
         path: display_path(path),
         source: CoverageSource::Nazar,
@@ -848,13 +953,17 @@ fn overall_coverage(
     notes: &[ScanNoteResponse],
     other_gap: bool,
 ) -> OverallCoverage {
-    let is_cloud = |note: &ScanNoteResponse| {
+    // What was left alone on purpose.
+    let is_choice = |note: &ScanNoteResponse| {
         matches!(
             note.code,
-            ScanNoteCode::CloudOnlyFiles | ScanNoteCode::CloudOnlyFolders
+            ScanNoteCode::CloudOnlyFiles
+                | ScanNoteCode::CloudOnlyFolders
+                | ScanNoteCode::OtherKind
+                | ScanNoteCode::UnseenPrograms
         )
     };
-    let other_gap = other_gap || !notes.iter().all(is_cloud);
+    let other_gap = other_gap || !notes.iter().all(is_choice);
     let engine_missing = !matches!(
         content_engine,
         EngineStatus::Ran | EngineStatus::NotConfigured

@@ -22,11 +22,11 @@ use std::{
 use tauri::AppHandle;
 
 use crate::{
-    agent_runtime::ScanCommandResult,
+    agent_runtime::{ScanCommandResult, ScanTarget},
     database_runtime::{DatabaseTrustModeDto, scan_history_root},
 };
 use nazar_protocol::{
-    EngineId, EngineStatus, OverallCoverage, ScanNoteResponse, ScanReportResponse,
+    EngineId, EngineStatus, OverallCoverage, ScanNoteResponse, ScanReportResponse, ScanScope,
 };
 pub(crate) use store::clock;
 use store::{Claim, Content, Folder, Record, RecordId, RecordState, Removal, Seen};
@@ -173,7 +173,7 @@ impl ScanHistory {
     /// A scan starts. Only hands it over.
     pub fn begin(
         &self,
-        selected_path: String,
+        target: &ScanTarget,
         development_fixture: bool,
     ) -> Option<Arc<HistoryTicket>> {
         let id = RecordId::random()?;
@@ -184,7 +184,8 @@ impl ScanHistory {
                 state: RecordState::Begun,
                 started_at: clock(),
                 ended_at: None,
-                selected_path,
+                scope: target.scope(),
+                selected_path: target.path(),
                 development_fixture,
                 result: None,
             },
@@ -396,6 +397,8 @@ pub struct ScanHistoryEntry {
     pub state: ScanHistoryState,
     pub started_at: Option<u64>,
     pub ended_at: Option<u64>,
+    pub scope: ScanScope,
+    /// Absent for a quick scan and for a record that cannot be read.
     pub selected_path: Option<String>,
     pub development_fixture: bool,
     pub database_trust_mode: Option<DatabaseTrustModeDto>,
@@ -409,9 +412,11 @@ pub struct ScanHistoryEntry {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanSummaryDto {
+    pub scope: ScanScope,
     pub files_seen: u64,
     /// Only the class `examined`, not files whose content was not proven.
     pub examined: u64,
+    pub coverage_unverified: u64,
     pub overall_coverage: OverallCoverage,
     pub coverage_issue_count: usize,
     pub finding_count: usize,
@@ -446,8 +451,10 @@ impl ScanSummaryDto {
     fn new(report: &ScanReportResponse) -> Self {
         let paths: HashSet<_> = report.findings.iter().map(|it| &it.path).collect();
         Self {
+            scope: report.scope,
             files_seen: report.files_seen,
             examined: report.coverage_counts.examined,
+            coverage_unverified: report.coverage_counts.coverage_unverified,
             overall_coverage: report.overall_coverage,
             coverage_issue_count: report.coverage_issues.len(),
             finding_count: report.findings.len(),
@@ -473,6 +480,7 @@ impl ScanHistoryEntry {
                 state: ScanHistoryState::Unreadable,
                 started_at: None,
                 ended_at: None,
+                scope: ScanScope::Place,
                 selected_path: None,
                 development_fixture: false,
                 database_trust_mode: None,
@@ -494,7 +502,8 @@ impl ScanHistoryEntry {
             },
             started_at: Some(record.started_at),
             ended_at: record.ended_at,
-            selected_path: Some(record.selected_path.clone()),
+            scope: record.scope,
+            selected_path: record.selected_path.clone(),
             development_fixture: record.development_fixture,
             database_trust_mode: result.and_then(|result| result.database_trust_mode),
             program_version: Some(record.program_version.clone()),

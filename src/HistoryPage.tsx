@@ -24,7 +24,7 @@ import { ToneIcon } from "./Icon";
 import type { ReportedScan } from "./reportText.js";
 import { scanTitle, scanTone } from "./resultText.js";
 import { ScanEndNotice, ScanResultView, renderTechnicalError } from "./ScanResultView";
-import { ShownName } from "./ShownName";
+import { ShownPlace } from "./ShownName";
 import type { ScanHistoryEntry, ScanRecord } from "./scanHistory";
 import { useRepeatedLook, type ScanHistoryHandle } from "./useScanHistory";
 
@@ -295,7 +295,15 @@ function HistoryRow({
         </button>
         {entry.developmentFixture && <small>{t("harmlessTestMark")}</small>}
       </th>
-      <td>{entry.selectedPath === null ? "–" : <code><PathText path={entry.selectedPath} /></code>}</td>
+      <td>
+        {entry.scope === "quick" ? (
+          t("quickScan")
+        ) : entry.selectedPath === null ? (
+          "–"
+        ) : (
+          <code><PathText path={entry.selectedPath} /></code>
+        )}
+      </td>
       <td className="history-table__number">{examinedText(entry, language)}</td>
       <td>{time === null ? "–" : formatWhen(time, now, language)}</td>
     </tr>
@@ -351,6 +359,9 @@ function HistoryRecord({
     ...(lost || errorKey !== null ? { state: "unreadable" as const } : {}),
   };
   const time = entry && entryTime(entry);
+  const place = entry && (entry.scope === "quick" || entry.selectedPath !== null) && (
+    <ShownPlace scope={entry.scope} selectedPath={entry.selectedPath} t={t} />
+  );
   const reported = useMemo<ReportedScan | null>(
     () =>
       record && !lost && !["running", "unreadable"].includes(record.entry.state)
@@ -360,6 +371,7 @@ function HistoryRecord({
             endedAt: entryTime(record.entry),
             harmlessTest: entryEnd(record.entry).harmlessTest,
             programVersion: record.entry.programVersion,
+            scope: record.entry.scope,
             selectedPath: record.entry.selectedPath,
             technicalError: null,
           }
@@ -389,7 +401,7 @@ function HistoryRecord({
           {errorKey !== null && !unreadable ? (
             <p className="inline-error" role="alert">{t(errorKey)}</p>
           ) : unreadable || lost ? (
-            <ScanEndNotice errorCode={null} state="unreadable" t={t} />
+            <ScanEndNotice errorCode={null} scope="place" state="unreadable" t={t} />
           ) : !record ? (
             <p className="muted" role="status">{t("historyOpening")}</p>
           ) : record.result ? (
@@ -398,15 +410,16 @@ function HistoryRecord({
               language={language}
               result={record.result}
               scannedAt={entryTime(record.entry)}
+              scope={record.entry.scope}
               t={t}
             />
           ) : (
-            <ScanEndNotice errorCode={null} state={record.entry.state} t={t} />
+            <ScanEndNotice errorCode={null} scope={record.entry.scope} state={record.entry.state} t={t} />
           )}
-          {entry?.selectedPath && !(record?.result?.report && !lost) && (
+          {place && !(record?.result?.report && !lost) && (
             <div className="path-row">
               <span>{t("path")}</span>
-              <code><ShownName>{entry.selectedPath}</ShownName></code>
+              {place}
             </div>
           )}
         </div>
@@ -471,7 +484,7 @@ function HistoryRecord({
             <strong>{scanTitle(end, language, t)}</strong>
             {time !== null && ` · ${formatMoment(time, language)}`}
           </p>
-          {entry?.selectedPath && <p><code><ShownName>{entry.selectedPath}</ShownName></code></p>}
+          {place && <p>{place}</p>}
           <p>{t("deleteOneText")}</p>
           <p>{t("deleteFilesStay")}</p>
         </AskingWindow>

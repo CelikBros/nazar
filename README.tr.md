@@ -32,6 +32,7 @@ siber güvenlik platformudur. Bu depo şu anda ürünün ilk masaüstü temelini
   arşivlerinin içeriğini değil yapısını denetler
 - Build kanalına göre ayrılmış veritabanı güven store'ları; preview/stable build'ler
   yeniden üretilebilir geliştirme demo köküne geri dönemez
+- Windows'ta tehditlerin genellikle geldiği veya başladığı yerlere bakan hızlı tarama ve adıyla sunulan USB bellekler
 - Native dosya veya klasör seçimi, arka plan tarama durumu ve kullanıcı tarafından istenen tarama iptali
 - Uydurma tamamlanma yüzdesi olmadan dosya ve taranan bayt için hız sınırlandırılmış canlı sayaçlar
 - Uzak içerik yüklemeyen sıkı Content Security Policy

@@ -1,6 +1,6 @@
 use nazar_agent::{end_with_input, serve, serve_with_database_store};
 use nazar_ipc_client::AgentClient;
-use nazar_protocol::END_WITH_INPUT_ARGUMENT;
+use nazar_protocol::{END_WITH_INPUT_ARGUMENT, MAX_QUICK_SCAN_DURATION_MS};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -55,6 +55,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let response = client.scan_path("cli-scan-1".to_owned(), path.clone())?;
             println!("{}", serde_json::to_string(&response)?);
         }
+        [command, endpoint, token] if command == "quick" => {
+            let client = AgentClient::new(endpoint.clone(), token.clone(), None)?;
+            let response = client.scan_quick_with_progress_for(
+                "cli-scan-1".to_owned(),
+                MAX_QUICK_SCAN_DURATION_MS,
+                None,
+                |_| {},
+            )?;
+            println!("{}", serde_json::to_string(&response)?);
+        }
         [command, endpoint, token, scan_id] if command == "cancel" => {
             let client = AgentClient::new(endpoint.clone(), token.clone(), None)?;
             let response = client.cancel_scan(scan_id.clone())?;
@@ -62,7 +72,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "usage / kullanım: nazar-agent <serve|health|scan|cancel> <endpoint> <64-char-session-token> [path-or-scan-id|database-root public-key [expected-package-sha256]]"
+                "usage / kullanım: nazar-agent <serve|health|scan|quick|cancel> <endpoint> <64-char-session-token> [path-or-scan-id|database-root public-key [expected-package-sha256]]"
                     .into(),
             );
         }

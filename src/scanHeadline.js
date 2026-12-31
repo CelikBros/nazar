@@ -3,8 +3,10 @@ const knownCoverage = new Set(["no_known_gap", "unverified", "incomplete"]);
 /** The numbers a list row has; a full report is brought to them before it is judged. */
 export function summarizeReport(report) {
   return {
+    scope: report.scope ?? "place",
     filesSeen: report.filesSeen,
     examined: report.coverageCounts?.examined ?? 0,
+    coverageUnverified: report.coverageCounts?.coverageUnverified ?? 0,
     overallCoverage: report.overallCoverage,
     coverageIssueCount: report.coverageIssues.length,
     findingCount: report.findings.length,
@@ -14,6 +16,17 @@ export function summarizeReport(report) {
     scanNotes: report.scanNotes ?? [],
     fileListComplete: report.fileListComplete ?? true,
   };
+}
+
+/**
+ * How many files the number of examined ones stands against. A quick scan also saw files that it
+ * left alone; without them its "12 / 12" would read like a complete examination.
+ */
+export function seenFiles({ scope, filesSeen, scanNotes }) {
+  if ((scope ?? "place") === "place") return filesSeen;
+  return (scanNotes ?? [])
+    .filter(({ code }) => code === "other_kind" || code === "cloud_only_files")
+    .reduce((sum, { count }) => sum + count, filesSeen);
 }
 
 /**
@@ -27,12 +40,18 @@ export function onlyHashesCompared(summary) {
   );
 }
 
-const cloudCodes = new Set(["cloud_only_files", "cloud_only_folders"]);
+/** Left alone on purpose, or never shown to Nazar; every other note is a gap in the examination. */
+const leftAloneCodes = new Set([
+  "cloud_only_files",
+  "cloud_only_folders",
+  "other_kind",
+  "unseen_programs",
+]);
 
 /** The best coverage the notes allow; one that is not known counts as a gap. */
 function coverageByNotes({ scanNotes, fileListComplete }) {
   const notes = scanNotes ?? [];
-  if (fileListComplete === false || notes.some(({ code }) => !cloudCodes.has(code))) {
+  if (fileListComplete === false || notes.some(({ code }) => !leftAloneCodes.has(code))) {
     return "incomplete";
   }
   return notes.length > 0 ? "unverified" : "no_known_gap";
@@ -40,8 +59,10 @@ function coverageByNotes({ scanNotes, fileListComplete }) {
 
 /**
  * What a completed report says first. The Agent judges the coverage; the interface may only
- * show something worse, never something better.
+ * show something worse, never something better. A quick scan looks at a few places only, so it has
+ * words of its own and never those of a place without a known gap.
  * Tamamlanmış raporun ilk sözü. Kapsamı Agent değerlendirir; arayüz ancak daha kötüsünü gösterebilir.
+ * Hızlı taramanın kendi sözleri vardır; eksiksiz bir taramanın sözlerini hiç kullanmaz.
  */
 export function summaryHeadline(summary) {
   const matchedFiles = Math.max(summary.matchedFiles, summary.findingCount > 0 ? 1 : 0);
@@ -53,19 +74,30 @@ export function summaryHeadline(summary) {
       ? "incomplete"
       : summary.overallCoverage;
   const byNotes = coverageByNotes(summary);
+  const quick = (summary.scope ?? "place") !== "place";
   const coverage = [judged, byNotes].includes("incomplete")
     ? "incomplete"
-    : judged === "no_known_gap"
-      ? byNotes
-      : judged;
-  let kind = coverage;
+    : quick
+      ? "unverified"
+      : judged === "no_known_gap"
+        ? byNotes
+        : judged;
+  let kind = quick ? quickKind(summary, coverage) : coverage;
   if (matchedFiles > 0) {
     kind = "finding";
-  } else if (summary.filesSeen === 0 && coverage !== "incomplete") {
+  } else if (!quick && summary.filesSeen === 0 && coverage !== "incomplete") {
     // Files that were left alone are something else than an empty place.
     kind = byNotes === "unverified" ? "only_cloud" : "no_files";
   }
-  return { kind, coverage, matchedFiles, atLeast: summary.reportTruncated };
+  return { kind, coverage, matchedFiles, atLeast: summary.reportTruncated, quick };
+}
+
+function quickKind(summary, coverage) {
+  if (coverage === "incomplete") return "quick_incomplete";
+  if (summary.filesSeen === 0) return "quick_no_files";
+  return summary.coverageUnverified > 0 || onlyHashesCompared(summary)
+    ? "quick_unverified"
+    : "quick";
 }
 
 export function scanHeadline(report) {

@@ -2,8 +2,8 @@ use super::{store::*, *};
 use crate::agent_runtime::ScanCommandState;
 use nazar_protocol::{
     ActionPolicy, CoverageCounts, CoverageIssueCode, CoverageIssueResponse, CoverageSource,
-    EngineId, EngineReport, EngineStatus, ErrorCode, FindingResponse, ScanNoteCode,
-    SignatureSourceResponse,
+    EngineId, EngineReport, EngineStatus, ErrorCode, FindingResponse, QuickPlace, QuickPlaceReport,
+    ScanNoteCode, SignatureSourceResponse,
 };
 use std::{
     collections::BTreeSet,
@@ -99,6 +99,10 @@ impl ScanHistory {
     }
 }
 
+fn chosen(path: &str) -> ScanTarget {
+    ScanTarget::Place(path.to_owned())
+}
+
 fn report() -> ScanReportResponse {
     let finding = |path: &str, engine_id| FindingResponse {
         path: path.to_owned(),
@@ -155,6 +159,9 @@ fn report() -> ScanReportResponse {
             },
         ],
         file_list_complete: false,
+        scope: ScanScope::Place,
+        places: Vec::new(),
+        entries_without_effect: Vec::new(),
         actions: Vec::new(),
         action_policy: ActionPolicy::ReportOnly,
         report_truncated: true,
@@ -189,7 +196,8 @@ fn begun(id: &RecordId, started_at: u64) -> Record {
         state: RecordState::Begun,
         started_at,
         ended_at: None,
-        selected_path: "C:\\Örnek klasör".to_owned(),
+        scope: ScanScope::Place,
+        selected_path: Some("C:\\Örnek klasör".to_owned()),
         development_fixture: false,
         result: None,
     }
@@ -228,7 +236,7 @@ fn states(folder: &Folder, now: u64) -> Vec<(String, ScanHistoryState)> {
 }
 
 fn scan(history: &ScanHistory, result: Option<ScanCommandResult>) -> Arc<HistoryTicket> {
-    let ticket = history.begin("C:\\Örnek klasör".to_owned(), false).unwrap();
+    let ticket = history.begin(&chosen("C:\\Örnek klasör"), false).unwrap();
     ticket.end(clock(), result);
     ticket.wait(Duration::from_secs(60));
     history.wait_for_the_disk();
@@ -259,6 +267,85 @@ fn a_record_of_the_present_version_stays_readable() {
     let kept = include_str!("record-2.txt").replace("\r\n", "\n");
     assert_eq!(record.text().unwrap(), kept);
     assert_eq!(read_kept(&id, &kept), Some(record));
+}
+
+fn quick_record() -> (RecordId, Record) {
+    let (id, mut record) = kept_record();
+    record.scope = ScanScope::Quick;
+    record.selected_path = None;
+    let result = record.result.as_mut().unwrap();
+    result.selected_path = None;
+    let report = result.report.as_mut().unwrap();
+    report.target = String::new();
+    report.scope = ScanScope::Quick;
+    report.places = vec![QuickPlaceReport {
+        place: QuickPlace::Downloads,
+        counts: report.coverage_counts,
+        not_reached: 1,
+        too_large: 0,
+        other_kind: 340,
+        cloud_only: 74,
+        without_effect: 0,
+        complete: false,
+    }];
+    (id, record)
+}
+
+#[test]
+fn a_record_of_a_quick_scan_keeps_what_was_looked_at() {
+    let (id, record) = quick_record();
+    let kept = include_str!("record-2-quick.txt").replace("\r\n", "\n");
+    assert_eq!(record.text().unwrap(), kept);
+    assert_eq!(read_kept(&id, &kept), Some(record.clone()));
+
+    let folder = TestFolder::new();
+    put(&folder.folder(), &record);
+    let entry = folder.window().entries().remove(0);
+    assert_eq!((entry.scope, entry.selected_path), (ScanScope::Quick, None));
+}
+
+#[test]
+fn a_record_keeps_the_entries_that_start_nothing() {
+    let (id, mut record) = quick_record();
+    let result = record.result.as_mut().unwrap();
+    let report = result.report.as_mut().unwrap();
+    report.places[0].without_effect = 2;
+    report.entries_without_effect = vec!["HKCU\\Run\\a".to_owned(), "HKCU\\Run\\b".to_owned()];
+    assert_eq!(read_kept(&id, &record.text().unwrap()), Some(record));
+}
+
+#[test]
+fn a_quick_scan_is_never_recorded_as_the_scan_of_a_place() {
+    let (_, quick) = quick_record();
+    let (_, place) = kept_record();
+    let mixed = [
+        Record {
+            scope: ScanScope::Place,
+            ..quick.clone()
+        },
+        Record {
+            scope: ScanScope::Place,
+            selected_path: place.selected_path.clone(),
+            ..quick.clone()
+        },
+        Record {
+            scope: ScanScope::Quick,
+            ..place.clone()
+        },
+        Record {
+            scope: ScanScope::Quick,
+            selected_path: None,
+            ..place.clone()
+        },
+        Record {
+            selected_path: None,
+            ..place.clone()
+        },
+    ];
+    assert!(quick.text().is_some() && place.text().is_some());
+    for record in mixed {
+        assert_eq!(record.text(), None, "{record:?}");
+    }
 }
 
 /// Written before a report could say anything about the whole scan.
@@ -326,8 +413,10 @@ fn every_end_is_recorded_as_it_was_told() {
         assert_eq!(
             entry.summary,
             completed.then_some(ScanSummaryDto {
+                scope: ScanScope::Place,
                 files_seen: 10,
                 examined: 4,
+                coverage_unverified: 1,
                 overall_coverage: OverallCoverage::Incomplete,
                 coverage_issue_count: 1,
                 finding_count: 3,
@@ -354,7 +443,7 @@ fn every_end_is_recorded_as_it_was_told() {
 fn the_page_receives_what_was_agreed() {
     let folder = TestFolder::new();
     let history = folder.window();
-    let ticket = history.begin("C:\\Örnek".to_owned(), true).unwrap();
+    let ticket = history.begin(&chosen("C:\\Örnek"), true).unwrap();
     ticket.end(clock(), Some(told(ScanCommandState::Completed)));
     history.wait_for_the_disk();
     let id = ticket.id().unwrap();
@@ -373,8 +462,9 @@ fn the_page_receives_what_was_agreed() {
     assert_eq!(
         entry["summary"],
         serde_json::json!({
-            "filesSeen": 10, "examined": 4, "overallCoverage": "incomplete",
-            "coverageIssueCount": 1, "findingCount": 3, "matchedFiles": 2,
+            "scope": "place",
+            "filesSeen": 10, "examined": 4, "coverageUnverified": 1,
+            "overallCoverage": "incomplete", "coverageIssueCount": 1, "findingCount": 3, "matchedFiles": 2,
             "reportTruncated": true, "contentEngineStatus": "ran",
             "scanNotes": [
                 {"code": "time_limit", "count": 1},
@@ -432,8 +522,8 @@ fn a_scan_is_running_until_its_end_and_two_windows_do_not_disturb_each_other() {
     let folder = TestFolder::new();
     let (here, there) = (folder.window(), folder.window());
     let (one, two) = (
-        here.begin("C:\\one".to_owned(), false).unwrap(),
-        there.begin("C:\\two".to_owned(), false).unwrap(),
+        here.begin(&chosen("C:\\one"), false).unwrap(),
+        there.begin(&chosen("C:\\two"), false).unwrap(),
     );
     here.wait_for_the_disk();
     there.wait_for_the_disk();
@@ -881,7 +971,7 @@ fn a_record_is_not_pruned_in_the_step_that_wrote_it() {
         put(&store, &completed(&number(scan), now - 60));
     }
     let history = folder.window();
-    let ticket = history.begin("C:\\one".to_owned(), false).unwrap();
+    let ticket = history.begin(&chosen("C:\\one"), false).unwrap();
     ticket.end(now - 5 * 365 * DAY, Some(told(ScanCommandState::Completed)));
     ticket.wait(Duration::from_secs(60));
     history.wait_for_the_disk();
@@ -904,7 +994,7 @@ fn a_folder_that_refuses_files_costs_the_record_only() {
     let folder = TestFolder::new();
     let history = folder.window();
     let good = scan(&history, None).id().unwrap();
-    let ticket = history.begin("C:\\one".to_owned(), false).unwrap();
+    let ticket = history.begin(&chosen("C:\\one"), false).unwrap();
     history.wait_for_the_disk();
     folder.refuse_new_files(true);
     if fs::write(folder.0.join("probe"), "").is_ok() {
@@ -972,7 +1062,7 @@ fn switched_off_nothing_new_is_written_and_the_old_stays() {
     let folder = TestFolder::new();
     let history = folder.window();
     let old = scan(&history, None).id().unwrap();
-    let running = history.begin("C:\\one".to_owned(), false).unwrap();
+    let running = history.begin(&chosen("C:\\one"), false).unwrap();
     history.wait_for_the_disk();
     assert_eq!(history.entries().len(), 2);
 
@@ -1008,7 +1098,7 @@ fn deleting_everything_leaves_a_running_scan() {
     for _ in 0..3 {
         scan(&history, Some(told(ScanCommandState::Completed)));
     }
-    let running = history.begin("C:\\one".to_owned(), false).unwrap();
+    let running = history.begin(&chosen("C:\\one"), false).unwrap();
     history.wait_for_the_disk();
     let deletion = history.shared.delete_all().unwrap();
     assert_eq!((deletion.deleted, deletion.remaining), (3, 1));
@@ -1041,7 +1131,7 @@ fn a_record_that_would_be_too_large_is_not_written() {
 fn an_end_that_comes_right_before_the_exit_is_written() {
     let folder = TestFolder::new();
     let history = folder.window();
-    let ticket = history.begin("C:\\one".to_owned(), false).unwrap();
+    let ticket = history.begin(&chosen("C:\\one"), false).unwrap();
     ticket.end(clock(), Some(told(ScanCommandState::Completed)));
     history.settle(Duration::from_secs(60));
     assert_eq!(ticket.outcome(), Some(HistoryOutcome::Saved));
@@ -1056,7 +1146,7 @@ fn nothing_that_is_logged_names_a_path() {
     let folder = TestFolder::new();
     let ticket = folder
         .window()
-        .begin("C:\\Users\\somebody".to_owned(), false)
+        .begin(&chosen("C:\\Users\\somebody"), false)
         .unwrap();
     assert!(!format!("{ticket:?}").contains("somebody"));
 }

@@ -78,6 +78,33 @@ test("a place whose files lie only in the cloud is not an empty one", () => {
   }
 });
 
+test("a quick scan never has the headline of a place without a known gap", () => {
+  const ran = [{ id: "clamav", status: "ran" }];
+  const quick = (changes = {}) => {
+    const { kind, coverage, quick: marked } = scanHeadline(
+      report({ scope: "quick", engines: ran, overallCoverage: "unverified", ...changes }),
+    );
+    assert.equal(marked, true);
+    return [kind, coverage];
+  };
+  // Even when the Agent were to say so.
+  assert.deepEqual(quick({ overallCoverage: "no_known_gap" }), ["quick", "unverified"]);
+  assert.deepEqual(quick(), ["quick", "unverified"]);
+  for (const code of ["other_kind", "unseen_programs", "cloud_only_files"]) {
+    assert.deepEqual(quick({ scanNotes: [{ code, count: 3 }] }), ["quick", "unverified"], code);
+  }
+  for (const code of ["too_large", "time_limit", "new_code"]) {
+    const made = quick({ scanNotes: [{ code, count: 3 }] });
+    assert.deepEqual(made, ["quick_incomplete", "incomplete"], code);
+  }
+  assert.deepEqual(quick({ fileListComplete: false })[0], "quick_incomplete");
+  assert.deepEqual(quick({ coverageIssues: [issue], overallCoverage: "incomplete" })[0], "quick_incomplete");
+  assert.deepEqual(quick({ filesSeen: 0 }), ["quick_no_files", "unverified"]);
+  assert.deepEqual(quick({ engines: [] })[0], "quick_unverified");
+  assert.deepEqual(quick({ coverageCounts: { coverageUnverified: 1 } })[0], "quick_unverified");
+  assert.deepEqual(quick({ findings: [finding], overallCoverage: "no_known_gap" }), ["finding", "unverified"]);
+});
+
 test("reasons are grouped per file and sources per reason", () => {
   assert.deepEqual(
     groupCoverageIssues([

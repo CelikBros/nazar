@@ -9,13 +9,15 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use thiserror::Error;
 
+mod drives;
 mod residence;
 mod stamp;
 mod streams;
 
+pub use drives::may_download;
 pub use residence::{Residence, ResidenceSource, SystemResidence};
 pub use stamp::{FileIdentity, FileStamp};
 pub use streams::ExtraStreams;
@@ -149,6 +151,20 @@ impl<L: ThreatLookup> Scanner<L> {
         deadline: Instant,
         progress: &mut dyn FnMut(u64, &Path),
     ) -> Result<Listing, ScanError> {
+        self.list_except(target, &[], cancellation, deadline, progress)
+    }
+
+    /// As [`Self::list`], but the folders `left_out` are not entered and nothing is said about them.
+    /// They have to be written as the walk writes them: `target` and the names as they are in the
+    /// folders.
+    pub fn list_except(
+        &self,
+        target: impl AsRef<Path>,
+        left_out: &[PathBuf],
+        cancellation: &CancellationToken,
+        deadline: Instant,
+        progress: &mut dyn FnMut(u64, &Path),
+    ) -> Result<Listing, ScanError> {
         let own_limit = Instant::now()
             .checked_add(Duration::from_millis(self.limits.max_duration_ms))
             .ok_or(ScanError::InvalidLimits)?;
@@ -156,23 +172,14 @@ impl<L: ThreatLookup> Scanner<L> {
 
         check_scan_control(cancellation, deadline)?;
         let target = target.as_ref();
-        if !target.components().all(|component| match component {
-            Component::Normal(name) => names_itself(name),
-            _ => true,
-        }) {
-            return Err(ScanError::UnsupportedRootPath);
-        }
-        let metadata_error = |source| ScanError::Io {
-            operation: IoOperation::ReadMetadata,
-            source,
-        };
+        check_names(target)?;
         let mut list = ListBuilder {
             listing: Listing::new(target.to_path_buf()),
             limits: &self.limits,
             bytes: 0,
         };
         // Before anything that would open the target.
-        match self.residence.of_path(target).map_err(metadata_error)? {
+        match self.residence.of_path(target).map_err(no_metadata)? {
             Residence::Local => {}
             Residence::CloudOnlyFile => {
                 list.listing.cloud_only_files = 1;
@@ -185,7 +192,7 @@ impl<L: ThreatLookup> Scanner<L> {
         }
         let metadata = fs::symlink_metadata(target);
         check_scan_control(cancellation, deadline)?;
-        let metadata = metadata.map_err(metadata_error)?;
+        let metadata = metadata.map_err(no_metadata)?;
 
         if is_link_or_reparse_point(&metadata) {
             return Err(ScanError::RootLinkOrReparsePoint);
@@ -194,10 +201,9 @@ impl<L: ThreatLookup> Scanner<L> {
             self.check_size(metadata.len())?;
             list.listing.is_single_file = true;
             list.listing.files_seen = 1;
-            list.listing.files.push(ListedFile {
-                path: target.to_path_buf(),
-                size: metadata.len(),
-            });
+            list.listing
+                .files
+                .push(ListedFile::new(target.to_path_buf(), &metadata));
             progress(1, target);
             return Ok(list.listing);
         }
@@ -205,7 +211,15 @@ impl<L: ThreatLookup> Scanner<L> {
             return Err(ScanError::UnsupportedRootType);
         }
 
-        match self.list_directory(target, cancellation, deadline, &mut list, progress) {
+        let walk = self.list_directory(
+            target,
+            left_out,
+            cancellation,
+            deadline,
+            &mut list,
+            progress,
+        );
+        match walk {
             Ok(()) => {}
             Err(Interruption::Limit(limit)) => list.listing.stopped_by = Some(limit),
             Err(Interruption::Error(error)) => return Err(error),
@@ -216,6 +230,7 @@ impl<L: ThreatLookup> Scanner<L> {
     fn list_directory(
         &self,
         root: &Path,
+        left_out: &[PathBuf],
         cancellation: &CancellationToken,
         deadline: Instant,
         list: &mut ListBuilder<'_>,
@@ -264,6 +279,9 @@ impl<L: ThreatLookup> Scanner<L> {
                     continue;
                 };
                 let path = entry.path();
+                if left_out.contains(&path) {
+                    continue;
+                }
                 // Comes first: whatever else is wrong with it, such a file is not to be touched.
                 match self.residence.of_entry(&entry) {
                     Ok(Residence::Local) => {}
@@ -309,14 +327,53 @@ impl<L: ThreatLookup> Scanner<L> {
                     list.reserve(&path)?;
                     list.count_file()?;
                     progress(list.listing.files_seen, &path);
-                    list.listing.files.push(ListedFile {
-                        path,
-                        size: metadata.len(),
-                    });
+                    list.listing.files.push(ListedFile::new(path, &metadata));
                 }
             }
         }
         Ok(())
+    }
+
+    /// One file that is known by its path. It is not opened, and a link is not followed.
+    pub fn find_file(&self, path: &Path) -> Result<FoundFile, ScanError> {
+        check_names(path)?;
+        match self.residence.of_path(path).map_err(no_metadata)? {
+            Residence::Local => {}
+            Residence::CloudOnlyFile => return Ok(FoundFile::CloudOnly),
+            Residence::CloudOnlyFolder => return Err(ScanError::UnsupportedRootType),
+        }
+        let metadata = fs::symlink_metadata(path).map_err(no_metadata)?;
+        if is_link_or_reparse_point(&metadata) {
+            Err(ScanError::RootLinkOrReparsePoint)
+        } else if !metadata.is_file() {
+            Err(ScanError::UnsupportedRootType)
+        } else {
+            Ok(FoundFile::Local(ListedFile::new(
+                path.to_path_buf(),
+                &metadata,
+            )))
+        }
+    }
+
+    /// The first bytes of a listed file, at most `count`, unless it lies only in the cloud by now.
+    /// Opening it can move its change time, so [`Self::read_file`] takes its first stamp later.
+    pub fn first_bytes(&self, path: &Path, count: usize) -> Result<Vec<u8>, ScanError> {
+        let failed = |operation| move |source| ScanError::Io { operation, source };
+        if self.residence.of_path(path).map_err(no_metadata)? != Residence::Local {
+            return Err(ScanError::CloudOnly);
+        }
+        let listed = FileStamp::read(path).map_err(no_metadata)?;
+        let file = File::open(path).map_err(failed(IoOperation::OpenFile))?;
+        let metadata = file.metadata().map_err(no_metadata)?;
+        // The opening follows a link that took the place of the file since.
+        if FileStamp::new(&file, &metadata).identity != listed.identity {
+            return Err(ScanError::FileChanged);
+        }
+        let mut bytes = Vec::new();
+        file.take(count as u64)
+            .read_to_end(&mut bytes)
+            .map_err(failed(IoOperation::ReadFile))?;
+        Ok(bytes)
     }
 
     fn check_size(&self, size: u64) -> Result<(), ScanError> {
@@ -462,7 +519,7 @@ pub struct Listing {
 }
 
 impl Listing {
-    fn new(target: PathBuf) -> Self {
+    pub fn new(target: PathBuf) -> Self {
         Self {
             target,
             files: Vec::new(),
@@ -482,6 +539,26 @@ pub struct ListedFile {
     pub path: PathBuf,
     /// As the listing said; the file itself may tell another one when it is opened.
     pub size: u64,
+    /// When it was made here or last written, whichever is later: a file that was copied or
+    /// unpacked keeps its old time of writing.
+    pub newest: Option<SystemTime>,
+}
+
+impl ListedFile {
+    fn new(path: PathBuf, metadata: &Metadata) -> Self {
+        Self {
+            path,
+            size: metadata.len(),
+            newest: metadata.modified().ok().max(metadata.created().ok()),
+        }
+    }
+}
+
+/// What [`Scanner::find_file`] found under a path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FoundFile {
+    Local(ListedFile),
+    CloudOnly,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -608,6 +685,21 @@ pub enum ScanError {
     UnsupportedRootType,
 }
 
+fn no_metadata(source: io::Error) -> ScanError {
+    ScanError::Io {
+        operation: IoOperation::ReadMetadata,
+        source,
+    }
+}
+
+fn check_names(path: &Path) -> Result<(), ScanError> {
+    let kept = path.components().all(|component| match component {
+        Component::Normal(name) => names_itself(name),
+        _ => true,
+    });
+    kept.then_some(()).ok_or(ScanError::UnsupportedRootPath)
+}
+
 fn check_scan_control(
     cancellation: &CancellationToken,
     deadline: Instant,
@@ -664,8 +756,8 @@ fn is_link_or_reparse_point(metadata: &Metadata) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        CancellationToken, FileStamp, Listing, ListingLimit, Residence, ResidenceSource, ScanError,
-        ScanIssueCode, ScanLimits, ScannedFile, Scanner, ThreatLookup, ThreatMatch,
+        CancellationToken, FileStamp, FoundFile, Listing, ListingLimit, Residence, ResidenceSource,
+        ScanError, ScanIssueCode, ScanLimits, ScannedFile, Scanner, ThreatLookup, ThreatMatch,
     };
     use sha2::{Digest, Sha256};
     use std::collections::HashMap;
@@ -734,6 +826,83 @@ mod tests {
             .map(|file| read(scanner, &file.path))
             .collect::<Result<_, _>>()?;
         Ok((listing, files))
+    }
+
+    #[test]
+    fn a_file_known_by_its_path_is_looked_at_as_carefully_as_a_listed_one() {
+        let directory = tempdir().expect("temporary directory should be created");
+        let root = directory.path();
+        let file = root.join("here.bin");
+        let cloud = root.join("cloud.bin");
+        for path in [&file, &cloud] {
+            fs::write(path, b"content").expect("fixture should be written");
+        }
+        let scanner = Scanner::new(TestLookup::default(), ScanLimits::default())
+            .expect("limits should be valid")
+            .with_residence(Arc::new(NamedResidence));
+
+        let listed = list(&scanner, &file).expect("an answer").files.remove(0);
+        assert!(listed.newest.is_some());
+        assert_eq!(
+            scanner.find_file(&file).expect("the file"),
+            FoundFile::Local(listed)
+        );
+        assert_eq!(
+            scanner.find_file(&cloud).expect("an answer"),
+            FoundFile::CloudOnly
+        );
+        assert!(matches!(
+            scanner.find_file(root),
+            Err(ScanError::UnsupportedRootType)
+        ));
+        assert!(matches!(
+            scanner.find_file(&root.join("gone.bin")),
+            Err(ScanError::Io { .. })
+        ));
+
+        assert_eq!(scanner.first_bytes(&file, 3).expect("bytes"), b"con");
+        assert_eq!(scanner.first_bytes(&file, 99).expect("bytes"), b"content");
+        assert!(matches!(
+            scanner.first_bytes(&cloud, 3),
+            Err(ScanError::CloudOnly)
+        ));
+        #[cfg(unix)]
+        {
+            let link = root.join("link.bin");
+            std::os::unix::fs::symlink(&file, &link).expect("link should be made");
+            assert!(matches!(
+                scanner.find_file(&link),
+                Err(ScanError::RootLinkOrReparsePoint)
+            ));
+            assert!(matches!(
+                scanner.first_bytes(&link, 3),
+                Err(ScanError::FileChanged)
+            ));
+        }
+    }
+
+    #[test]
+    fn a_folder_that_is_left_out_is_neither_entered_nor_counted() {
+        let directory = tempdir().expect("temporary directory should be created");
+        let root = directory.path();
+        for folder in ["out", "in"] {
+            fs::create_dir(root.join(folder)).expect("folder should be created");
+            fs::write(root.join(folder).join("a.bin"), b"a").expect("fixture");
+        }
+        let scanner = Scanner::new(TestLookup::default(), ScanLimits::default())
+            .expect("limits should be valid");
+        let listing = scanner
+            .list_except(
+                root,
+                &[root.join("out")],
+                &CancellationToken::default(),
+                soon(),
+                &mut |_, _| {},
+            )
+            .expect("scan should succeed");
+        assert_eq!(listing.files_seen, 1);
+        assert_eq!(listing.files[0].path, root.join("in").join("a.bin"));
+        assert!(listing.issues.is_empty());
     }
 
     /// Judges by the name.

@@ -197,13 +197,27 @@ Details and limits are in [scan engine integration](engine-integration.en.md).
   downloaded, and the drive of a cloud program that looks like an ordinary disk is not recognised
   ([details](engine-integration.en.md#files-that-lie-only-in-the-cloud)). Microsoft WebView2, which draws the window, opens connections of its own that Nazar does not ask for.
 
-### Added by stage 4a so far (development only)
+### Added by stage 4a (development only)
 
+- A [quick scan](engine-integration.en.md#the-quick-scan) on Windows: Downloads, what starts with the system,
+  Desktop, the person's temporary files, and the files of the running programs, in at most ten minutes. The result
+  says of each place how many files were examined, left out, or not reached. At best it says that no match was
+  found in the quick scan, never that the computer is clean.
+- USB sticks and memory cards are offered by name on the scan page. External hard disks are not among them; they
+  are scanned with "Choose a folder".
 - Files that lie only in the cloud are left alone, counted on their own, and named as a number in the result.
   Before a scan of a network drive or of a cloud program's drive the desktop asks, because files may be downloaded.
 - A scan that reaches the time or file limit shows everything done until then and says how many files are missing.
   Findings are kept. The content engine works in parts, so a stop loses the examination of one part at most.
-- The scan history keeps these notes. Records written before stay readable.
+- The scan history keeps these notes and says which scans were quick scans. Records written before stay readable.
+- **Known gaps of the quick scan:** it does not look at services, scheduled tasks, memory, loaded libraries, or
+  browser extensions, nor at files of other kinds such as pictures, films, and plain text. It cannot see the files
+  of programs that run with higher rights; it only counts them. A startup entry that cannot be
+  resolved makes the result incomplete, on some computers every time; one that is empty or names a file that does not
+  exist only gets counted. A large Downloads folder is not
+  finished in its time; the newest files come first. The time shares and the size limit rest on measurements on one
+  computer. It was run once on a real computer; the division of the time was corrected after that and has not
+  been tried there again. The list of sticks has not been tried with a real one. On Linux and macOS there is neither.
 
 ## Verified behavior
 

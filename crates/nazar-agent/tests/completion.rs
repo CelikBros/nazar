@@ -287,7 +287,9 @@ fn a_time_limit_during_the_engine_run_gives_a_report_without_examined_files() {
     let agent = real.agent(real.official_signatures.clone());
     assert_eq!(agent.checked_health().state, ContentEngineState::Ready);
 
-    let limit = Duration::from_secs(4);
+    // Long enough for the engine to be started on a busy computer, and far shorter than the engine
+    // needs for its signatures.
+    let limit = Duration::from_secs(8);
     thread::scope(|scope| {
         let scan = scope.spawn(|| {
             let started = Instant::now();

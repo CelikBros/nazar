@@ -98,6 +98,53 @@ başlatma imzaları yeniden yükler. Tahmin, dosyaların boyutuna ve sayısına 
 - **Tek imza takımı.** Bir taramanın bütün parçaları aynı imzaları kullanır; imza deposu varken tarama onları
   sonuna kadar tutar. Yine de farklı çıkarlarsa (bu yalnız geliştirici klasöründe olabilir) motor bırakılır ve
   rapor bunu söyler (`signatures_changed`).
+
+## Hızlı tarama
+
+Yalnız Windows'ta vardır. Kişi bir yer seçmeden, zararlı programların genellikle geldiği veya başladığı yerlere
+bakar; en çok on dakika sürer. Yerleri, bu sırayla (`nazar-agent`, `quick`; sayılar `batches.rs` içindedir):
+
+| Yer | Süre payı | Neler girer |
+|---|---|---|
+| İndirilenler | %35 | Klasör ve alt klasörleri |
+| Başlangıç | %15 | İki başlangıç klasörü ile kullanıcının ve bilgisayarın `Run` ve `RunOnce` anahtarları; 32 bit olanlar dahil |
+| Masaüstü | %15 | Klasör ve alt klasörleri |
+| Geçici dosyalar | %10 | Kişinin kendi klasörü; Nazar'ın ve motorun tarama sırasında kullandığı klasör dışında |
+| Çalışan programlar | %25 | Windows gösterdiği ölçüde programların dosyaları |
+
+- **Süre.** Bir yerin parçaları kendi payına göre planlanır; artırdığı süre sonrakilere geçer. Başlamış bir parça
+  paydan sonra da sürebilir: 30 saniye, tahmini daha uzunsa o kadar; ama işin sonunu hiç aşamaz. Çünkü durdurulan bir
+  çalışma hiçbir şeyi kanıtlamaz. Sonraki yerler o zaman kalanı paylaşır. İlk parça küçüktür, ilk payın dörtte biri
+  kadar; bilgisayarın ne kadar hızlı olduğunu gösterir. Bir yerin bitiremedikleri `notExamined` olur ve orada sıra
+  gelmedi diye sayılır. Dosyaların toplanması da aynı paylarla bölünür.
+- **Sıra.** Klasörlerde en yeni, öteki iki yerde en küçük dosyalar önce gelir. İki yere giren dosya ilkinde sayılır;
+  aynı zamanda başlıyor veya çalışıyorsa türüne ve boyutuna bakılmadan orada ötekilerden önce incelenir.
+- **Tür.** Klasörlerde yalnız program taşıyabilen veya başlatabilen dosyalar incelenir: programlar, kurulum dosyaları,
+  betikler, kısayollar, arşivler, disk görüntüleri, Office dosyaları, PDF ve web sayfaları. Buna ad karar verir;
+  başka bir adın arkasında ilk baytlara bakılır, böylece `foto.jpg` adlı bir program atlanmaz. Kalanlar sayılır
+  (`other_kind`).
+- **Boyut.** Klasörlerde 100 MB'tan büyük dosya dışarıda bırakılır ve sayılır (`too_large`). O dosya `notExamined` olur.
+- **Başlangıç kayıtları.** Komut yalnız okunur; hiç çalıştırılmaz, hiçbir kabuğa verilmez. Değişkenler yerine konur,
+  kısayollar okunur; `rundll32`, `regsvr32`, `wscript`, `cscript`, `mshta`, `powershell`, `pwsh` ve `cmd` arkasında
+  başlattıkları dosya da aranır. Dosyaya ulaşmayan veya anlaşılamayan kayıt, kaydın adıyla bildirilir.
+- **Hiçbir şey başlatmayan kayıtlar.** Boş olan veya programı bu bilgisayardaki bir sürücüde tam yoluyla gösterdiği
+  hâlde orada dosyası olmayan bir kayıt defteri kaydı hiçbir şey başlatmaz; yani atlanan bir şey yoktur. Sayılır
+  (`withoutEffect`), adı yazılır ve taramayı eksik yapmaz. Her kuşkuda kayıt eksik sayılmayı sürdürür: klasörsüz ad,
+  bilinmeyen değişken, yerinde olmayan sürücü, okunamayan klasör, kısayol (Windows dosyasını başka yerde arayabilir) ve
+  yalnız bir parametrenin gösterdiği dosya. Komut satırının
+  kendisi rapora hiç girmez, çünkü içinde parola bulunabilir.
+- **Bulut ve ağ.** Yalnız bulutta duran dosyalara her yerde olduğu gibi dokunulmaz. Ağ veya bulut sürücüsündeki bir yer
+  ya da program açılmaz; bildirilir (`network_place`).
+- **Sonuç.** En iyi durumda `unverified` olur, hiçbir zaman `no_known_gap` olmaz. Sıra gelmeyen, çok büyük veya
+  okunamayan dosyalar ve çözülemeyen başlangıç kayıtları onu `incomplete` yapar. Başka türden dosyalar ve Windows'un
+  dosyasını göstermediği programlar yapmaz, ama ikisi de yazılır.
+
+Hizmetlere, zamanlanmış görevlere, belleğe, yüklenmiş kitaplıklara ve tarayıcı eklentilerine bakmaz. Python, Java veya
+`msiexec` programının ne başlattığını ve bir toplu iş dosyasının içinde ne yazdığını izlemez; orada programın veya toplu iş dosyasının kendisi incelenir.
+
+USB bellekler ve hafıza kartları: Masaüstü, Windows'un çıkarılabilir saydığı ve içinde okunabilir ortam bulunan
+sürücüleri listeler. BitLocker ile kilitli bellek listede yer almaz. Harici diskler Windows için sabit disktir; onlar "Klasör
+seç" ile taranır. Tarama sırasında çıkarılan bellek eksik bir rapor verir.
 - **İptal**, eskisi gibi taramayı rapor olmadan bitirir.
 
 ## Motor çalışması ne zaman tamdır
@@ -424,11 +471,11 @@ nereden geldiğidir:
 ## Bilinen sınırlar ve ertelenen işler
 
 - **Maliyet.** 1. aşamada imzaların yüklenmesi yaklaşık 9–13 saniye, ağır yük altında daha uzun
-  sürdü; tarama yaklaşık 1 GB bellek kullandı. Tarama hızı yalnız yüklü bir makinede ölçüldü; bu
-  yüzden burada bir hız verilmez. Birkaç parçalı tarama bu yüklemeyi her parça için yeniden öder.
+  sürdü. 31 Aralık 2026'da tek bilgisayarda başlatma 12,6 saniye sürdü; motor saniyede yaklaşık 1 MB, programlarda
+  0,8 MB inceledi ve 1,15 GB bellek kullandı. Birkaç parçalı tarama bu yüklemeyi her parça için yeniden öder.
   Bilgisayarda hiç dosyası olmayan bir yer de bir başlatmaya mal olur. Agent aynı anda iki taramaya izin verir; bu, her biri yaklaşık
   1 GB kullanan iki motor süreci demektir.
-- **Sınırlar.** 15 dakikalık sınır değişmemiştir; bu yüzden büyük bir klasörün yalnız bir bölümü
+- **Sınırlar.** Seçilen bir yer için 15 dakikalık sınır değişmemiştir; bu yüzden büyük bir klasörün yalnız bir bölümü
   incelenir. Tarama kaldığı yerden sürdürülemez, baştan başlar. İptal edilen taramanın raporu yoktur.
 - **Sağlık yanıtı**, Agent başladıktan sonra yapılan denetimi anlatır: program dosyaları, sürüm
   ve imzaların varlığı. Güncellemeden sonra yinelenir. İmzaları yüklemez. Bozuk bir veritabanını, içinde hiç
@@ -469,7 +516,8 @@ nereden geldiğidir:
   hiçbir ayar onu seçemez.
 - **Agent.** Testler sınıfları, genel düzeyi, rapor sınırlarını, iptali, parçaları, iki sınırı, arızalanan
   motoru, değişen imzaları ve yalnız bulutta duran dosyaları her bakış için kapsar. Dosyanın bulutta olup
-  olmadığını testin kendisi söyler.
+  olmadığını testin kendisi söyler. Hızlı tarama, testin uydurduğu bir bilgisayarla denenir; bir test de
+  Windows'tan gerçek klasörlerin, kayıtların ve programların adlarını ister ve hiçbirini açmaz.
   Güncellemeler için Agent'ı ayrı bir süreç olarak çalıştırıp IPC üzerinden sorarlar: başlatma, iptal,
   ilerleme, her evrede tarama, kaybolan kuşak, geri dönüş, her evrede zorla kapatılan Agent veya masaüstü,
   elle değiştirilen depo, aynı depoda iki Agent, yanlış saat, art arda yirmi güncelleme ve gerçek

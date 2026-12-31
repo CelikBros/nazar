@@ -6,7 +6,7 @@ use std::io::{Read, Seek};
 
 const TAR_MAGIC_OFFSET: usize = 257;
 const ISO_MAGIC_OFFSET: usize = 0x8001;
-const HEAD_BYTES: u64 = 0x8006;
+pub(crate) const HEAD_BYTES: u64 = 0x8006;
 /// PDF readers accept the header anywhere in the first 1024 bytes.
 const PDF_SEARCH_BYTES: usize = 1024;
 const MAX_CLASSIFY_OPERATIONS: u64 = 4_096;
@@ -63,7 +63,7 @@ pub fn classify<R: Read + Seek>(source: &mut R, length: u64) -> Result<FileKind,
     Ok(FileKind::Plain)
 }
 
-fn classify_head(head: &[u8]) -> FileKind {
+pub(crate) fn classify_head(head: &[u8]) -> FileKind {
     use OtherContainer::*;
 
     let has = |offset: usize, magic: &[u8]| {

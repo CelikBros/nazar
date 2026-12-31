@@ -98,6 +98,53 @@ number of the files; its numbers come from single measurements on one computer a
 - **One set of signatures.** All parts of a scan use the same signatures; with the signature store the scan
   holds them until its end. If they differ all the same, which is possible only with a folder of the developer,
   the engine is given up and the report says so (`signatures_changed`).
+
+## The quick scan
+
+Only on Windows. It looks where harmful programs usually arrive or start, without a choice of the person, and
+lasts at most ten minutes. Its places, in this order (`nazar-agent`, `quick`; the numbers are in `batches.rs`):
+
+| Place | Share of the time | What belongs to it |
+|---|---|---|
+| Downloads | 35 % | The folder with its subfolders |
+| Startup | 15 % | The two startup folders and the `Run` and `RunOnce` keys of the user and of the computer, 32-bit ones included |
+| Desktop | 15 % | The folder with its subfolders |
+| Temporary files | 10 % | The person's own folder, without the one that Nazar and the engine use during the scan |
+| Running programs | 25 % | The files of the programs, as far as Windows shows them |
+
+- **Time.** The parts of a place are planned with its share, and time that it leaves over goes to the later ones. A
+  part that was begun may go on after the share: for 30 seconds, or for as long as it was estimated if that is more,
+  but never beyond the end of the work, because a run that is stopped proves nothing. The later places share what is
+  left then. The first part is small, a quarter of the first share, and shows how fast the computer is. What a place
+  does not finish is `notExamined` and counted there as not reached. Collecting the files is divided by the same shares.
+- **Order.** In the folders the newest files come first, in the other two places the smallest. A file that belongs
+  to two places counts in the first; if it also starts or runs, it is examined there before the others, whatever its
+  kind and size.
+- **Kind.** In the folders only files that can carry or start a program are examined: programs, installers, scripts,
+  shortcuts, archives, disk images, Office files, PDF, and web pages. The name decides, and behind any other
+  name the first bytes, so a program called `photo.jpg` is not passed over. The rest is counted (`other_kind`).
+- **Size.** In the folders a file above 100 MB is left out and counted (`too_large`). It is `notExamined`.
+- **Entries of the startup.** The command is only read, never run and never given to a shell. Variables are filled in,
+  shortcuts are read, and behind `rundll32`, `regsvr32`, `wscript`, `cscript`, `mshta`, `powershell`, `pwsh`, and `cmd`
+  the file that they start is looked for as well. What leads to no file or is not understood is reported with the name
+  of the entry.
+- **Entries that start nothing.** An entry of the registry that is empty, or that names a program by its whole path on
+  a drive of this computer where no such file exists, starts nothing, so nothing was missed. It is counted
+  (`withoutEffect`) and named, and does not make the scan incomplete. Every doubt keeps it a gap: a name without its
+  folder, an unknown variable, a drive that is not there, a folder that cannot be read, a shortcut (Windows may search
+  for its file elsewhere), and a file that only an argument names. The command line itself is never in the report, because it can hold a password.
+- **Cloud and network.** Files that lie only in the cloud are left alone, as everywhere. A place or program on a
+  network or cloud drive is not opened; it is reported (`network_place`).
+- **Result.** At best `unverified`, never `no_known_gap`. Files not reached, too large, or unreadable and
+  startup entries that were not resolved make it `incomplete`. Files of other kinds and programs whose
+  file Windows does not show do not, but both are stated.
+
+It does not look at services, scheduled tasks, memory, loaded libraries, or browser extensions. It does not follow
+what Python, Java, or `msiexec` start, nor what stands inside a batch file; there the program or the batch file itself is examined.
+
+Sticks and memory cards: the desktop lists drives that Windows calls removable and that hold a medium it can read. A
+stick locked with BitLocker is not in the list. External hard disks count as fixed for Windows; "Choose a folder" is
+the way to scan them. A stick that is pulled out during the scan gives an incomplete report.
 - **Cancelling** ends the scan without a report, as before.
 
 ## When an engine run is complete
@@ -426,11 +473,11 @@ where things come from:
 ## Known limits and postponed work
 
 - **Cost.** In stage 1 loading the signatures took about 9–13 seconds, and longer under heavy
-  load; scanning needed about 1 GB of memory. Throughput was measured only on a loaded machine,
-  so no speed is stated here. A scan of several parts pays for the loading once per part. A place without
+  load. On 31 December 2026, on one computer, a start took 12.6 seconds, the engine examined about 1 MB per second,
+  0.8 MB of programs, and used 1.15 GB of memory. A scan of several parts pays for the loading once per part. A place without
   any file on the computer costs one start as well. The Agent allows two scans at once, which means two engine
   processes of about 1 GB each.
-- **Limits.** The limit of 15 minutes is unchanged, so a large folder is examined only in part. A scan
+- **Limits.** The limit of 15 minutes for a chosen place is unchanged, so a large folder is examined only in part. A scan
   cannot be continued where it stopped; it begins again from the start. A cancelled scan has no report.
 - **Health** describes the check made after the Agent started: program files, version, and
   presence of signatures. After an update it is made again. It does not load the signatures. A damaged
@@ -469,7 +516,8 @@ where things come from:
   without debug assertions fails with it, it accepts only `127.0.0.1`, and no setting can choose it.
 - **Agent.** Tests cover the classes, the overall level, the report limits, cancellation, the parts, both
   limits, a failing engine, changing signatures, and files that lie only in the cloud at each of the looks.
-  Whether a file does is answered by the test itself. For updates they run the Agent as a process of its own and ask it over IPC: start,
+  Whether a file does is answered by the test itself. The quick scan is tested with a computer made up by the test;
+  one further test asks Windows for the real folders, entries, and programs, and opens none of them. For updates they run the Agent as a process of its own and ask it over IPC: start,
   cancel, progress, scans in every phase, a lost generation, the way back, an Agent or a desktop killed
   in every phase, a store changed by hand, two Agents on one store, a wrong clock, twenty updates in a
   row, and, with the real programs, a faulty server.

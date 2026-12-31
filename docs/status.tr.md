@@ -198,13 +198,27 @@ Ayrıntılar ve sınırlar [tarama motorunun bağlanması](engine-integration.tr
   yine de indirilebilir; kendini sıradan disk gibi gösteren bulut sürücüsü tanınmaz
   ([ayrıntılar](engine-integration.tr.md#yalnız-bulutta-duran-dosyalar)). Pencereyi çizen Microsoft WebView2, Nazar istemeden kendi bağlantılarını açar.
 
-### 4a aşamasının şimdiye kadar ekledikleri (yalnız geliştirme)
+### 4a aşamasının ekledikleri (yalnız geliştirme)
 
+- Windows'ta [hızlı tarama](engine-integration.tr.md#hızlı-tarama): İndirilenler, sistemle birlikte başlayanlar,
+  Masaüstü, kişinin geçici dosyaları ve çalışan programların dosyaları; en çok on dakika. Sonuç her yer için kaç
+  dosyanın incelendiğini, dışarıda bırakıldığını veya sıra gelmediğini söyler. En iyi durumda hızlı taramada eşleşme
+  bulunmadığını söyler; bilgisayarın temiz olduğunu hiç söylemez.
+- USB bellekler ve hafıza kartları tarama sayfasında adıyla sunulur. Harici diskler bunların arasında yer almaz;
+  onlar "Klasör seç" ile taranır.
 - Yalnız bulutta duran dosyalara dokunulmaz; ayrı sayılır ve sonuçta sayı olarak yazılır. Bir ağ sürücüsü veya
   bulut programının sürücüsü taranmadan önce masaüstü sorar, çünkü dosyalar indirilebilir.
 - Süre veya dosya sınırına ulaşan tarama, o ana kadar yapılan her şeyi gösterir ve kaç dosyanın eksik kaldığını
   söyler. Bulgular korunur. İçerik motoru parçalar hâlinde çalışır; durdurma en çok bir parçanın incelemesini kaybettirir.
-- Tarama geçmişi bu notları da saklar. Daha önce yazılmış kayıtlar okunmayı sürdürür.
+- Tarama geçmişi bu notları da saklar ve hangi taramanın hızlı tarama olduğunu söyler. Daha önce yazılmış kayıtlar
+  okunmayı sürdürür.
+- **Hızlı taramanın bilinen eksikleri:** Hizmetlere, zamanlanmış görevlere, belleğe, yüklenmiş kitaplıklara ve
+  tarayıcı eklentilerine bakmaz; resim, film ve düz metin gibi başka türden dosyalara da bakmaz. Daha yüksek yetkiyle
+  çalışan programların dosyalarını göremez, yalnız sayar. Çözülemeyen bir başlangıç kaydı sonucu eksik
+  yapar; bazı bilgisayarlarda bu her seferinde olur. Boş olan veya var olmayan bir dosyayı gösteren kayıt yalnız sayılır. Büyük bir İndirilenler klasörü süresinde bitmez;
+  en yeni dosyalar önce gelir. Süre payları ve boyut sınırı tek bilgisayardaki ölçümlere dayanır. Gerçek bir
+  bilgisayarda bir kez çalıştırıldı; sürenin bölünmesi ondan sonra düzeltildi ve orada yeniden denenmedi. Bellek listesi
+  gerçek bir bellekle denenmedi. Linux ve macOS'ta ikisi de yoktur.
 
 ## Doğrulanan davranış
 

@@ -55,6 +55,9 @@ tanımlamadan bu kanalı yeniden kullanmaz.
   15 dakikalık üst sınırını yükseltmesine izin vermez. Süre veya dosya sınırına ulaşan tarama da
   rapor döndürür; bu rapor her zaman `incomplete` olur. `expectedSignatureGeneration` verilirse
   Agent tam o kuşakla tarar veya `signature_generation_gone` yanıtını verir.
+- `scan_quick`: [Hızlı tarama](engine-integration.tr.md#hızlı-tarama) başlatır. `scanId`, `maxDurationMs` (en çok 600.000)
+  ve `expectedSignatureGeneration` taşır, yol taşımaz: nereye bakılacağına yalnız Agent karar verir. İlerleme, rapor ve
+  iptal `scan_path` ile aynıdır. Linux ve macOS'ta yanıt `quick_scan_unavailable` olur.
 - `cancel_scan`: Ayrı bir IPC bağlantısından etkin taramanın iptal anahtarını tetikler.
 - `start_signature_update`: Güncellemeyi başlatır ve hemen `signature_update_started` yanıtını
   verir: Agent'ın başlangıcından beri artan `run` sayısı ve `alreadyRunning`. `agreed: true`
@@ -62,6 +65,7 @@ tanımlamadan bu kanalı yeniden kullanmaz.
 - `cancel_signature_update`: Süren güncellemeyi kısa süre içinde bitirir; `wasActive`, süren bir
   güncelleme olup olmadığını söyler.
 
+Hızlı tarama, 8. sürüme yeni bir numara verilmeden eklendi; çünkü masaüstü ve Agent'ı her zaman birlikte verilir.
 Sürüm 7 dahil başka bir protokol sürümüyle gelen istek `unsupported_protocol` yanıtı alır.
 
 ### Tarama raporu
@@ -97,12 +101,24 @@ sayaçlarının yanında şunları taşır:
   - `signatures_changed`: imzalar tarama boyunca aynı kalmadı; bu yüzden `count` dosya incelenmiş sayılmaz.
   - `cloud_only_files`, `cloud_only_folders`: yalnız bulutta duruyorlar ve onlara dokunulmadı. `filesSeen` ve
     `coverageCounts` içinde yer almazlar.
+  - `other_kind`, `too_large`, `unseen_programs`: yalnız hızlı taramada. Türü yüzünden dışarıda bırakılan ve `filesSeen`
+    içinde yer almayan dosyalar; boyutu yüzünden dışarıda bırakılan ve `notExamined` olan dosyalar; Windows'un dosyasını
+    göstermediği çalışan programlar.
+- `scope`: hızlı taramada `quick`; seçilen bir yerde bulunmaz. Hızlı taramada hedef boştur. Masaüstü, istediğinden başka
+  kapsamdaki bir raporu reddeder.
+- `places[]`: yalnız hızlı taramada, tarama sırasıyla her yer için bir kayıt: `place` (`downloads`, `startup`, `desktop`,
+  `temporary`, `programs`), `counts` (sınıflar; bütün yerlerin toplamı `coverageCounts` eder), `notReached` ve `tooLarge`
+  (ikisi de `notExamined` içindedir), `otherKind` ve `cloudOnly` (ikisi de sayıların dışındadır), `withoutEffect`
+  (boş olan veya var olmayan bir dosyayı gösteren başlangıç kayıtları; dosya değildir, yoksa bulunmaz) ve `complete`; yer
+  baştan sona gezilemediyse `false`.
+- `entriesWithoutEffect[]`: `withoutEffect` içinde sayılan kayıtların adları; yoksa bulunmaz. Eksik sayılmazlar,
+  `overallCoverage` ve `complete` değerlerini değiştirmezler.
 - `fileListComplete`: dosya listesi süre veya dosya sınırı yüzünden kesildiyse `false`. O zaman `filesSeen`,
   seçilen yerdeki bütün dosyaların sayısı değildir.
 - `overallCoverage`: herhangi bir dosya kısmen incelendiyse veya incelenmediyse, dosya seçimi
   yarıda kesildiyse ya da bir şeyi atladıysa, bir liste kısaltıldıysa, yapılandırılmış bir motor işini
-  tamamlamadıysa veya bulutla ilgili iki nottan başka bir not varsa `incomplete`; değilse, bir dosya
-  `coverageUnverified` ise, bulutla ilgili bir not varsa veya içerik motoru yapılandırılmamışsa `unverified`; değilse `no_known_gap`. Bunu yalnız Agent
+  tamamlamadıysa veya bulutla ilgili iki not, `other_kind` ve `unseen_programs` dışında bir not varsa `incomplete`;
+  değilse, bir dosya `coverageUnverified` ise, bu dört nottan biri varsa, tarama hızlı taramaysa veya içerik motoru yapılandırılmamışsa `unverified`; değilse `no_known_gap`. Bunu yalnız Agent
   hesaplar. İstemci sonucu daha iyi gösteremez; `no_known_gap` dosyaların güvenli olduğu
   anlamına gelmez.
 - `findings[]`: `path`, `sha256`, `engineId`, `ruleName`.
@@ -112,7 +128,9 @@ sayaçlarının yanında şunları taşır:
   `unsupported_file_type`, `damaged_archive`, `embedded_archive`, `encrypted_content`,
   `inconsistent_archive`, `inspection_failed`, `limit_exceeded`, `unsupported_compression`, `unsupported_container`,
   `zip64_entry`, `changed_during_scan`, `engine_error`, `engine_interrupted`,
-  `engine_no_result`, `engine_skipped`, `unreadable` ve `unsupported_path`. Yalnız türü
+  `engine_no_result`, `engine_skipped`, `unreadable`, `unsupported_path` ve yalnız hızlı taramada `network_place`,
+  `startup_entry_without_file`, `startup_entry_unclear`. Son ikisinde `path`, kayıt defterindeki kaydı veya kısayolu
+  gösterir, komut satırını hiç göstermez. Yalnız türü
   nedeniyle `coverageUnverified` olan kapsayıcı sayılır ama listelenmez. `additional_streams`
   ve `unsupported_path` bir klasörü de gösterebilir: klasörün kendi akışları okunmadı veya
   klasöre girilmedi. `entry_unavailable`, tam listelenemeyen bir klasörü gösterir; tarama onsuz
@@ -178,7 +196,7 @@ reddedilir ve arada verilen iptal kaybolmaz.
 
 Agent günlük satırları ve hata yanıtları taranan dosyaların yollarını içermez.
 
-Agent, `scan_path` isteğini kabul ettiğinde monotonik deadline oluşturur; kayıt ve
+Agent, `scan_path` veya `scan_quick` isteğini kabul ettiğinde monotonik deadline oluşturur; kayıt ve
 ilerleme-callback süresini de bütçeye katar ve tarayıcıya yalnız kalan süreyi verir.
 İptal, zaman aşımından önce denetlendiği için kullanıcının açık iptal isteği ayrı kalır.
 Agent işi deadline'dan önce bitirir (sürenin onda biri, en çok 20 saniye) ve kalanı rapora ayırır. Yalnız
@@ -187,7 +205,7 @@ seçilen yere daha bakılamadan süre dolmuşsa `scan_timed_out` döner. Hiçbir
 ## İşlem süre sınırları ve toparlanma
 
 İstemci bağlantıdan önce tek bir mutlak işlem deadline'ı başlatır. Kontrol istekleri
-3 saniyeyle sınırlıdır. Tarama; Agent'ın 900.000 ms bütçesi, raporun hâlâ gelebileceği 25.000 ms ve
+3 saniyeyle sınırlıdır. Tarama; Agent'ın 900.000 ms (hızlı taramada 600.000 ms) bütçesi, raporun hâlâ gelebileceği 25.000 ms ve
 5.000 ms taşıma payıyla sınırlıdır. İşletim sistemi taşıması yeniden denenebilir durum sunabildiğinde bağlantı
 ve istek-yazma aşamalarında ayrıca 250 ms ve 1 saniyelik istemci sınırları vardır.
 Sonraki yanıtı bekleme süresi 10 saniyedir; doğrulanmış ilerleme yalnız bu boşta-bekleme
@@ -201,7 +219,7 @@ deadline kadar bekler; zaman aşımında `CancelIoEx` tam o işlemi hedefler ve 
 ya da overlapped state bırakılmadan önce tamamlanma sonucu alınır. Her yeniden deneme,
 başarılı G/Ç, tamamlanan frame ve son yanıt mutlak deadline'ı yeniden denetler.
 
-Masaüstü 900.000 ms tarama deadline'ını, rapor için 25.000 ms'yi ve 5.000 ms taşıma payını Agent sağlık/
+Masaüstü 900.000 ms (hızlı taramada 600.000 ms) tarama deadline'ını, rapor için 25.000 ms'yi ve 5.000 ms taşıma payını Agent sağlık/
 başlatma işlerinden önce ayırır. Agent'a yalnız ilki bildirilir. Masaüstünün semantik deadline'ı ikincinin
 sonudur; böylece sınırda yazılan rapor atılmaz. Başlatma, ilerleme ve tamamlanma olayları gönderenin
 monotonik zaman damgasını taşır. Watchdog tüketici duvar saatini kullanmadan önce

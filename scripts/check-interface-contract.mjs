@@ -188,7 +188,9 @@ assertContract(
     tauriLibrary.includes("ensure_general_scan_allowed(") &&
     tauriLibrary.includes("agent.content_engine.as_ref().map(|engine| engine.state)") &&
     tauriLibrary.split("ensure_general_scan_runtime_ready(&app, &database_runtime, &agent_runtime)?")
-      .length === 5 &&
+      .length === 7 &&
+    tauriLibrary.includes("start_quick_scan_with_verified_agent_after_database_update") &&
+    tauriLibrary.includes("usb_sticks::present(&id)") &&
     agentRuntime.includes("fn content_engine_matches_report(") &&
     tauriLibrary.includes("start_scan_path_after_database_update") &&
     tauriLibrary.includes("ensure_general_scan_database_binding") &&
@@ -235,7 +237,7 @@ assertContract(
     ipcClientLibrary.includes("GetOverlappedResultEx") &&
     ipcClientLibrary.includes("CancelIoEx") &&
     resultText.includes('timed_out: { title: "scanTimedOut", text: "scanTimedOutDescription" }') &&
-    app.includes("endText(state, errorCode, t)") &&
+    app.includes("endText(state, errorCode, t, scope)") &&
     i18n.includes("scanTimedOutDescription") &&
     protocolLibrary.includes("database_package_sha256: Option<String>") &&
     tauriBuildScript.includes("NAZAR_DATABASE_PUBLIC_KEY_HEX") &&

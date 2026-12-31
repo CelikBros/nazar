@@ -11,6 +11,8 @@ import {
   gapAdvice,
   noteTexts,
   numbersText,
+  placeRows,
+  placeText,
   scanTitle,
   scanTone,
 } from "../src/resultText.js";
@@ -262,6 +264,123 @@ test("sentence, list and remark agree on whether a content engine looked at the 
   }
 });
 
+const zero = { examined: 0, structureVerified: 0, coverageUnverified: 0, partiallyExamined: 0, notExamined: 0 };
+const quickPlace = (place, counts = {}, changes = {}) => ({
+  place,
+  counts: { ...zero, ...counts },
+  notReached: 0,
+  tooLarge: 0,
+  otherKind: 0,
+  cloudOnly: 0,
+  complete: true,
+  ...changes,
+});
+const quickReport = (counts, changes = {}) =>
+  report(counts, { scope: "quick", places: [], overallCoverage: "unverified", ...changes });
+
+test("a quick scan says how many files it examined and how many it left out by kind", () => {
+  const calm = quickReport({ examined: 12 }, { scanNotes: [{ code: "other_kind", count: 340 }] });
+  const row = entry({ scope: "quick", selectedPath: null, summary: summarizeReport(calm) });
+  assert.equal(scanTitle(view.entryEnd(row), "tr", tr), "Hızlı taramada eşleşme bulunmadı");
+  assert.equal(numbersText(calm, "tr", tr), "12 dosya incelendi, 340 dosyaya türü nedeniyle bakılmadı.");
+  assert.equal(
+    numbersText(calm, "en", en),
+    "12 files were examined, 340 files were left out because of their kind.",
+  );
+  // Not "12 / 12", which would read like a complete examination.
+  assert.equal(view.examinedText(row, "tr"), "12 / 352");
+  // Neither green nor a warning, and nowhere the word clean.
+  assert.equal(scanTone(view.entryEnd(row)), "neutral");
+  assert.deepEqual(noteTexts(calm, "tr", tr), []);
+  assert.equal(placeText(row, tr), "Hızlı tarama");
+  assert.equal(placeText(entry(), tr), "C:\\deneme");
+});
+
+test("a quick scan names every gap in its sentence, its title and its notes", () => {
+  const gaps = quickReport(
+    { examined: 20, partiallyExamined: 1, notExamined: 7 },
+    {
+      overallCoverage: "incomplete",
+      scanNotes: [
+        { code: "time_limit", count: 4 },
+        { code: "other_kind", count: 1 },
+        { code: "too_large", count: 2 },
+        { code: "unseen_programs", count: 177 },
+      ],
+      coverageIssues: [
+        issue("startup_entry_without_file", "HKCU\\Run\\a"),
+        issue("network_place", "\\\\server\\a"),
+      ],
+    },
+  );
+  const end = view.entryEnd(entry({ scope: "quick", summary: summarizeReport(gaps) }));
+  assert.equal(
+    scanTitle(end, "tr", tr),
+    "Hızlı taramada eşleşme bulunmadı; ancak inceleme eksik",
+  );
+  assert.equal(scanTone(end), "warning");
+  assert.equal(
+    numbersText(gaps, "tr", tr),
+    "Süre doldu: 20 dosya incelendi, 2 dosyaya tam bakılamadı, 4 dosyaya süre yetmedi, " +
+      "2 dosya hızlı tarama için çok büyüktü, 1 dosyaya türü nedeniyle bakılmadı, " +
+      "bazı kendiliğinden başlatma kayıtlarının dosyasına ulaşılamadı, bazı öğelere hiç girilemedi.",
+  );
+  assert.deepEqual(noteTexts(gaps, "tr", tr), [
+    "Kalan bir yeri “Klasör seç” ile ayrıca tarayabilirsiniz.",
+    "Windows, çalışan 177 programın dosyasını göstermedi; onlara bakılamadı.",
+  ]);
+  const matched = { ...gaps, findings: [{ path: "a" }], overallCoverage: "unverified", scanNotes: [], coverageIssues: [] };
+  assert.equal(
+    title({ scope: "quick", summary: summarizeReport(matched) }),
+    "Bulgu var: 1 dosya bir tehdit kaydıyla eşleşti; yalnız hızlı tarama yapıldı",
+  );
+});
+
+test("without a content engine a quick scan calls no file examined", () => {
+  const hashes = quickReport({ coverageUnverified: 5 }, {
+    engines: [engine("nazar-hash"), engine("clamav", "not_configured")],
+    places: [quickPlace("downloads", { coverageUnverified: 5 })],
+  });
+  assert.equal(numbersText(hashes, "tr", tr), "5 dosya yalnız bilinen hash kayıtlarıyla karşılaştırıldı.");
+  const [row] = placeRows(hashes, "tr", tr);
+  assert.deepEqual([row.seen, row.examined, row.left], ["5", "–", ["5 tam incelenemedi"]]);
+});
+
+test("the table of a quick scan accounts for every file of a place", () => {
+  const rows = placeRows(
+    quickReport({}, {
+      scanNotes: [{ code: "unseen_programs", count: 9 }],
+      places: [
+        quickPlace("downloads", { examined: 12, structureVerified: 1, partiallyExamined: 2, notExamined: 5 }, {
+          notReached: 3, tooLarge: 1, otherKind: 340, cloudOnly: 4,
+        }),
+        quickPlace("startup", { examined: 3 }, { complete: false }),
+        quickPlace("desktop"),
+        quickPlace("programs", { examined: 1_200 }),
+      ],
+    }),
+    "tr",
+    tr,
+  );
+  assert.deepEqual(rows[0], {
+    id: "downloads",
+    name: "İndirilenler",
+    seen: "364",
+    examined: "12",
+    left: [
+      "340 türü nedeniyle",
+      "4 yalnız bulutta",
+      "1 çok büyük (100 MB üstü)",
+      "3 süre yetmedi",
+      "1 arşivin yalnız yapısı denetlendi",
+      "3 tam incelenemedi",
+    ],
+  });
+  assert.deepEqual([rows[1].seen, rows[1].left], ["3+", ["listenin tamamı görülemedi"]]);
+  assert.deepEqual([rows[2].seen, rows[2].left], ["0", []]);
+  assert.deepEqual([rows[3].seen, rows[3].left], ["1.200", ["9 programın dosyasını Windows göstermedi"]]);
+});
+
 test("a refused scan gives the reason of the program and blames no limit for another", () => {
   for (const t of [tr, en]) {
     const texts = Object.keys(agentErrorKeys).map((code) => endText("agent_rejected", code, t));
@@ -274,6 +393,35 @@ test("a refused scan gives the reason of the program and blames no limit for ano
       t("errorSignatureGenerationGone"),
     );
   }
+});
+
+test("a quick scan without a result has words of its own, because nobody chose a place", () => {
+  for (const t of [tr, en]) {
+    const word = t === tr ? /seçilen|seçtiğiniz/i : /selected|chosen/i;
+    for (const state of ["cancelled_by_user", "timed_out", "agent_rejected", "failed", "interrupted", "running", "unreadable"]) {
+      assert.doesNotMatch(endText(state, null, t, "quick"), word, state);
+    }
+    for (const state of ["cancelled_by_user", "agent_rejected"]) {
+      assert.notEqual(endText(state, null, t, "quick"), endText(state, null, t, "place"));
+      assert.equal(endText(state, null, t), endText(state, null, t, "place"));
+    }
+    assert.ok(endText("agent_rejected", "agent_busy", t, "quick").includes(t("errorAgentBusy")));
+  }
+});
+
+test("entries that start nothing are counted at their place and change nothing else", () => {
+  const places = (changes) => [quickPlace("startup", { examined: 3 }, changes)];
+  const calm = quickReport({ examined: 3 }, { places: places({}) });
+  const told = quickReport({ examined: 3 }, {
+    places: places({ withoutEffect: 2 }),
+    entriesWithoutEffect: ["HKCU\\Run\\a", "HKCU\\Run\\b"],
+  });
+  assert.deepEqual(summarizeReport(told), summarizeReport(calm));
+  assert.equal(numbersText(told, "tr", tr), numbersText(calm, "tr", tr));
+  assert.deepEqual(noteTexts(told, "tr", tr), noteTexts(calm, "tr", tr));
+  assert.equal(title({ scope: "quick", summary: summarizeReport(told) }), "Hızlı taramada eşleşme bulunmadı");
+  const [row] = placeRows(told, "tr", tr);
+  assert.deepEqual([row.seen, row.left], ["3", ["2 kayıt var olmayan bir dosyayı gösteriyor veya boş"]]);
 });
 
 test("advice is decided for every reason, one sentence each, and not given twice for a file", () => {

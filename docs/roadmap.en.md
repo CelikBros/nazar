@@ -77,7 +77,8 @@ stage ends with the project owner's "continue".
 **State on 31 December 2026:** stages 0–3 are done; stages 2 and 3 are for development only, see
 [scan engine integration](engine-integration.en.md). Signature updates have worked once from the
 official server. Stage 4 is built and only waits
-for the trial with five people; stage 4a is designed. Stages 5–8 have not started. The direction decision above is kept as it was written before stage 1.
+for the trial with five people. Of stage 4a the quick scan and the list of USB sticks are built for development and still
+have to be tried on a real computer; the measurement of a whole disk is open. Stages 5–8 have not started. The direction decision above is kept as it was written before stage 1.
 
 **Order changed on 31 December 2026:** Windows comes first. Release 0.2 and Ubuntu changed places, so
 that people outside the project can try the program earlier; Ubuntu is not given up.
