@@ -1,3 +1,4 @@
+import type { ScanSummary } from "./scanHistory";
 import type { CoverageIssue, OverallCoverage, ScanReport } from "./scanReport";
 
 export type ScanHeadline = {
@@ -13,6 +14,9 @@ export type CoverageGap = {
   reasons: Array<{ code: CoverageIssue["code"]; sources: Array<CoverageIssue["source"]> }>;
 };
 
+export function summarizeReport(report: ScanReport): ScanSummary;
+export function onlyHashesCompared(summary: Pick<ScanSummary, "contentEngineStatus">): boolean;
+export function summaryHeadline(summary: ScanSummary): ScanHeadline;
 export function scanHeadline(
   report: Pick<
     ScanReport,

@@ -86,6 +86,43 @@ export type ScanReport = {
   reportTruncated: boolean;
 };
 
+export type DatabaseTrustMode = "development_demo" | "preview" | "stable";
+export type AgentErrorCode =
+  | "agent_busy"
+  | "unauthorized"
+  | "unsupported_protocol"
+  | "invalid_request"
+  | "invalid_path"
+  | "frame_too_large"
+  | "scan_cancelled"
+  | "scan_failed"
+  | "scan_limit_exceeded"
+  | "scan_timed_out"
+  | "signature_generation_gone";
+
+export type ScanCommandResult = {
+  state: "completed" | "agent_rejected" | "cancelled_by_user" | "timed_out";
+  selectedPath: string | null;
+  report: ScanReport | null;
+  errorCode: AgentErrorCode | null;
+  databaseTrustMode: DatabaseTrustMode | null;
+  developmentFixture: boolean;
+};
+
+export const agentErrorKeys: Record<AgentErrorCode, TranslationKey> = {
+  agent_busy: "errorAgentBusy",
+  unauthorized: "errorUnauthorized",
+  unsupported_protocol: "errorUnsupportedProtocol",
+  invalid_request: "errorInvalidRequest",
+  invalid_path: "errorInvalidPath",
+  frame_too_large: "errorFrameTooLarge",
+  scan_cancelled: "errorScanCancelled",
+  scan_failed: "errorScanFailed",
+  scan_limit_exceeded: "errorScanLimitExceeded",
+  scan_timed_out: "errorScanTimedOut",
+  signature_generation_gone: "errorSignatureGenerationGone",
+};
+
 export const engineNameKeys: Record<EngineId, TranslationKey> = {
   "nazar-hash": "engineNazarHash",
   clamav: "engineClamav",
@@ -163,4 +200,33 @@ export const coverageIssueKeys: Record<CoverageIssueCode, TranslationKey> = {
   engine_skipped: "issueEngineSkipped",
   unreadable: "issueUnreadable",
   unsupported_path: "issueUnsupportedPath",
+};
+
+/** What the person can do about a gap; `null` where no advice would really help. */
+export const coverageAdviceKeys: Record<CoverageIssueCode, TranslationKey | null> = {
+  additional_streams: null,
+  depth_limit_reached: "adviceScanSubfolder",
+  entry_unavailable: "adviceAccess",
+  file_changed: "adviceChanged",
+  file_too_large: "adviceIfArchive",
+  file_unavailable: "adviceInUse",
+  link_or_reparse_point_skipped: "adviceLink",
+  metadata_unavailable: "adviceAgain",
+  unsupported_file_type: null,
+  damaged_archive: "adviceFetchAgain",
+  embedded_archive: "adviceTrustedSource",
+  encrypted_content: "advicePassword",
+  inconsistent_archive: "adviceDoNotOpen",
+  inspection_failed: "adviceAgain",
+  limit_exceeded: "adviceIfArchive",
+  unsupported_compression: "adviceExtract",
+  unsupported_container: "adviceExtract",
+  zip64_entry: "adviceExtract",
+  changed_during_scan: "adviceChanged",
+  engine_error: "adviceAgain",
+  engine_interrupted: "adviceAgain",
+  engine_no_result: "adviceAgain",
+  engine_skipped: null,
+  unreadable: "adviceInUse",
+  unsupported_path: "adviceRename",
 };

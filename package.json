@@ -14,6 +14,8 @@
     "test:result-pagination": "node --test scripts/result-pagination.test.mjs",
     "test:scan-headline": "node --test scripts/scan-headline.test.mjs",
     "test:signature-view": "node --test scripts/signature-view.test.mjs",
+    "test:history-view": "node --test scripts/history-view.test.mjs",
+    "test:report-text": "node --test scripts/report-text.test.mjs",
     "test:rust": "node scripts/test-rust-workspace.mjs",
     "build:tauri": "npm run prepare:agent:release && tsc && vite build",
     "desktop:standalone": "tauri build --no-bundle",

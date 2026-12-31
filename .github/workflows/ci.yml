@@ -161,6 +161,12 @@ jobs:
       - name: Verify signature screens / İmza ekranlarını doğrula
         run: npm run test:signature-view
 
+      - name: Verify scan history / Tarama geçmişini doğrula
+        run: npm run test:history-view
+
+      - name: Verify exported report / Dışa aktarılan raporu doğrula
+        run: npm run test:report-text
+
       - name: Build frontend / Arayüzü derle
         run: npm run build
 

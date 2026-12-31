@@ -1,6 +1,8 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { Language, TranslationKey } from "./i18n";
+import { AskingWindow } from "./AskingWindow";
+import { formatDate, formatTime, signatureText } from "./formatting.js";
+import type { Language, TranslateFn, TranslationKey } from "./i18n";
 import type { ContentEngineState } from "./scanReport";
 import type { SignatureCheckResult, SignatureUpdateStatus } from "./signatureUpdates";
 import {
@@ -26,7 +28,6 @@ import {
   type SignatureTone,
 } from "./signatureView.js";
 
-type TranslateFn = (key: TranslationKey, variables?: Record<string, string | number>) => string;
 type Feedback = SignatureMessage & { failed: boolean };
 
 export type SignatureUpdatesHandle = {
@@ -186,35 +187,6 @@ export function useSignatureUpdates(
       await act("cancel", () => invoke("cancel_signature_update"));
     },
   };
-}
-
-/** Fills age, time and date into a sentence. */
-export function signatureText(message: SignatureMessage, language: Language, t: TranslateFn): string {
-  const variables: Record<string, string> = {};
-  if (message.days !== undefined) {
-    variables.age =
-      message.days === 0
-        ? t("sigAgeToday")
-        : t(message.days === 1 ? "sigAgeOne" : "sigAgeMany", {
-            count: message.days.toLocaleString(language),
-          });
-  }
-  if (message.time !== undefined) variables.time = formatTime(message.time, language);
-  if (message.date !== undefined) variables.date = formatDate(message.date, language);
-  return t(message.key, variables);
-}
-
-export function formatDate(seconds: number, language: Language): string {
-  return new Intl.DateTimeFormat(language, { dateStyle: "long" }).format(seconds * 1_000);
-}
-
-function formatTime(seconds: number, language: Language): string {
-  return new Intl.DateTimeFormat(language, {
-    day: "numeric",
-    month: "long",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(seconds * 1_000);
 }
 
 type ViewProps = {
@@ -480,82 +452,6 @@ export function SignaturePanel({
         </div>
       )}
     </section>
-  );
-}
-
-/** Our own window over the page: keyboard stays inside, Escape answers with "no change". */
-function AskingWindow({
-  children,
-  confirmLabel,
-  declineLabel,
-  onConfirm,
-  onDecline,
-  title,
-  working,
-}: {
-  children: ReactNode;
-  confirmLabel: string;
-  declineLabel: string;
-  onConfirm: () => void;
-  onDecline: () => void;
-  title: string;
-  working: boolean;
-}) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const declineRef = useRef<HTMLButtonElement>(null);
-  const titleId = useId();
-  // Not `disabled` while the program works: the focus would be lost.
-  const confirm = () => {
-    if (!working) onConfirm();
-  };
-  const decline = () => {
-    if (!working) onDecline();
-  };
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    dialog?.showModal();
-    declineRef.current?.focus();
-    return () => dialog?.close();
-  }, []);
-
-  return (
-    <dialog
-      aria-labelledby={titleId}
-      className="pane asking-window"
-      onCancel={(event) => {
-        event.preventDefault();
-        decline();
-      }}
-      onKeyDown={(event) => {
-        if (event.key !== "Tab") return;
-        const buttons = Array.from(
-          event.currentTarget.querySelectorAll<HTMLButtonElement>("button"),
-        );
-        const edge = event.shiftKey ? buttons[0] : buttons[buttons.length - 1];
-        if (document.activeElement !== edge) return;
-        event.preventDefault();
-        (event.shiftKey ? buttons[buttons.length - 1] : buttons[0])?.focus();
-      }}
-      ref={dialogRef}
-    >
-      <h2 className="pane__title" id={titleId}>{title}</h2>
-      <div className="pane__body">{children}</div>
-      <div className="pane__footer">
-        <button aria-disabled={working} className="primary-action" onClick={confirm} type="button">
-          {confirmLabel}
-        </button>
-        <button
-          aria-disabled={working}
-          className="secondary-action"
-          onClick={decline}
-          ref={declineRef}
-          type="button"
-        >
-          {declineLabel}
-        </button>
-      </div>
-    </dialog>
   );
 }
 

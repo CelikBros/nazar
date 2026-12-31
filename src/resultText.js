@@ -1,0 +1,171 @@
+import { onlyHashesCompared, summarizeReport, summaryHeadline } from "./scanHeadline.js";
+import { agentErrorKeys, coverageAdviceKeys, engineStatusKeys } from "./scanReport.ts";
+
+/**
+ * The words for how a scan ended. List rows, the full result, home and the exported report all
+ * take them from here, so that none of them can say something better than another.
+ * Bir taramanın nasıl bittiğini anlatan sözler. Liste satırları, tam sonuç, ana sayfa ve dışa
+ * aktarılan rapor hepsi buradan alır; hiçbiri ötekinden iyisini söyleyemez.
+ */
+
+const endKeys = {
+  cancelled_by_user: { title: "scanCancelled", text: "scanCancelledDescription" },
+  timed_out: { title: "scanTimedOut", text: "scanTimedOutDescription" },
+  agent_rejected: { title: "scanRejected", text: "scanRejectedDescription" },
+  failed: { title: "scanFailed", text: "scanOperationFailed" },
+  interrupted: { title: "scanInterrupted", text: "scanInterruptedDescription" },
+  running: { title: "scanStillRunning", text: "scanStillRunningDescription" },
+  unreadable: { title: "recordUnreadable", text: "recordUnreadableDescription" },
+};
+
+/** Title and explanation of an end without a report. What is not known counts as unreadable. */
+export function endTexts(state) {
+  return Object.hasOwn(endKeys, state) ? endKeys[state] : endKeys.unreadable;
+}
+
+/** The explanation together with the reason the program gave for a refusal. */
+export function endText(state, errorCode, t) {
+  const reason = errorCode && t(agentErrorKeys[errorCode] ?? "errorUnknown");
+  // This one already says what happened and what to do.
+  if (errorCode === "signature_generation_gone") return reason;
+  const text = t(endTexts(state).text);
+  return state === "agent_rejected" && reason ? `${text} ${reason}.` : text;
+}
+
+/** The remark that belongs beside the numbers when the content engine did not do its part. */
+export function engineRemark(report, t) {
+  const summary = summarizeReport(report);
+  if (onlyHashesCompared(summary)) return t("coverageEngineNotConfigured");
+  if (summary.contentEngineStatus === "ran") return null;
+  return t("coverageEngineProblem", {
+    engine: t("engineClamav"),
+    status: t(engineStatusKeys[summary.contentEngineStatus] ?? "unknownValue"),
+  });
+}
+
+/** The guided harmless test; its matches are expected and are no real findings. */
+export function isHarmlessTest({ developmentFixture, databaseTrustMode }) {
+  return developmentFixture && databaseTrustMode === "development_demo";
+}
+
+/** Findings and gaps stand side by side in the title: neither hides the other. */
+function headlineText(summary, language, t) {
+  const { kind, coverage, matchedFiles, atLeast } = summaryHeadline(summary);
+  if (kind === "no_files") return t("headlineNoFiles");
+  if (kind === "no_known_gap") return t("headlineNoKnownGap");
+  if (kind === "unverified") return t("headlineUnverified");
+  if (kind === "incomplete") return t("headlineIncomplete");
+  const finding = t(
+    atLeast
+      ? "headlineFindingAtLeast"
+      : matchedFiles === 1
+        ? "headlineFindingOne"
+        : "headlineFindingMany",
+    { count: matchedFiles.toLocaleString(language) },
+  );
+  if (coverage === "no_known_gap") return finding;
+  return `${finding}; ${t(
+    coverage === "incomplete" ? "headlineAlsoIncomplete" : "headlineAlsoUnverified",
+  )}`;
+}
+
+/** `summary` counts only for a completed scan; without one such a scan is not called completed. */
+export function scanTitle({ state, summary, harmlessTest }, language, t) {
+  if (state !== "completed" || !summary) return t(endTexts(state).title);
+  if (harmlessTest && summary.findingCount > 0) {
+    return t(
+      summary.findingCount === 1
+        ? "developmentScanCompletedDetectionOne"
+        : "developmentScanCompletedDetectionMany",
+      { count: summary.findingCount },
+    );
+  }
+  if (harmlessTest && summaryHeadline(summary).coverage !== "incomplete") {
+    return t("developmentScanCompletedNoMatch");
+  }
+  return headlineText(summary, language, t);
+}
+
+export function scanTone({ state, summary, harmlessTest }) {
+  if (state === "cancelled_by_user" || state === "running") return "neutral";
+  if (state !== "completed" || !summary) return "warning";
+  const { kind, coverage } = summaryHeadline(summary);
+  if (harmlessTest) {
+    return summary.findingCount > 0 && coverage !== "incomplete" ? "neutral" : "warning";
+  }
+  if (kind === "finding") return "error";
+  if (kind === "no_files") return "neutral";
+  return coverage === "no_known_gap" ? "ready" : "warning";
+}
+
+/** Reasons that are about something the Agent does not count as a file. */
+const outsideTheCount = new Set([
+  "depth_limit_reached",
+  "entry_unavailable",
+  "link_or_reparse_point_skipped",
+  "metadata_unavailable",
+  "unsupported_file_type",
+]);
+
+/**
+ * One sentence with the numbers: how many files were fully examined and how many were not. Only
+ * the Agent's best class counts as fully examined. `null` when there was no file.
+ */
+export function numbersText(report, language, t) {
+  const { examined, structureVerified, coverageUnverified, partiallyExamined, notExamined } =
+    report.coverageCounts;
+  const total = report.filesSeen;
+  if (total === 0) return null;
+  const single = total === 1;
+  const gaps = partiallyExamined + notExamined;
+  const count = (key, number) => t(key, { count: number.toLocaleString(language) });
+  const parts = [];
+
+  if (onlyHashesCompared(summarizeReport(report))) {
+    const read = total - notExamined;
+    if (read > 0) parts.push(count(read === 1 ? "numbersHashOnlyOne" : "numbersHashOnly", read));
+  } else if (single) {
+    if (examined === 1) parts.push(t("numbersSingleExamined"));
+  } else if (examined === total) {
+    parts.push(count("numbersAll", total));
+  } else if (examined === 0) {
+    parts.push(count("numbersNone", total));
+  } else {
+    parts.push(
+      t(examined === 1 ? "numbersOneOf" : "numbersSome", {
+        total: total.toLocaleString(language),
+        count: examined.toLocaleString(language),
+      }),
+    );
+  }
+
+  const add = (number, singleKey, oneKey, manyKey) => {
+    if (number === 0) return;
+    parts.push(single ? t(singleKey) : count(number === 1 ? oneKey : manyKey, number));
+  };
+  add(structureVerified, "numbersSingleStructure", "numbersStructureOne", "numbersStructure");
+  add(coverageUnverified, "numbersSingleUnverified", "numbersUnverifiedOne", "numbersUnverified");
+  if (report.reportTruncated && gaps > 0) parts.push(count("numbersGapsAtLeast", gaps));
+  else add(gaps, "numbersSingleGap", "numbersGapsOne", "numbersGaps");
+
+  if (report.coverageIssues.some(({ code }) => outsideTheCount.has(code))) {
+    parts.push(t("numbersOutside"));
+  } else if (gaps === 0 && summaryIsIncomplete(report)) {
+    // All files may be examined and something else be missing, such as the end of a folder list.
+    parts.push(t("numbersStillIncomplete"));
+  }
+  const sentence = `${parts.join(", ")}.`;
+  return sentence.charAt(0).toLocaleUpperCase(language) + sentence.slice(1);
+}
+
+function summaryIsIncomplete(report) {
+  return (
+    report.reportTruncated ||
+    !["no_known_gap", "unverified"].includes(report.overallCoverage)
+  );
+}
+
+/** What can be done about one file; two reasons with the same way out give it once. */
+export function gapAdvice(gap) {
+  return [...new Set(gap.reasons.map(({ code }) => coverageAdviceKeys[code]).filter(Boolean))];
+}

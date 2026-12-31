@@ -1,0 +1,312 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import { formatWhen } from "../src/formatting.js";
+import * as view from "../src/historyView.js";
+import { translate } from "../src/i18n.ts";
+import { endText, engineRemark, gapAdvice, numbersText, scanTitle, scanTone } from "../src/resultText.js";
+import { scanHeadline, summarizeReport, summaryHeadline } from "../src/scanHeadline.js";
+import { agentErrorKeys, coverageAdviceKeys, coverageIssueKeys } from "../src/scanReport.ts";
+
+const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const words = (language) => (key, variables) => translate(language, key, variables);
+const tr = words("tr");
+const en = words("en");
+
+const engine = (id, status = "ran") => ({ id, status });
+const report = (counts = {}, changes = {}) => {
+  const coverageCounts = {
+    examined: 0,
+    structureVerified: 0,
+    coverageUnverified: 0,
+    partiallyExamined: 0,
+    notExamined: 0,
+    ...counts,
+  };
+  return {
+    filesSeen: Object.values(coverageCounts).reduce((sum, count) => sum + count, 0),
+    engines: [engine("nazar-hash"), engine("clamav")],
+    coverageCounts,
+    overallCoverage: "no_known_gap",
+    findings: [],
+    coverageIssues: [],
+    reportTruncated: false,
+    ...changes,
+  };
+};
+const issue = (code, path = "a") => ({ path, code, source: "nazar" });
+const entry = (changes = {}) => ({
+  id: "1",
+  state: "completed",
+  startedAt: 100,
+  endedAt: 200,
+  selectedPath: "C:\\deneme",
+  developmentFixture: false,
+  databaseTrustMode: "development_demo",
+  summary: summarizeReport(report({ examined: 3 })),
+  ...changes,
+});
+const title = (changes, language = "tr") =>
+  scanTitle(view.entryEnd(entry(changes)), language, words(language));
+const states = [
+  "completed",
+  "cancelled_by_user",
+  "timed_out",
+  "agent_rejected",
+  "failed",
+  "interrupted",
+  "running",
+  "unreadable",
+];
+
+test("a list row is judged exactly like the full report", () => {
+  const finding = { path: "a", sha256: "", engineId: "clamav", ruleName: "Test" };
+  for (const overallCoverage of ["no_known_gap", "unverified", "incomplete", "new_word"]) {
+    for (const findings of [[], [finding], [finding, { ...finding, path: "b" }]]) {
+      for (const coverageIssues of [[], [issue("engine_error")]]) {
+        for (const reportTruncated of [false, true]) {
+          const full = report(
+            { examined: 2 },
+            { overallCoverage, findings, coverageIssues, reportTruncated },
+          );
+          assert.deepEqual(summaryHeadline(summarizeReport(full)), scanHeadline(full));
+        }
+      }
+    }
+  }
+});
+
+test("a row with findings but no matched file is still a finding", () => {
+  const summary = { ...summarizeReport(report({ examined: 1 })), findingCount: 1, matchedFiles: 0 };
+  assert.equal(summaryHeadline(summary).kind, "finding");
+});
+
+test("every end has its own words and only a complete examination is green", () => {
+  for (const language of ["tr", "en"]) {
+    const titles = states.map((state) =>
+      title({ state, summary: state === "completed" ? entry().summary : null }, language),
+    );
+    assert.equal(new Set(titles).size, states.length);
+  }
+  for (const state of [...states.slice(1), "new_state", "constructor"]) {
+    // Also when a summary comes with it by mistake.
+    assert.notEqual(scanTone(view.entryEnd(entry({ state }))), "ready", state);
+    assert.equal(view.examinedText(entry({ state }), "tr"), "–", state);
+  }
+  assert.equal(scanTone(view.entryEnd(entry())), "ready");
+  assert.equal(title({ state: "new_state" }), tr("recordUnreadable"));
+});
+
+test("a completed scan without its report is not called completed", () => {
+  assert.equal(title({ summary: null }), tr("recordUnreadable"));
+  assert.equal(scanTone(view.entryEnd(entry({ summary: null }))), "warning");
+});
+
+test("the harmless test never reads like a real finding, and only the demo database marks one", () => {
+  const finding = { path: "a", sha256: "", engineId: "nazar-hash", ruleName: "Test" };
+  const summary = summarizeReport(report({ examined: 1 }, { findings: [finding] }));
+  const demo = { developmentFixture: true, summary };
+  assert.equal(title(demo), tr("developmentScanCompletedDetectionOne"));
+  assert.equal(scanTone(view.entryEnd(entry(demo))), "neutral");
+  const other = { ...demo, databaseTrustMode: "stable" };
+  assert.equal(title(other), tr("headlineFindingOne", { count: 1 }));
+  assert.equal(scanTone(view.entryEnd(entry(other))), "error");
+});
+
+test("the sentence names every kind of file that was not fully examined", () => {
+  const incomplete = { overallCoverage: "incomplete" };
+  const say = (counts, changes, language = "tr") =>
+    numbersText(report(counts, changes), language, words(language));
+  assert.equal(
+    say({ examined: 11, partiallyExamined: 1 }, incomplete),
+    "12 dosyadan 11 tanesi tam incelendi, 1 dosyaya tam bakılamadı.",
+  );
+  assert.equal(
+    say({ examined: 11, partiallyExamined: 1 }, incomplete, "en"),
+    "11 of 12 files were fully examined, 1 file could not be fully examined.",
+  );
+  assert.equal(say({ examined: 42 }), "42 dosyanın hepsi tam incelendi.");
+  assert.equal(
+    say({ examined: 1_500, structureVerified: 2, coverageUnverified: 3 }),
+    "1.505 dosyadan 1.500 tanesi tam incelendi, 2 arşivin yalnız yapısı denetlendi, 3 dosyanın içeriği doğrulanamadı.",
+  );
+  assert.equal(say({ coverageUnverified: 1 }), "Dosyanın içeriği doğrulanamadı.");
+  assert.equal(say({ structureVerified: 1 }), "Arşivin yalnız yapısı denetlendi.");
+  assert.equal(say({ notExamined: 1 }, incomplete), "Dosyaya tam bakılamadı.");
+  assert.equal(say({}), null);
+});
+
+test("unverified content is not counted as fully examined", () => {
+  const text = numbersText(report({ coverageUnverified: 4 }), "tr", tr);
+  assert.equal(text, "4 dosyanın hiçbiri tam incelenmedi, 4 dosyanın içeriği doğrulanamadı.");
+});
+
+test("a shortened report says at least, and a gap beside the files is not passed over", () => {
+  const cut = { overallCoverage: "incomplete", reportTruncated: true };
+  assert.match(numbersText(report({ examined: 9, notExamined: 3 }, cut), "tr", tr), /en az 3 dosyaya/);
+  assert.match(numbersText(report({ examined: 9, notExamined: 3 }, cut), "en", en), /at least 3/);
+  assert.match(numbersText(report({ examined: 9 }, cut), "tr", tr), /ancak inceleme yine de eksik\.$/);
+  const folder = { overallCoverage: "incomplete", coverageIssues: [issue("entry_unavailable")] };
+  assert.match(numbersText(report({ examined: 9 }, folder), "tr", tr), /bazı öğelere hiç girilemedi\.$/);
+});
+
+test("without a content engine no file is called fully examined", () => {
+  for (const engines of [
+    [engine("nazar-hash")],
+    [engine("nazar-hash"), engine("clamav", "not_configured")],
+  ]) {
+    const text = numbersText(
+      report({ examined: 5, notExamined: 1 }, { engines, overallCoverage: "incomplete" }),
+      "tr",
+      tr,
+    );
+    assert.equal(
+      text,
+      "5 dosya yalnız bilinen hash kayıtlarıyla karşılaştırıldı, 1 dosyaya tam bakılamadı.",
+    );
+  }
+});
+
+test("sentence, list and remark agree on whether a content engine looked at the files", () => {
+  const { contentEngineStatus: _, ...older } = entry().summary;
+  assert.equal(view.examinedText(entry({ summary: older }), "tr"), "–");
+  for (const [status, counted, remarked] of [
+    ["ran", true, false],
+    ["failed", true, true],
+    ["timed_out", true, true],
+    ["unavailable", true, true],
+    ["not_configured", false, true],
+    [null, false, true],
+  ]) {
+    const engines = [engine("nazar-hash"), ...(status ? [engine("clamav", status)] : [])];
+    const full = report({ examined: 3 }, { engines });
+    const summary = summarizeReport(full);
+    assert.equal(summary.contentEngineStatus, status);
+    assert.equal(view.examinedText(entry({ summary }), "tr"), counted ? "3 / 3" : "–", status);
+    assert.equal(/tam incelendi/.test(numbersText(full, "tr", tr)), counted, status);
+    assert.equal(engineRemark(full, tr) !== null, remarked, status);
+    assert.equal(engineRemark(full, tr) === tr("coverageEngineNotConfigured"), !counted, status);
+  }
+});
+
+test("a refused scan gives the reason of the program and blames no limit for another", () => {
+  for (const t of [tr, en]) {
+    const texts = Object.keys(agentErrorKeys).map((code) => endText("agent_rejected", code, t));
+    assert.equal(new Set(texts).size, texts.length);
+    assert.ok(endText("agent_rejected", "agent_busy", t).includes(t("errorAgentBusy")));
+    assert.doesNotMatch(endText("agent_rejected", "agent_busy", t), /sınır|limit|güvenlik|security/i);
+    assert.equal(endText("agent_rejected", null, t), t("scanRejectedDescription"));
+    assert.equal(
+      endText("agent_rejected", "signature_generation_gone", t),
+      t("errorSignatureGenerationGone"),
+    );
+  }
+});
+
+test("advice is decided for every reason, one sentence each, and not given twice for a file", () => {
+  assert.deepEqual(Object.keys(coverageAdviceKeys).sort(), Object.keys(coverageIssueKeys).sort());
+  for (const key of new Set(Object.values(coverageAdviceKeys).filter(Boolean))) {
+    for (const t of [tr, en]) assert.match(t(key), /^[^.]+\.$/, key);
+  }
+  const gap = (...codes) => ({ path: "a", reasons: codes.map((code) => ({ code, sources: [] })) });
+  assert.deepEqual(gapAdvice(gap("zip64_entry", "unsupported_compression")), ["adviceExtract"]);
+  assert.deepEqual(gapAdvice(gap("additional_streams")), []);
+  assert.deepEqual(gapAdvice(gap("a_new_code")), []);
+});
+
+test("home takes the newest scan that has ended and can be read", () => {
+  const list = [
+    entry({ id: "4", state: "running", summary: null }),
+    entry({ id: "3", state: "unreadable", summary: null }),
+    entry({ id: "2", state: "interrupted", summary: null }),
+    entry({ id: "1" }),
+  ];
+  assert.equal(view.lastEndedScan(list).id, "2");
+  assert.equal(view.lastEndedScan([]), null);
+});
+
+test("no scan is claimed only when the history could tell", () => {
+  const history = (changes) => ({ available: true, entries: [], ...changes });
+  assert.equal(view.noLastScanKey(history(), false), "noScanYet");
+  assert.equal(view.noLastScanKey(null, false), "historyLoading");
+  assert.equal(view.noLastScanKey(null, true), "lastScanUnknown");
+  assert.equal(view.noLastScanKey(history({ available: false }), false), "lastScanUnknown");
+  const unreadable = [entry({ state: "unreadable", summary: null })];
+  assert.equal(view.noLastScanKey(history({ entries: unreadable }), false), "lastScanUnknown");
+});
+
+test("the note under a result never claims more than is known", () => {
+  const history = { available: true, entries: [entry()] };
+  const key = (scan) => view.savingNote({ id: "1", listed: true, saving: "saved", ...scan }, history).key;
+  assert.equal(key({}), "resultSaved");
+  assert.equal(key({ id: "9" }), "resultRecordGone");
+  assert.equal(key({ id: "9", listed: false }), "resultSaved");
+  assert.equal(key({ saving: "not_saved" }), "resultNotSaved");
+  assert.equal(key({ saving: "off" }), "resultNotKept");
+  assert.equal(key({ saving: null }), "resultSavingUnknown");
+});
+
+test("every error of the contract and any other answer has a sentence", () => {
+  const known = {
+    delete: ["not_found", "in_use", "not_deleted"],
+    delete_all: [],
+    saving: ["settings_not_saved"],
+    open: ["not_found", "unreadable"],
+    export: ["invalid_text", "not_saved"],
+  };
+  for (const [action, errors] of Object.entries(known)) {
+    const other = view.historyErrorKey(action, "Command not found");
+    assert.equal(view.historyErrorKey(action, new Error("x")), other);
+    assert.equal(view.historyErrorKey(action, "constructor"), other);
+    const keys = [other, ...errors.map((error) => view.historyErrorKey(action, error))];
+    assert.equal(new Set(keys).size, errors.length + 1, action);
+    for (const key of keys) for (const t of [tr, en]) assert.ok(t(key)?.length > 10, key);
+  }
+});
+
+test("a row shows the time of today and the date of other days in the chosen language", () => {
+  const at = (...parts) => Math.floor(new Date(...parts).getTime() / 1_000);
+  const now = at(2026, 11, 31, 18, 0);
+  assert.equal(formatWhen(at(2026, 11, 31, 9, 5), now, "tr"), "09:05");
+  assert.equal(formatWhen(at(2026, 11, 30, 17, 41), now, "tr"), "30 Aralık 17:41");
+  assert.match(formatWhen(at(2026, 11, 30, 17, 41), now, "en"), /^Dec 30\b.*05:41.PM$/);
+  assert.match(formatWhen(at(2025, 11, 30, 17, 41), now, "tr"), /^30 Aralık 2025 17:41$/);
+});
+
+test("a sentence begins with the right Turkish capital letter", () => {
+  const t = (key, variables) => (key === "numbersAll" ? "içerik" : tr(key, variables));
+  assert.equal(numbersText(report({ examined: 2 }), "tr", t), "İçerik.");
+});
+
+test("text and condition colours stand out from every ground in both themes", () => {
+  const css = read("src/App.css");
+  const colours = (selector) =>
+    Object.fromEntries(
+      Array.from(
+        css.slice(css.indexOf(`${selector} {`)).split("}")[0].matchAll(/--([\w-]+): (#[0-9a-f]{6});/g),
+        ([, name, value]) => [name, value],
+      ),
+    );
+  const light = colours(":root");
+  const luminance = (colour) =>
+    [1, 3, 5]
+      .map((start) => parseInt(colour.slice(start, start + 2), 16) / 255)
+      .map((part) => (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, part, index) => sum + part * [0.2126, 0.7152, 0.0722][index], 0);
+  const contrast = (one, other) => {
+    const [high, low] = [luminance(one), luminance(other)].sort((a, b) => b - a);
+    return (high + 0.05) / (low + 0.05);
+  };
+  for (const theme of [light, { ...light, ...colours(':root[data-theme="dark"]') }]) {
+    for (const ground of ["background", "background-bar", "fill-hover"]) {
+      for (const text of ["text", "text-muted"]) {
+        assert.ok(contrast(theme[text], theme[ground]) >= 4.5, `${text} on ${ground}`);
+      }
+      for (const sign of ["ready", "warning", "danger", "neutral"]) {
+        assert.ok(contrast(theme[sign], theme[ground]) >= 3, `${sign} on ${ground}`);
+      }
+    }
+    assert.ok(contrast(theme["on-accent"], theme.accent) >= 4.5, "text of the main button");
+  }
+});

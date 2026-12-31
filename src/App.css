@@ -423,6 +423,13 @@ button:focus-visible, summary:focus-visible, p:focus-visible {
 .signatures__actions button { flex: 0 0 auto; }
 .signatures__withdraw { margin-left: auto; }
 
+/* A check box with its label; what follows from it stands below */
+.check-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); min-width: 0; }
+.check-line input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
+.check-line input:focus-visible, pre:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.check-line p { flex: 1 0 100%; margin-top: var(--space-1); }
+.check-line .muted { padding-left: 22px; }
+
 /* Our own window over the page */
 .asking-window {
   width: min(600px, calc(100vw - 32px));
@@ -436,6 +443,61 @@ button:focus-visible, summary:focus-visible, p:focus-visible {
 .asking-window__facts > div { grid-template-columns: 124px minmax(0, 1fr); padding: 7px 0; }
 .asking-window__facts > div:first-child { border-top: 1px solid var(--border); }
 .asking-window .pane__footer { gap: var(--space-2); }
+
+.asking-window code { overflow-wrap: anywhere; }
+.export-window { width: min(720px, calc(100vw - 32px)); }
+.export-window .pane__body { display: flex; flex-direction: column; }
+.export-window .pane__body > * { flex: 0 0 auto; }
+.export-window pre {
+  flex: 0 1 auto;
+  min-height: 120px;
+  max-height: 380px;
+  margin: var(--space-2) 0 0;
+  padding: 10px var(--space-3);
+  border: 1px solid var(--border-pane);
+  border-radius: var(--radius);
+  font-family: var(--font-code);
+  font-size: 12px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* History: one pane as tall as the window, its table scrolls inside */
+.page--history { overflow: hidden; }
+/* Not the windows over the page, which are panes too. */
+.page--history > section.pane { height: 100%; }
+.history-messages > p, .history-problem { margin-bottom: var(--space-3); }
+.history-problem .secondary-action { margin-top: var(--space-3); }
+.pane__body > .history-problem, .history-empty { margin-top: var(--space-3); }
+.history-table { margin-top: var(--space-3); table-layout: fixed; }
+.history-table th, .history-table td {
+  padding: 7px var(--space-4) 7px 0;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+.history-table thead th { padding-top: 0; color: var(--text-muted); font-size: var(--size-small); white-space: nowrap; }
+.history-table thead th:first-child { width: 40%; }
+.history-table thead th:nth-child(3) { width: 118px; }
+.history-table thead th:last-child { width: 164px; }
+.history-table th:first-child { padding-left: 26px; }
+.history-table th:last-child, .history-table td:last-child { padding-right: 2px; }
+.history-table tbody .tone-icon { position: absolute; top: 8px; left: 0; }
+.history-table small { display: block; color: var(--text-muted); }
+.history-table td { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.history-table .history-table__number { padding-right: var(--space-5); text-align: right; }
+.history-table td.history-table__number { color: var(--text); font-weight: 600; }
+.history-table tbody tr { position: relative; }
+.history-table tbody tr:hover { background: var(--fill-hover); }
+.history-table button { padding: 0; border: 0; background: transparent; cursor: pointer; text-align: left; }
+/* The whole row opens the record; for the keyboard it is one button. */
+.history-table tbody tr button::after { position: absolute; inset: 0; content: ""; }
+.history-table button:focus-visible { outline: none; }
+.history-table button:focus-visible::after { outline: 2px solid var(--text); outline-offset: -2px; }
+.history-footer { align-items: center; gap: var(--space-3); }
+.history-footer > button { flex: 0 0 auto; }
+.history-footer > .check-line { flex: 1 1 auto; }
+.history-footer__delete { margin-left: auto; }
 
 /* Home: the state across the top, two panes side by side below it */
 .page--home {
@@ -508,6 +570,11 @@ button:focus-visible, summary:focus-visible, p:focus-visible {
 .scan-results__header h2 { font-size: var(--size-title); line-height: 1.3; }
 .scan-results__body { flex: 1 1 auto; min-height: 0; padding: 0 14px 14px; overflow: auto; }
 
+.scan-results__header small { align-self: center; color: var(--text-muted); }
+.scan-results__footer { align-items: center; gap: var(--space-3); }
+.scan-results__footer button { flex: 0 0 auto; }
+.scan-results__body > .old-result-note { margin-bottom: var(--space-3); }
+
 .scan-live-status {
   display: flex;
   flex: 0 0 auto;
@@ -565,7 +632,7 @@ button:focus-visible, summary:focus-visible, p:focus-visible {
 }
 .coverage-table__none th, .coverage-table .coverage-table__none .count { color: var(--text-muted); font-weight: 400; }
 
-.result-list > strong { display: block; margin-top: var(--space-4); padding-bottom: 6px; }
+.result-list > h4 { font-size: var(--size-body); margin-top: var(--space-4); padding-bottom: 6px; }
 .result-list__entries > article { padding: 7px 0; border-top: 1px solid var(--border); }
 .result-list__entries > article strong { overflow-wrap: anywhere; }
 .result-list__entries > article > strong { font-weight: 400; }
@@ -574,6 +641,7 @@ button:focus-visible, summary:focus-visible, p:focus-visible {
 .gap .tone-icon { margin-top: 1px; }
 .gap small { display: block; color: var(--text-muted); }
 .gap p + p { margin-top: var(--space-1); }
+.report-part .result-list + .coverage-table { margin-top: var(--space-4); }
 .gap code { display: block; }
 .result-list--danger .result-list__entries { margin-top: var(--space-2); }
 .finding { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 10px; }
@@ -721,6 +789,12 @@ button:focus-visible, summary:focus-visible, p:focus-visible {
   .page--home { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
   .home-state { flex-wrap: wrap; }
   .scan-live-status { flex-direction: column; }
+  .history-footer, .scan-results__footer { flex-wrap: wrap; }
+  .history-table, .history-table tbody { display: block; }
+  .history-table thead { display: none; }
+  .history-table tbody tr { display: block; padding: 7px 0; border-bottom: 1px solid var(--border); }
+  .history-table tbody th, .history-table tbody td { display: block; padding: 0 0 0 26px; border: 0; }
+  .history-table .history-table__number { padding-right: 0; text-align: left; }
 }
 
 @media (max-height: 720px) and (min-width: 980px) {
