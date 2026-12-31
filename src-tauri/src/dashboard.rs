@@ -7,6 +7,8 @@ pub struct DashboardSnapshot {
     app_version: &'static str,
     build_id: &'static str,
     release_channel: &'static str,
+    /// The trial build has its own words: it is neither a development preview nor a release.
+    trial: bool,
     build_profile: &'static str,
     platform: &'static str,
     protection_state: ProtectionState,
@@ -84,6 +86,7 @@ impl DashboardSnapshot {
             app_version: env!("CARGO_PKG_VERSION"),
             build_id: env!("NAZAR_BUILD_ID"),
             release_channel: env!("NAZAR_RELEASE_CHANNEL"),
+            trial: cfg!(feature = "trial"),
             build_profile: if cfg!(debug_assertions) {
                 "debug"
             } else {
@@ -160,5 +163,6 @@ mod tests {
         ));
         assert!(matches!(snapshot.build_profile, "debug" | "release"));
         assert!(!snapshot.platform.is_empty());
+        assert_eq!(snapshot.trial, cfg!(feature = "trial"));
     }
 }

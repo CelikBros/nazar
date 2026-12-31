@@ -8,6 +8,7 @@ import {
   detectLanguage,
   LANGUAGE_STORAGE_KEY,
   translate,
+  trialKeys,
   type Language,
   type TranslateFn,
   type TranslationKey,
@@ -23,6 +24,7 @@ import {
   type RoadmapPhaseId,
   type RoadmapPhaseState,
 } from "./productRoadmap";
+import { NoticesWindow } from "./NoticesWindow";
 import type { ReportedScan } from "./reportText.js";
 import { engineRemark, isHarmlessTest, scanTitle, scanTone, type ScanEnd } from "./resultText.js";
 import { scanHeadline, summarizeReport } from "./scanHeadline.js";
@@ -80,6 +82,7 @@ type DashboardSnapshot = {
   appVersion: string;
   buildId: string;
   releaseChannel: "development" | "preview" | "stable";
+  trial: boolean;
   buildProfile: "debug" | "release";
   platform: string;
   protectionState: "setup_required";
@@ -417,6 +420,7 @@ function App() {
   const [pickerClosed, setPickerClosed] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exported, setExported] = useState(false);
+  const [noticesOpen, setNoticesOpen] = useState(false);
   const [historyVisit, setHistoryVisit] = useState(0);
   const [databaseState, setDatabaseState] = useState<DatabaseUiState>("idle");
   const [developmentTestRunning, setDevelopmentTestRunning] = useState(false);
@@ -444,7 +448,7 @@ function App() {
   const previousPageRef = useRef<PageId>(activePage);
   const previousRoadmapPhaseRef = useRef<RoadmapPhaseId>(roadmapPhase);
   const t = (key: TranslationKey, variables?: Record<string, string | number>) =>
-    translate(language, key, variables);
+    translate(language, (snapshot?.trial && trialKeys[key]) || key, variables);
   const updateActiveScanId = (scanId: string | null) => {
     activeScanIdRef.current = scanId;
     setActiveScanId(scanId);
@@ -1835,6 +1839,7 @@ function App() {
                           </div>
                         )}
                         {isDevelopmentBuild &&
+                          !snapshot.trial &&
                           (contentEngineState === "not_configured" ||
                             contentEngineState === "unavailable") && (
                             <div className="diagnostic-grid__wide">
@@ -2185,9 +2190,26 @@ function App() {
         <span aria-label={t("buildMetadata")} className="build-metadata">
           v{snapshot.appVersion} · {t("buildLabel")} {snapshot.buildId} ·{" "}
           {formatReleaseChannel(snapshot.releaseChannel, t)} ·{" "}
-          {formatBuildProfile(snapshot.buildProfile, t)} · {formatPlatform(snapshot.platform)}
+          {/* The compiler setting "release" would read as if the trial were one. */}
+          {!snapshot.trial && `${formatBuildProfile(snapshot.buildProfile, t)} · `}
+          {formatPlatform(snapshot.platform)}
         </span>
+        {/* Only the trial build carries foreign programs and the notices for them. */}
+        {snapshot.trial && (
+          <span>
+            <button
+              className="text-action"
+              data-testid="open-notices"
+              onClick={() => setNoticesOpen(true)}
+              type="button"
+            >
+              {t("noticesOpen")}
+            </button>
+          </span>
+        )}
       </footer>
+
+      {noticesOpen && <NoticesWindow onClose={() => setNoticesOpen(false)} t={t} />}
 
       {exporting && reportedScan && (
         <ExportWindow

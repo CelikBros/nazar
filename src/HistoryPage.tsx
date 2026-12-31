@@ -1,4 +1,13 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AskingWindow } from "./AskingWindow";
 import { ExportWindow, type ReportWriter } from "./ExportWindow";
@@ -246,6 +255,16 @@ function HistoryList({
   );
 }
 
+/** Lets a long path break after a separator before it breaks inside a name; copying is unchanged. */
+function PathText({ path }: { path: string }) {
+  return path.split(/(?<=[\\/])/).map((part, index) => (
+    <Fragment key={index}>
+      {index > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ));
+}
+
 function HistoryRow({
   entry,
   language,
@@ -270,7 +289,7 @@ function HistoryRow({
         </button>
         {entry.developmentFixture && <small>{t("harmlessTestMark")}</small>}
       </th>
-      <td>{entry.selectedPath === null ? "–" : <code>{entry.selectedPath}</code>}</td>
+      <td>{entry.selectedPath === null ? "–" : <code><PathText path={entry.selectedPath} /></code>}</td>
       <td className="history-table__number">{examinedText(entry, language)}</td>
       <td>{time === null ? "–" : formatWhen(time, now, language)}</td>
     </tr>

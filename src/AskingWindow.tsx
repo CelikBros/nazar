@@ -1,6 +1,9 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 
-/** Our own window over the page: keyboard stays inside, Escape answers with "no change". */
+/**
+ * Our own window over the page: keyboard stays inside, Escape answers with "no change". Without
+ * something to confirm it only shows and can be closed.
+ */
 export function AskingWindow({
   children,
   className = "",
@@ -13,9 +16,9 @@ export function AskingWindow({
 }: {
   children: ReactNode;
   className?: string;
-  confirmLabel: string;
+  confirmLabel?: string;
   declineLabel: string;
-  onConfirm: () => void;
+  onConfirm?: () => void;
   onDecline: () => void;
   title: string;
   working: boolean;
@@ -25,7 +28,7 @@ export function AskingWindow({
   const titleId = useId();
   // Not `disabled` while the program works: the focus would be lost.
   const confirm = () => {
-    if (!working) onConfirm();
+    if (!working) onConfirm?.();
   };
   const decline = () => {
     if (!working) onDecline();
@@ -61,9 +64,16 @@ export function AskingWindow({
       <h2 className="pane__title" id={titleId}>{title}</h2>
       <div className="pane__body">{children}</div>
       <div className="pane__footer">
-        <button aria-disabled={working} className="primary-action" onClick={confirm} type="button">
-          {confirmLabel}
-        </button>
+        {confirmLabel && (
+          <button
+            aria-disabled={working}
+            className="primary-action"
+            onClick={confirm}
+            type="button"
+          >
+            {confirmLabel}
+          </button>
+        )}
         <button
           aria-disabled={working}
           className="secondary-action"

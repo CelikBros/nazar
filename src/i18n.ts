@@ -24,6 +24,23 @@ const tr = {
   localProcessingNote: "İnceleme bu cihazda yapılır",
   developmentPreview: "Geliştirme önizlemesi",
   noActiveProtection: "Etkin koruma yok",
+  trialVersion: "Deneme sürümü",
+  trialNoRealtime: "Gerçek zamanlı koruma yok",
+  trialEngineUnavailableDescription:
+    "Kurulumla gelen ClamAV dosyaları, imzalar veya geçici klasör doğrulanamadı. Motoru yeniden denetleyin; sorun sürerse Nazar'ı yeniden kurun.",
+  trialEngineUnavailableReason:
+    "Dosya ve klasör taraması kapalı: kurulumla gelen ClamAV dosyaları, imzalar veya geçici klasör doğrulanamadı. Motoru yeniden denetleyin; sorun sürerse Nazar'ı yeniden kurun.",
+  trialUpdaterMissing:
+    "İmzalar güncellenemiyor: ClamAV'ın güncelleme programı eksik ya da değiştirilmiş. Nazar'ı yeniden kurun.",
+  trialUpdaterNotTrusted:
+    "Güncelleme başlatılmadı: ClamAV'ın güncelleme programı eksik ya da değiştirilmiş. Nazar'ı yeniden kurun.",
+  noticesOpen: "Lisanslar",
+  noticesTitle: "Lisanslar ve üçüncü taraf bildirimleri",
+  noticesIntro:
+    "Nazar açık kaynaktır (MPL 2.0). ClamAV ondan ayrı bir programdır (GPL sürüm 2). Aşağıda birlikte gelen her parçanın lisansı ve kaynağının yeri yazar; lisans metinleri özgün dilindedir.",
+  noticesLoading: "Bildirimler okunuyor",
+  noticesMissing: "Bildirim dosyası kurulumda bulunamadı. Nazar'ı yeniden kurun.",
+  noticesClose: "Kapat",
   buildMetadata: "Sürüm ve build bilgisi",
   buildLabel: "Build",
   channelDevelopment: "Geliştirme",
@@ -245,7 +262,7 @@ const tr = {
   roadmapIntro:
     "Çalışan temeli, geliştirilen parçaları ve planlanan koruma katmanlarını aynı güvenlik sırasıyla gösterir.",
   roadmapTruthNote:
-    "Bir modülün burada görünmesi etkin koruma sağladığı anlamına gelmez. Bugün yalnız sizin başlattığınız tarama çalışır: imzalı hash veritabanıyla tam eşleştirme ve, yalnız geliştirme derlemelerinde, ayrı süreçte çalışan ClamAV motoru.",
+    "Bir modülün burada görünmesi etkin koruma sağladığı anlamına gelmez. Bugün yalnız sizin başlattığınız tarama çalışır: imzalı hash veritabanıyla tam eşleştirme ve, yalnız geliştirme ve deneme derlemelerinde, ayrı süreçte çalışan ClamAV motoru.",
   roadmapCompletionGate: "Tamamlanma kapısı",
   roadmapDependencies: "Bağımlılıklar",
   roadmapRelatedModules: "İlgili ürün modülleri",
@@ -279,7 +296,7 @@ const tr = {
   roadmapM3Gate: "Değiştirilmiş, eski veya yanlış anahtarlı paket etkinleştirilemez.",
   roadmapM4Title: "Masaüstü entegrasyonu",
   roadmapM4Summary:
-    "Native hedef seçimi, gerçek durum, iptal ve veritabanı bilgisi. Geliştirme derlemelerinde ClamAV tabanlı içerik motoru bağlandı (2. aşama); sonuç kapsamı, bulguyu ve eylemi ayrı gösterir.",
+    "Native hedef seçimi, gerçek durum, iptal ve veritabanı bilgisi. Geliştirme ve deneme derlemelerinde ClamAV tabanlı içerik motoru bağlandı (2. aşama); sonuç kapsamı, bulguyu ve eylemi ayrı gösterir.",
   roadmapM4Gate: "Arayüz başarılı ve başarısız bütün Agent durumlarını doğru gösterir.",
   roadmapM5Title: "Algılama derinliği",
   roadmapM5Summary:
@@ -306,7 +323,7 @@ const tr = {
   roadmapCoreAgentName: "Çekirdek ve Agent",
   roadmapCoreAgentDescription: "Platformdan bağımsız çekirdek ve ayrı yerel Agent süreci",
   roadmapOnDemandDescription:
-    "Yalnız siz başlatırsınız: tam SHA-256 eşleştirmesi; geliştirme derlemelerinde ayrıca ClamAV motoru",
+    "Yalnız siz başlatırsınız: tam SHA-256 eşleştirmesi; geliştirme ve deneme derlemelerinde ayrıca ClamAV motoru",
   roadmapThreatDatabaseName: "Tehdit veritabanı",
   roadmapThreatDatabaseDescription: "İmzalı paket doğrulama, staging, etkinleştirme ve geri alma",
   roadmapDesktopName: "Masaüstü entegrasyonu",
@@ -761,6 +778,23 @@ const en: Record<keyof typeof tr, string> = {
   localProcessingNote: "Examination runs on this device",
   developmentPreview: "Development preview",
   noActiveProtection: "No active protection",
+  trialVersion: "Trial version",
+  trialNoRealtime: "No real-time protection",
+  trialEngineUnavailableDescription:
+    "The ClamAV files of the installation, the signatures or the temporary folder could not be verified. Check the engine again; if the problem stays, install Nazar again.",
+  trialEngineUnavailableReason:
+    "File and folder scans are off: the ClamAV files of the installation, the signatures or the temporary folder could not be verified. Check the engine again; if the problem stays, install Nazar again.",
+  trialUpdaterMissing:
+    "The signatures cannot be updated: ClamAV's update program is missing or was altered. Install Nazar again.",
+  trialUpdaterNotTrusted:
+    "The update was not started: ClamAV's update program is missing or was altered. Install Nazar again.",
+  noticesOpen: "Licences",
+  noticesTitle: "Licences and third-party notices",
+  noticesIntro:
+    "Nazar is open source (MPL 2.0). ClamAV is a separate program (GPL version 2). Below is the licence of every part that came with the installation, and where its source is.",
+  noticesLoading: "Reading the notices",
+  noticesMissing: "The notices were not found in the installation. Install Nazar again.",
+  noticesClose: "Close",
   buildMetadata: "Version and build information",
   buildLabel: "Build",
   channelDevelopment: "Development",
@@ -987,7 +1021,7 @@ const en: Record<keyof typeof tr, string> = {
   roadmapIntro:
     "Shows the working foundation, the parts in development, and the planned protection layers in the same security-gated order.",
   roadmapTruthNote:
-    "Visibility here does not mean a module provides active protection. Only scans you start yourself work today: exact matching with a signed hash database and, in development builds only, the ClamAV engine running as a separate process.",
+    "Visibility here does not mean a module provides active protection. Only scans you start yourself work today: exact matching with a signed hash database and, in development and trial builds only, the ClamAV engine running as a separate process.",
   roadmapCompletionGate: "Completion gate",
   roadmapDependencies: "Dependencies",
   roadmapRelatedModules: "Related product modules",
@@ -1021,7 +1055,7 @@ const en: Record<keyof typeof tr, string> = {
   roadmapM3Gate: "Modified, stale, or incorrectly signed packages cannot be activated.",
   roadmapM4Title: "Desktop integration",
   roadmapM4Summary:
-    "Native target selection, real status, cancellation, and database information. A ClamAV-based content engine is attached in development builds (stage 2); the result shows coverage, finding, and action separately.",
+    "Native target selection, real status, cancellation, and database information. A ClamAV-based content engine is attached in development and trial builds (stage 2); the result shows coverage, finding, and action separately.",
   roadmapM4Gate: "The interface reports every successful and failed Agent state accurately.",
   roadmapM5Title: "Detection depth",
   roadmapM5Summary:
@@ -1048,7 +1082,7 @@ const en: Record<keyof typeof tr, string> = {
   roadmapCoreAgentName: "Core and Agent",
   roadmapCoreAgentDescription: "Platform-independent core and separate local Agent process",
   roadmapOnDemandDescription:
-    "Runs only when you start it: exact SHA-256 matching and, in development builds, the ClamAV engine",
+    "Runs only when you start it: exact SHA-256 matching and, in development and trial builds, the ClamAV engine",
   roadmapThreatDatabaseName: "Threat database",
   roadmapThreatDatabaseDescription: "Signed-package verification, staging, activation, and rollback",
   roadmapDesktopName: "Desktop integration",
@@ -1506,6 +1540,20 @@ export type TranslateFn = (
   key: TranslationKey,
   variables?: Record<string, string | number>,
 ) => string;
+/**
+ * What the trial build says instead: it is no development preview, and the person who has it can
+ * neither set folders nor run scripts.
+ */
+export const trialKeys: Partial<Record<TranslationKey, TranslationKey>> = {
+  channelDevelopment: "trialVersion",
+  developmentPreview: "trialVersion",
+  engineUnavailableReason: "trialEngineUnavailableReason",
+  noActiveProtection: "trialNoRealtime",
+  sigFailureUpdaterNotTrusted: "trialUpdaterNotTrusted",
+  sigUpdatesUpdaterMissing: "trialUpdaterMissing",
+  statusEngineUnavailableDescription: "trialEngineUnavailableDescription",
+};
+
 export const LANGUAGE_STORAGE_KEY = "nazar.language";
 const LEGACY_LANGUAGE_STORAGE_KEY = "ergenekon.language";
 

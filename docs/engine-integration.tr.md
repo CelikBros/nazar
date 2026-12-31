@@ -4,7 +4,8 @@
 
 Bu belge, harici bir tarama motorunun Nazar Agent'a nasıl bağlandığını anlatır. İlk motor
 ClamAV 1.5.5'tir. Bu iş [yol haritasının](roadmap.tr.md) 2. ve 3. aşamalarına aittir ve sürmektedir:
-yalnız geliştirme içindir, kullanıcılara dağıtılmaz ve koruma değildir. İleti biçimi
+geliştirmede ve adı belli birkaç kişiye verilen [deneme kurulumunda](#windows-deneme-kurulumu) vardır,
+yayımlanmamıştır ve koruma değildir. İleti biçimi
 [IPC belgesinde](ipc-protocol.tr.md), tehditler [tehdit modelinde](threat-model.tr.md)
 tanımlanır; burada yinelenmezler.
 
@@ -343,10 +344,33 @@ Motor; program dosyalarını, geçici dizini ve iki imza dizininden birini gerek
 yalnız depo verilmişse `not_configured`, yalnız bir kısmı varsa `unavailable` olur. Güncelleyici dosyaları
 bulunmayan bir motor dizini yine tarar; güncelleme o zaman `updater_missing` olur.
 
-Bu ayarlar yalnız geliştirme içindir. Agent bunları okurken sürüm kanalını denetlemez. Masaüstü denetler:
-geliştirme derlemesi Agent'a uygulama veri klasöründe ona ait bir depo verir
-(`signatures/<kanal>/store`); öteki derlemeler dört ayarı da boşaltır, klasör oluşturmaz ve her güncelleme
+Bu ayarlar yalnız geliştirme içindir; deneme derlemesi dördünü de kendisi verir. Agent bunları okurken sürüm kanalını denetlemez. Masaüstü denetler:
+geliştirme derlemesi Agent'a yerel uygulama veri klasöründe ona ait bir depo verir
+(`signatures/<kanal>/store`; 31 Aralık 2026'ya kadarki Windows derlemeleri bunu gezici bölümde tutuyordu,
+orada kalan klasör ne kullanılır ne silinir); öteki derlemeler dört ayarı da boşaltır, klasör oluşturmaz ve her güncelleme
 komutuna `not_available` yanıtını verir.
+
+## Windows deneme kurulumu
+
+`npm run desktop:trial`, projeyi tanıyan birkaç kişi için imzasız bir kurulum dosyası yapar. Bu bir sürüm
+değildir ve yayımlanmaz. Cargo özelliği `trial`, geliştirme veritabanı kanalını korur; değişen, şeylerin
+nereden geldiğidir:
+
+- Masaüstü Agent'a motor klasörü olarak kurulumdaki `clamav` klasörünü, depo ve geçici klasör olarak
+  kullanıcının yerel uygulama verilerini verir. `NAZAR_CLAMAV_DB_DIR` boşaltılır, `NAZAR_SMOKE_DATA_ROOT`
+  okunmaz; bilgisayardaki hiçbir `NAZAR_*` ayarı geçerli olmaz. Denetim yine sabitlenmiş özetlerdir: eksik
+  veya değişmiş bir motor dosyası motoru `unavailable` yapar.
+- Derlemenin kendi kimliği (`com.celikbros.nazar.trial`), program adı ve klasörleri vardır. Başka bir Nazar
+  derlemesinin verilerine dokunmaz.
+- Kurulum dosyasında masaüstü, Agent, resmî ClamAV paketinin sabitlenmiş listelerde adı geçen dosyaları
+  (UnRAR ve sürekli çalışan hizmet olmadan) ve lisans metinleri vardır; imza yoktur. Derleme, özetleri
+  kopyalamadan önce ve sonra karşılaştırır.
+- `THIRD-PARTY-NOTICES.txt` dosyasını derleme, cargo'nun ve paketleyicinin bağlandığını söylediği
+  parçalardan yazar. Lisans metni olmayan bir parça, betikte adı yazmıyorsa derlemeyi durdurur.
+- Yalnız o kullanıcı için, yönetici yetkisi olmadan kurulur. Dosyalar değiştirilmeden veya silinmeden önce
+  açık bir Nazar kendi penceresinden kapatılır. Kaldırma; geçmişi, ayarları ve imzaları, silme kutusu
+  işaretlenmedikçe bırakır. Bu verilerin içindeki bir klasör bağlantısı yalnız bağlantı olarak silinir;
+  gösterdiği yerdeki dosyalar kalır.
 
 ## Bilinen sınırlar ve ertelenen işler
 
@@ -377,8 +401,7 @@ komutuna `not_available` yanıtını verir.
   ad sahte sonuç satırı üretebilir. Bulgu, arşivin bütünü için bildirilir.
 - **Yollar** 1.000 bayttan uzunsa, satır sonu içeriyorsa veya (Windows'ta) geçerli Unicode değilse
   motora verilmez; o dosyalar `notExamined` olur.
-- **Henüz yapılmayanlar:** geçmiş (4. aşama), aynı akışın Ubuntu'da çalışması (6. aşama), paketleme ve
-  lisans bildirimleri (5. aşama).
+- **Henüz yapılmayanlar:** aynı akışın Ubuntu'da çalışması (6. aşama) ve imzalı sürüm (5. aşama).
 
 ## Testler
 

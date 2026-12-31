@@ -22,6 +22,7 @@
     "desktop:smoke:build": "node scripts/desktop-smoke-target.mjs build",
     "desktop:smoke": "node scripts/desktop-smoke-target.mjs test",
     "desktop:verify": "npm run desktop:smoke:build && npm run desktop:smoke",
+    "desktop:trial": "node scripts/build-trial.mjs",
     "fetch:clamav": "node scripts/fetch-clamav-dev.mjs",
     "prepare:agent:dev": "node scripts/prepare-agent-sidecar.mjs dev",
     "prepare:agent:release": "node scripts/prepare-agent-sidecar.mjs release",

@@ -5,7 +5,9 @@
 **30 Aralık 2026 kararı.** ClamAV, Nazar'ın yanında ayrı ve düşük yetkili bir program olarak
 çalışır; motor Nazar'ın içine bağlanmaz. Bu, [yol haritasının](roadmap.tr.md) 1. aşamasında
 değerlendirildi ve proje sahibi yazılı rapordan sonra aynı gün "devam" kararı verdi. Şimdilik
-yalnız geliştirme derlemelerinde vardır; kullanıcılara hiçbir üçüncü taraf motor dağıtılmaz. Bu karar, "Nazar üçüncü taraf motorlarını ürün motoru olarak
+geliştirme derlemelerinde ve 31 Aralık 2026'dan beri, adı belli birkaç kişiye verilen, yayımlanmamış
+bir deneme kurulumunda vardır; bu kurulum değiştirilmemiş resmî programları lisanslarıyla taşır.
+Hiçbir sürümde üçüncü taraf motor yoktur. Bu karar, "Nazar üçüncü taraf motorlarını ürün motoru olarak
 kullanmaz" kuralının yerini alır.
 
 - **Bağımsızlık:** Motorlar değiştirilebilecek biçimde bağlanır; ClamAV kullanılamaz hale

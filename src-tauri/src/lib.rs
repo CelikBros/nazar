@@ -1,7 +1,13 @@
+#[cfg(all(feature = "trial", feature = "desktop-smoke"))]
+compile_error!(
+    "trial and desktop-smoke exclude each other / trial ile desktop-smoke birlikte kullanılamaz"
+);
+
 mod agent_runtime;
 mod dashboard;
 mod database_runtime;
 mod development_fixture;
+mod notices;
 mod report_export;
 mod scan_history;
 mod signature_updates;
@@ -426,6 +432,12 @@ pub fn run() {
                     .build()?;
             }
 
+            if database_runtime::earlier_signature_root_exists(app.handle()) {
+                eprintln!(
+                    "Signatures of an earlier build are left unused in the roaming application data / \
+                     Önceki bir derlemenin imzaları gezici uygulama verilerinde kullanılmadan duruyor"
+                );
+            }
             app.state::<ScanHistory>().open(app.handle());
             let runtime = app.state::<AgentRuntime>();
             if let Err(error) = runtime.start(app.handle()) {
@@ -455,7 +467,8 @@ pub fn run() {
             scan_history::delete_scan_record,
             scan_history::delete_scan_history,
             scan_history::set_scan_history_saving,
-            report_export::save_report_text
+            report_export::save_report_text,
+            notices::get_third_party_notices
         ])
         .build(context)
         .expect("error while building tauri application");

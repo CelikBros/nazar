@@ -39,6 +39,9 @@ const CONTENT_ENGINE_SETTINGS: [&str; 4] = [
     SIGNATURE_STORE_SETTING,
 ];
 const SIGNATURE_STORE_SETTING: &str = "NAZAR_CLAMAV_STORE_DIR";
+/// Beside the program; `scripts/build-trial.mjs` puts the pinned files there.
+#[cfg(feature = "trial")]
+const TRIAL_ENGINE_DIRECTORY: &str = "clamav";
 const AGENT_READY_ATTEMPTS: usize = 50;
 const AGENT_READY_WAIT: Duration = Duration::from_millis(50);
 
@@ -2158,6 +2161,7 @@ fn cleanup_failed_spawn(
 /// The content engine is attached in development builds only, with a signature store of the
 /// program's own; any other build hands the Agent empty settings, which it reads as "not
 /// configured", and `store` is not asked for.
+#[cfg(any(test, not(feature = "trial")))]
 fn content_engine_environment(
     development: bool,
     store: impl FnOnce() -> Result<PathBuf, String>,
@@ -2169,6 +2173,55 @@ fn content_engine_environment(
             .map(|setting| (setting, OsString::new()))
             .to_vec())
     }
+}
+
+/// A trial build names every place itself, so that no setting of the computer counts: the engine
+/// lies in the installation, everything else in the user's local data. The Agent compares the
+/// engine files with its pinned list and reports the engine as unavailable when one differs.
+#[cfg(feature = "trial")]
+fn trial_engine_environment(
+    installation: &std::path::Path,
+    store: PathBuf,
+    temp: PathBuf,
+) -> Vec<(&'static str, OsString)> {
+    let [
+        engine_setting,
+        signature_setting,
+        temp_setting,
+        store_setting,
+    ] = CONTENT_ENGINE_SETTINGS;
+    vec![
+        (
+            engine_setting,
+            installation.join(TRIAL_ENGINE_DIRECTORY).into(),
+        ),
+        // Empty means "not given": the store is used and updates stay possible.
+        (signature_setting, OsString::new()),
+        (temp_setting, temp.into()),
+        (store_setting, store.into()),
+    ]
+}
+
+#[cfg(feature = "trial")]
+fn engine_environment(app: &AppHandle) -> Result<Vec<(&'static str, OsString)>, String> {
+    use tauri::Manager;
+
+    let installation = app
+        .path()
+        .resource_dir()
+        .map_err(|error| format!("installation directory is unavailable: {error}"))?;
+    Ok(trial_engine_environment(
+        &installation,
+        signature_update_root(app)?.join("store"),
+        crate::database_runtime::scan_temp_root(app)?,
+    ))
+}
+
+#[cfg(not(feature = "trial"))]
+fn engine_environment(app: &AppHandle) -> Result<Vec<(&'static str, OsString)>, String> {
+    content_engine_environment(crate::development_fixture::is_available(), || {
+        Ok(signature_update_root(app)?.join("store"))
+    })
 }
 
 fn spawn_agent(app: &AppHandle) -> Result<AgentProcess, AgentSpawnError> {
@@ -2195,11 +2248,7 @@ fn spawn_agent(app: &AppHandle) -> Result<AgentProcess, AgentSpawnError> {
         .sidecar(AGENT_SIDECAR_NAME)
         .map_err(|error| format!("Agent sidecar is not available: {error}"))?
         .args(arguments);
-    let environment =
-        content_engine_environment(crate::development_fixture::is_available(), || {
-            Ok(signature_update_root(app)?.join("store"))
-        })?;
-    for (setting, value) in environment {
+    for (setting, value) in engine_environment(app)? {
         command = command.env(setting, value);
     }
     let (mut rx, child) = command
@@ -2546,6 +2595,38 @@ mod tests {
         assert_eq!(
             environment,
             CONTENT_ENGINE_SETTINGS.map(|setting| (setting, OsString::new()))
+        );
+    }
+
+    #[cfg(feature = "trial")]
+    #[test]
+    fn a_trial_build_names_every_engine_setting_itself() {
+        let environment = super::trial_engine_environment(
+            std::path::Path::new("installation"),
+            PathBuf::from("store"),
+            PathBuf::from("temp"),
+        );
+        // One that is left out would be taken from the environment of the computer.
+        assert_eq!(
+            environment
+                .iter()
+                .map(|(setting, _)| *setting)
+                .collect::<Vec<_>>(),
+            CONTENT_ENGINE_SETTINGS
+        );
+        assert_eq!(
+            environment
+                .into_iter()
+                .map(|(_, value)| value)
+                .collect::<Vec<_>>(),
+            [
+                PathBuf::from("installation")
+                    .join("clamav")
+                    .into_os_string(),
+                OsString::new(),
+                OsString::from("temp"),
+                OsString::from("store"),
+            ]
         );
     }
 

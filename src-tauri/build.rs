@@ -35,6 +35,10 @@ fn main() {
 
     let build_id = resolve_build_id(repository_root);
     let release_channel = resolve_release_channel();
+    assert!(
+        env::var_os("CARGO_FEATURE_TRIAL").is_none() || release_channel == "development",
+        "the trial build uses the development channel / deneme derlemesi geliştirme kanalını kullanır"
+    );
     let database_public_key = resolve_database_public_key(&release_channel);
     println!("cargo:rustc-env=NAZAR_BUILD_ID={build_id}");
     println!("cargo:rustc-env=NAZAR_RELEASE_CHANNEL={release_channel}");

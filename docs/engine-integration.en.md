@@ -4,8 +4,8 @@
 
 This document describes how an external scan engine is attached to the Nazar Agent. The
 first engine is ClamAV 1.5.5. The work belongs to stages 2 and 3 of the
-[roadmap](roadmap.en.md) and is in progress: it exists for development only, is not shipped to users, and is not
-protection. The message format is defined in the [IPC document](ipc-protocol.en.md) and
+[roadmap](roadmap.en.md) and is in progress: it exists for development and in a [trial installer](#trial-installer-for-windows)
+for a few named people, is not released, and is not protection. The message format is defined in the [IPC document](ipc-protocol.en.md) and
 the threats in the [threat model](threat-model.en.md); neither is repeated here.
 
 ## Purpose and first principle
@@ -344,10 +344,33 @@ directories. Without any of them, or with the store alone, it is `not_configured
 `unavailable`. An engine directory without the updater's files still scans; updates are then
 `updater_missing`.
 
-These settings are meant for development only. The Agent does not check the release channel when it
-reads them. The desktop does: a development build gives the Agent a store of its own in the application
-data folder, `signatures/<channel>/store`; any other build empties all four settings, makes no folder,
+These settings are meant for development only; a trial build gives all four itself. The Agent does not check the release channel when it
+reads them. The desktop does: a development build gives the Agent a store of its own in the local application
+data folder, `signatures/<channel>/store` (on Windows builds until 31 December 2026 kept it in the roaming
+part; a folder left there is neither used nor deleted); any other build empties all four settings, makes no folder,
 and answers every update command with `not_available`.
+
+## Trial installer for Windows
+
+`npm run desktop:trial` makes an unsigned installer for a few people who know the project. It is no release
+and is not published. The cargo feature `trial` keeps the development database channel and changes
+where things come from:
+
+- The desktop gives the Agent the engine folder `clamav` of the installation, and the store and the
+  temporary folder in the user's local application data. `NAZAR_CLAMAV_DB_DIR` is emptied and
+  `NAZAR_SMOKE_DATA_ROOT` is not read, so no `NAZAR_*` setting of the computer counts. The pinned hashes
+  stay the check: a missing or changed engine file makes the engine `unavailable`.
+- The build has its own identifier (`com.celikbros.nazar.trial`), program name, and folders. It never
+  touches the data of another Nazar build.
+- The installer carries the desktop, the Agent, the files of the official ClamAV package that the pinned
+  lists name (without UnRAR and the daemon), and the licence texts, but no signatures. The build compares
+  the hashes before and after copying.
+- `THIRD-PARTY-NOTICES.txt` is written by the build from what cargo and the bundler say was linked. A
+  part without a licence text stops the build unless the script names it.
+- It installs for the current user without administrator rights. Before files are replaced or removed, a
+  running Nazar is closed through its window. Uninstalling keeps history, settings, and signatures
+  unless the box for deleting them is ticked. A folder link inside that data is removed as a link; what it
+  points at stays.
 
 ## Known limits and postponed work
 
@@ -378,8 +401,7 @@ and answers every update command with `not_available`.
   could forge a result line. A finding is reported for the archive as a whole.
 - **Paths** that are longer than 1,000 bytes, contain a line break, or (on Windows) are not
   valid Unicode are not handed to the engine; those files are `notExamined`.
-- **Not done yet:** history (stage 4), the same flow on Ubuntu (stage 6), bundling and licence notices
-  (stage 5).
+- **Not done yet:** the same flow on Ubuntu (stage 6) and a signed release (stage 5).
 
 ## Tests
 

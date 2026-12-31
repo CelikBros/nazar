@@ -10,14 +10,10 @@
  *   npm run fetch:clamav -- --archive <zip> --check check the digest only, write nothing
  */
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
-  createReadStream,
   createWriteStream,
-  existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   renameSync,
   rmSync,
 } from "node:fs";
@@ -27,63 +23,22 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import {
+  PACKAGE,
+  PACKAGE_SHA256,
+  PACKAGE_URL,
+  VERSION,
+  checkFiles,
+  fail,
+  pinnedFiles,
+  sha256,
+} from "./clamav-files.mjs";
 
-const VERSION = "1.5.5";
-const PACKAGE = `clamav-${VERSION}.win.x64`;
-const PACKAGE_URL =
-  `https://github.com/Cisco-Talos/clamav/releases/download/clamav-${VERSION}/${PACKAGE}.zip`;
-const PACKAGE_SHA256 = "90169f5e551010bfbd0208b50d9b2fa8988ef396cccbd46b0cc8cae03e22a4a4";
 const PACKAGE_BYTES = 225_800_047;
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const outputRoot = join(rootDir, ".nazar-dev");
 const engineDir = join(outputRoot, `clamav-${VERSION}`);
-
-function fail(english, turkish) {
-  throw new Error(`${english} / ${turkish}`);
-}
-
-async function sha256(path) {
-  const hash = createHash("sha256");
-  await pipeline(createReadStream(path), hash);
-  return hash.digest("hex");
-}
-
-/**
- * The list the Agent checks the engine against, read from its only source. The updater program
- * stands apart from the other files there. Whether the scanner can do without a file does not
- * matter here: the package is pinned, so each of them must be in it.
- *
- * Agent'ın motoru denetlediği liste, tek kaynağından okunur. Güncelleyici programı orada öteki
- * dosyalardan ayrı durur. Tarayıcının bir dosya olmadan çalışabilmesi burada önemli değildir:
- * paket sabittir, dolayısıyla hepsi içinde olmalıdır.
- */
-function pinnedFiles() {
-  const source = readFileSync(
-    join(rootDir, "crates", "nazar-engine", "src", "clamav", "manifest.rs"),
-    "utf8",
-  );
-  const files = Array.from(
-    source.matchAll(/\(\s*"([^"]+)",\s*"([0-9a-f]{64})",\s*(?:(?:true|false),\s*)?\)/g),
-    ([, path, digest]) => ({ path, digest }),
-  );
-  // Every digest of the source must have been read, or the pattern has missed a file.
-  // Kaynaktaki her özet okunmuş olmalıdır; yoksa kalıp bir dosyayı kaçırmıştır.
-  const digests = source.match(/"[0-9a-f]{64}"/g) ?? [];
-  if (
-    !source.includes(`version: "${VERSION}"`) ||
-    files.length !== digests.length ||
-    !["clamscan.exe", "freshclam.exe"].every((name) => files.some((f) => f.path === name))
-  ) {
-    fail(
-      "the pinned engine manifest does not match this script",
-      "sabitlenmiş motor listesi bu betikle uyuşmuyor",
-    );
-  }
-  // The UnRAR parts have a restricted licence and are never unpacked.
-  // UnRAR parçalarının lisansı kısıtlıdır; hiç açılmaz.
-  return files.filter((file) => !file.path.startsWith("libclamunrar"));
-}
 
 async function download(destination) {
   console.log(`Downloading / İndiriliyor: ${PACKAGE_URL}`);
@@ -134,14 +89,7 @@ async function unpack(archive, workDir) {
   if (result.status !== 0) fail("the package could not be unpacked", "paket açılamadı");
 
   const source = join(unpacked, PACKAGE);
-  for (const file of files) {
-    const path = join(source, file.path);
-    if (!existsSync(path)) {
-      fail(`${file.path} is missing`, "dosya eksik");
-    } else if ((await sha256(path)) !== file.digest) {
-      fail(`${file.path} differs from the pinned file`, "dosya sabitlenmiş dosyadan farklı");
-    }
-  }
+  await checkFiles(source, files);
   rmSync(engineDir, { force: true, recursive: true });
   renameSync(source, engineDir);
   console.log(

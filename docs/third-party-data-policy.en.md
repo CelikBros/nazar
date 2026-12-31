@@ -5,8 +5,9 @@
 **Decision of 30 December 2026.** ClamAV runs as a separate, low-privilege program beside
 Nazar; the engine is not linked into Nazar. Stage 1 of the [roadmap](roadmap.en.md)
 evaluated this, and after its written report the project owner decided "continue" on the same
-day. So far this exists in development builds only, and no third-party engine is shipped to
-users. This decision replaces the rule "Nazar does not use
+day. So far this exists in development builds and, since 31 December 2026, in an unpublished
+trial installer for a few named people, which carries the unchanged official programs with their
+licences; no release contains a third-party engine. This decision replaces the rule "Nazar does not use
 third-party engines as its product engine".
 
 - **Independence:** Engines are attached so that they can be replaced; if ClamAV becomes

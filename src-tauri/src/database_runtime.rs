@@ -4,6 +4,7 @@ use nazar_threat_db::{
 use serde::{Deserialize, Serialize};
 use std::{
     env,
+    ffi::OsString,
     fs::{self, File},
     io::Read,
     path::{Component, Path, PathBuf},
@@ -309,20 +310,41 @@ pub fn database_store_root(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// Holds the settings of signature updates and, in `store`, what the Agent keeps. Asked for in
-/// builds with signature updates only, because it makes the directories.
+/// builds with signature updates only, because it makes the directories. The signatures are
+/// hundreds of megabytes, so they lie in the same part of the profile as the scan history.
 pub fn signature_update_root(app: &AppHandle) -> Result<PathBuf, String> {
-    let signature_root = application_data_root(app)?.join("signatures");
+    let signature_root = local_data_root(app)?.join("signatures");
     ensure_safe_directory(&signature_root, "signature root")?;
     let channel_root = signature_root.join(database_store_namespace());
     ensure_safe_directory(&channel_root, "signature channel")?;
     Ok(channel_root)
 }
 
+/// Whether an earlier build left signatures in the roaming part of the profile. They are neither
+/// used nor deleted.
+pub fn earlier_signature_root_exists(app: &AppHandle) -> bool {
+    if !matches!(smoke_data_root(), Ok(None)) {
+        return false;
+    }
+    match (app.path().app_data_dir(), app.path().app_local_data_dir()) {
+        (Ok(earlier), Ok(present)) => earlier != present && earlier.join("signatures").is_dir(),
+        _ => false,
+    }
+}
+
+/// Where the content engine of a trial build makes the private directory of each run.
+#[cfg(feature = "trial")]
+pub fn scan_temp_root(app: &AppHandle) -> Result<PathBuf, String> {
+    let temp_root = local_data_root(app)?.join("scan-temp");
+    ensure_safe_directory(&temp_root, "scan temp root")?;
+    Ok(temp_root)
+}
+
 /// Holds the records of past scans and their setting. They name files of this user, so where a
 /// directory has its own rights nobody else may enter. On Windows it lies in the part of the
 /// user's profile that a company network does not copy to a server.
 pub fn scan_history_root(app: &AppHandle) -> Result<PathBuf, String> {
-    let history_root = data_root(app.path().app_local_data_dir())?.join("scan-history");
+    let history_root = local_data_root(app)?.join("scan-history");
     ensure_safe_directory(&history_root, "scan history root")?;
     #[cfg(unix)]
     {
@@ -356,6 +378,10 @@ fn application_data_root(app: &AppHandle) -> Result<PathBuf, String> {
     data_root(app.path().app_data_dir())
 }
 
+fn local_data_root(app: &AppHandle) -> Result<PathBuf, String> {
+    data_root(app.path().app_local_data_dir())
+}
+
 fn data_root(platform_directory: tauri::Result<PathBuf>) -> Result<PathBuf, String> {
     if let Some(smoke_root) = smoke_data_root()? {
         let data_root = smoke_root.join("data");
@@ -372,7 +398,15 @@ fn data_root(platform_directory: tauri::Result<PathBuf>) -> Result<PathBuf, Stri
 }
 
 fn smoke_data_root() -> Result<Option<PathBuf>, String> {
-    let Some(value) = env::var_os(SMOKE_DATA_ROOT_ENV) else {
+    smoke_data_root_from(env::var_os(SMOKE_DATA_ROOT_ENV))
+}
+
+fn smoke_data_root_from(setting: Option<OsString>) -> Result<Option<PathBuf>, String> {
+    // A trial build belongs to a person, not to a test: no setting moves its data.
+    if cfg!(feature = "trial") {
+        return Ok(None);
+    }
+    let Some(value) = setting else {
         return Ok(None);
     };
     if DATABASE_TRUST_CHANNEL != "development" {
@@ -561,8 +595,8 @@ mod tests {
     use super::{
         DATABASE_PUBLIC_KEY_HEX, DATABASE_TRUST_CHANNEL, DEVELOPMENT_FIXTURE_PACKAGE_SHA256,
         DatabaseActivationState, cancelled_database_activation, decode_public_key,
-        package_verifier, smoke_root_path_is_allowed, verify_current_trust_policy,
-        verify_verified_trust_policy,
+        package_verifier, smoke_data_root_from, smoke_root_path_is_allowed,
+        verify_current_trust_policy, verify_verified_trust_policy,
     };
 
     const DEVELOPMENT_PACKAGE: &[u8] =
@@ -611,6 +645,18 @@ mod tests {
         assert!(!smoke_root_path_is_allowed(std::path::Path::new(
             "relative-smoke-root"
         )));
+    }
+
+    #[test]
+    fn a_trial_build_ignores_the_smoke_data_root() {
+        assert_eq!(smoke_data_root_from(None), Ok(None));
+        // Refused where the setting counts, not even looked at in a trial build.
+        let relative = smoke_data_root_from(Some("relative-smoke-root".into()));
+        if cfg!(feature = "trial") {
+            assert_eq!(relative, Ok(None));
+        } else {
+            assert!(relative.is_err());
+        }
     }
 
     #[test]
